@@ -439,7 +439,7 @@ Phase 1 is valid when all of these hold:
 
 ## 8. Open decisions
 
-D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
+D1 to D7 and D10 to D12 are settled in Phase 0 and their records in [docs/adr](docs/adr/README.md) are accepted. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
 
 | # | Decision | Notes |
 |---|---|---|
@@ -454,7 +454,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
-| D12 | Interfaces and interface feature flags | Which protocols Verdict and Studio expose (HTTP and JSON, gRPC, sockets, standards adapters), and how each is switched on or off by external configuration. |
+| D12 | Interfaces and interface feature flags | Accepted 2026-12-09: HTTP/JSON reference, gRPC+Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE bundle notification (Phase 2); every interface behind external feature flags, minimal defaults, startup failure on unknown/unavailable/none ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
 
 Where each decision is recorded:
 
@@ -470,7 +470,7 @@ Where each decision is recorded:
 | D11 | ADR-015 |
 | D12 | ADR-016 |
 
-ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture) and ADR-007 (externalized configuration) record the requirements in sections 2 and 5.7 and were accepted 2026-12-09 (TASK-001.3). ADR-015 (pluggable engines and ports, section 5.6) was accepted 2026-12-09 (TASK-001.9). ADR-016 (interfaces and interface feature flags, section 5.8) stays proposed until its mechanism is reviewed.
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 
 ---
 
