@@ -17,7 +17,7 @@ Epics from the original phased plan (Phase 2), each to be decomposed into leaf t
 - **Authoring quality.** Saved test cases run before publish (FR-2.7). Static analysis for gaps, overlaps, unreachable rules and conflicts (FR-2.10). Version diff and rollback (FR-2.8). Visual rule builder and table editor (FR-2.9).
 - **Configuration.** Custom purpose profiles added through Studio and stored in the Registry (FR-7.7).
 - **Operations.** SSE notification of new bundles with polling fallback (FR-3.4, FR-8.13). Offline start from a local bundle file (FR-3.5). Fleet view (FR-2.12). Batch decide (FR-4.6).
-- **Interfaces.** gRPC decision interface with unary and batch calls, off by default, with a protobuf envelope checked against the same conformance vectors, and a benchmark against HTTP before it is released (FR-4.7, FR-8.11, NFR-15). Unix domain socket listeners for HTTP and gRPC (FR-8.12).
+- **Interfaces.** gRPC batch calls (unary decide ships in Phase 1), with a protobuf envelope checked against the same conformance vectors (FR-8.11, NFR-15). Unix domain socket listeners for HTTP and gRPC (FR-8.12).
 - **Tooling.** CLI for validate, test, publish and diff, for CI (FR-6.1).
 
 ## Out of scope

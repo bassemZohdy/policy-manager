@@ -118,7 +118,7 @@ Several ways to call the system were evaluated before any was chosen (ADR-016): 
 
 | Surface | Phase 1 | Later | Not adopted |
 |---|---|---|---|
-| **Decision** (Verdict) | HTTP and JSON, the reference interface | gRPC and Unix socket listeners (2), OpenID AuthZEN adapter (3), Envoy ext_authz adapter (4), in-process library (4) | WebSocket, custom TCP protocol, GraphQL, message bus on the decision path, MCP tool |
+| **Decision** (Verdict) | HTTP and JSON, the reference interface; gRPC unary decide (off by default) | gRPC batch and Unix socket listeners (2), OpenID AuthZEN adapter (3), Envoy ext_authz adapter (4), in-process library (4) | WebSocket, custom TCP protocol, GraphQL, message bus on the decision path, MCP tool |
 | **Operations** (Verdict) | HTTP on a separate listener: health, readiness, metrics | | |
 | **Studio API** | REST and OpenAPI | CLI as a client (2) | gRPC |
 | **Bundle distribution** | HTTP pull | SSE change notification (2) | WebSocket, webhook |
@@ -296,7 +296,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.4 | Evaluation is in memory, with no network or database call on the decision path for rule and table policies. | 1 |
 | FR-4.5 | Health, readiness and metrics endpoints. Ready only after the first bundle is loaded. | 1 |
 | FR-4.6 | Batch decide. | 2 |
-| FR-4.7 | gRPC decision interface, specified in FR-8.11. | 2 |
+| FR-4.7 | gRPC decision interface, specified in FR-8.11. | 1 |
 | FR-4.8 | `escalate` handling for INDETERMINATE. | 3 |
 | FR-4.9 | Modes `shadow` and `advisory`: results are logged but not returned as the verdict. | 3 |
 | FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. | 4 |
@@ -365,7 +365,7 @@ Every interface is an adapter over one transport-neutral service, and each one c
 | FR-8.8 | Interface flags and options change availability, binding, limits and authentication only. The conformance vectors run end to end through every enabled interface, and an interface that fails them is not released. | 1 |
 | FR-8.9 | Metrics and decision-log records carry the interface that served the request. | 1 |
 | FR-8.10 | The Studio API is REST and JSON with OpenAPI. The API, the UI and the bundle endpoint have separate switches, so Studio can run headless or serve only bundles. | 1 |
-| FR-8.11 | gRPC decision interface with the same contract: unary decide and batch, with the input as a dynamic structure. Off by default. Benchmarked against the reference interface. | 2 |
+| FR-8.11 | gRPC decision interface with the same contract, with the input as a dynamic structure. Unary decide in Phase 1 and batch in Phase 2 (FR-4.6). Off by default. Benchmarked against the reference interface. | 1, 2 |
 | FR-8.12 | Unix domain socket listener for HTTP and gRPC, for sidecar deployments. | 2 |
 | FR-8.13 | Bundle-change notification over SSE that carries only the new bundle hash. Verdict still pulls the bundle, and polling stays the fallback. Switchable on both sides. | 2 |
 | FR-8.14 | Standards adapters, each behind its own flag and off by default: OpenID AuthZEN 1.0 access evaluation (Phase 3) and Envoy ext_authz (Phase 4). | 3, 4 |
@@ -391,6 +391,29 @@ Numeric targets are initial proposals. They are validated against a benchmark in
 | NFR-13 | Configurability | All operational behaviour is controlled by external configuration without a rebuild. Two instances with different operational settings, running the same bundle, produce identical decisions. |
 | NFR-14 | Plug-in boundary cost | The cost of the engine interface and of converting input is measured and reported per engine, separately from evaluation. The interface must not be the dominant cost of a decision. |
 | NFR-15 | Interface overhead | The cost of each interface adapter (transport, framing, serialization) is measured per interface and reported separately from evaluation. NFR-1 holds on the reference interface, and a new interface is benchmarked against it before release. |
+
+### 5.10 Performance targets
+
+These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to validate with the Phase 1 benchmark (FEAT-004.7), not measured facts. The benchmark records its hardware and settings in `bench/BASELINE.md`, and any target that the baseline shows to be wrong is adjusted here.
+
+**Scope.** The targets apply to rule and table policies that use static conditions. A decision that includes an AI agent leaf (ADR-004) is far slower by nature, so it follows a separate path with its own targets, set when that evaluator is built.
+
+| Level | Metric | Target |
+|---|---|---|
+| In-process evaluation (one decision, one core) | p50 latency | under 0.2 ms |
+| | p99 latency | under 1 ms |
+| | Throughput | 5,000 to 20,000 decisions per second per core, depending on policy size |
+| Verdict endpoint (reference interface, includes serialization and the network hop) | Added latency | p99 under 5 ms, p99.9 under 10 ms |
+| | Throughput | 10,000 requests per second per instance as the starting point, then scale out by adding instances |
+| Reliability under load | Error rate | under 0.01 % of requests |
+| | Bundle reload | New bundle activates without dropping or failing in-flight requests (NFR-5) |
+
+**How to measure.**
+- Use the benchmark in `/bench`, on named reference hardware, with policies of 10, 100 and 1,000 rules and every registered engine.
+- Report latency percentiles from a histogram, never averages, and run long enough to include garbage collection and bundle reloads.
+- Report the interface cost and the input-conversion cost separately from evaluation (NFR-14, NFR-15).
+
+**Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
 
 ---
 
@@ -418,8 +441,8 @@ Build the smallest end-to-end loop first, prove it works, then add capability. D
 | Phase | Theme | What it delivers |
 |---|---|---|
 | **0** | Foundations | Decisions and specs before code: implementation language, expression language, policy schema, output contract, conformance vectors, repo skeleton and CI. |
-| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, pluggable engines behind a conformance gate, an HTTP decision interface and a separate operations interface switched by feature flags, decision logs, Docker Compose, a benchmark baseline. |
-| **2** | Production core | Authentication and RBAC, signed bundles, environments, audit log, decision tables, static analysis, saved tests, push updates, fleet view, CLI, gRPC and Unix socket interfaces. |
+| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, pluggable engines behind a conformance gate, an HTTP decision interface, a gRPC decision interface (off by default) and a separate operations interface switched by feature flags, decision logs, Docker Compose, a benchmark baseline. |
+| **2** | Production core | Authentication and RBAC, signed bundles, environments, audit log, decision tables, static analysis, saved tests, push updates, fleet view, CLI, gRPC batch and Unix socket interfaces. |
 | **3** | Governance and lifecycle | Shadow and advisory modes, review and approval, decision-log store and explorer, replay and what-if, outcome-type registry, policy composition, canary rollout, namespaces, AuthZEN adapter. |
 | **4** | Pluggable evaluators | External engines, classifiers and agents as leaves with timeouts and circuit breakers. Gateway adapters and embeddable library. |
 | **5** | Scale and ecosystem | Multi-region distribution, SDKs, GitOps, Kubernetes operator, feedback analytics. |
@@ -435,13 +458,13 @@ Phase 1 is valid when all of these hold:
 6. The conformance vectors pass on the shared core, used by both Studio and Verdict.
 7. Studio and Verdict run entirely from environment variables and config files. An invalid configuration stops startup with a clear message. Two Verdict instances with different operational settings give identical decisions for the same bundle.
 8. The same policy vectors pass on the reference engine and on the scripted engine through the engine interface. The differential runner reports differences for a deliberately broken engine. Studio and Verdict unit tests run with in-memory implementations of every port.
-9. Verdict starts with only the HTTP decision interface and the operations interface enabled by default. A configuration that names an unknown flag, enables an interface the build does not have, or disables every decision interface stops startup with a clear message. A disabled interface has no open port. The conformance vectors pass end to end through HTTP, and two Verdict instances with different interface settings give identical decisions.
+9. Verdict starts with only the HTTP decision interface and the operations interface enabled by default. A configuration that names an unknown flag, enables an interface the build does not have, or disables every decision interface stops startup with a clear message. A disabled interface has no open port. The conformance vectors pass end to end through HTTP and through gRPC when it is enabled, and two Verdict instances with different interface settings give identical decisions.
 
 ---
 
 ## 8. Open decisions
 
-D1 to D7 and D10 to D12 are settled in Phase 0 and their records in [docs/adr](docs/adr/README.md) are accepted. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
+D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/README.md) are accepted. D13 remains proposed for Phase 0 review. D8 and D9 only matter later, so they are revisited when their phase starts.
 
 | # | Decision | Notes |
 |---|---|---|
@@ -456,7 +479,8 @@ D1 to D7 and D10 to D12 are settled in Phase 0 and their records in [docs/adr](d
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
-| D12 | Interfaces and interface feature flags | Accepted 2026-12-09: HTTP/JSON reference, gRPC+Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE bundle notification (Phase 2); every interface behind external feature flags, minimal defaults, startup failure on unknown/unavailable/none ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
+| D12 | Interfaces and interface feature flags | Accepted 2026-12-09 and amended: HTTP/JSON reference and optional gRPC unary in Phase 1, gRPC batch and Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE notification Phase 2; externally configured flags and minimal defaults ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
+| D13 | Runtime flavors and performance budget | Proposed: one Verdict runtime first; evaluate Cedar for authorization-shaped policies and review conditions for a second runtime ([ADR-017](docs/adr/017-runtime-flavors-and-performance-budget.md)). |
 
 Where each decision is recorded:
 
@@ -471,8 +495,10 @@ Where each decision is recorded:
 | D10 | ADR-014 |
 | D11 | ADR-015 |
 | D12 | ADR-016 |
+| D13 | ADR-017 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
+ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.
 
 ---
 
