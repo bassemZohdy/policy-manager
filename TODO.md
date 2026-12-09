@@ -21,20 +21,22 @@ Each task finalizes one proposed ADR: read its options and "To confirm" list, de
 
 - [ ] **P0-1 ADR-006 and ADR-007: default posture and externalized configuration.** Review the proposed mechanism: required explicit `default`, `trace.defaultApplied`, profiles as copied presets, unknown policy stays an error, and the split between operational, semantic and authoring configuration. Acceptance: both records accepted or amended, and README requirements FR-1.12 and FR-7.1 to FR-7.9 consistent with them.
 - [ ] **P0-2 ADR-008 language and stack (D1).** Decide between the options. Depends on the spike in P0-3 for the expression-language implementation.
-- [ ] **P0-3 ADR-009 expression language (D2).** Run the spike described in the record: 100 conditions, time per evaluation, memory, error behaviour, cost limits, JSON Schema to type mapping, visual-builder fit. Acceptance: spike results committed under `docs/adr/` or `bench/`, record accepted.
+- [ ] **P0-3 ADR-009 expression language (D2).** Run the spike described in the record: 100 conditions, time per evaluation, memory, error behaviour, cost limits, JSON Schema to type mapping, visual-builder fit. Prototype the engine interface from ADR-015 and run every candidate through it, using a neutral corpus of conditions rendered into each language's syntax so timings compare like with like, and report the interface and input-conversion cost separately from evaluation. Acceptance: spike results committed under `docs/adr/` or `bench/`, record accepted.
 - [ ] **P0-4 ADR-010 rule and policy typing (D3).**
 - [ ] **P0-5 ADR-011 INDETERMINATE semantics (D4).** Confirm the truth tables, the `onIndeterminate` forms and the aliases for decision enums. Depends on P0-3 for how expression errors surface. Align the README wording of `fail-closed` and `fail-open`.
 - [ ] **P0-6 ADR-012 storage and bundle format (D5, D6).**
 - [ ] **P0-7 ADR-013 nesting depth (D7).** Depends on P0-4.
 - [ ] **P0-8 ADR-014 component names (D10).** Check that the chosen artifact names are free before anything is published.
+- [ ] **P0-16 ADR-015 engine and port abstraction (D11).** Review the two plug points, language versus implementation, the conformance gate, the two vector layers, the differential runner and the compile-time-registration limit. P0-3 prototypes the interface, and this task finalizes it. Acceptance: record accepted or amended, and README requirements FR-6.9 to FR-6.15 and NFR-14 consistent with it.
 
 ### Specs
 
 - [ ] **P0-9 Policy JSON Schema.** `spec/policy.schema.json` for the Phase 1 policy document (FR-1.1 to FR-1.7, FR-1.12). `default` is required and accepts an outcome or `none`. The body is a node model that allows deeper trees later (ADR-013). `onIndeterminate` follows ADR-011. Acceptance: valid and invalid sample documents under `spec/examples/` pass or fail as expected in CI, including a policy with no `default`.
 - [ ] **P0-10 Output contract and decide API.** `spec/output.schema.json` and an OpenAPI file for `/v1/decide`, `/healthz`, `/readyz`, `/metrics`. The trace includes `defaultApplied`. Include the error model for unknown policy, unknown version, no bundle loaded, malformed request and rejected oversize input. Acceptance: examples validate against the schemas.
 - [ ] **P0-11 Configuration schema and built-in profiles (FR-7.1 to FR-7.3, FR-7.7).** Write the schema of operational options for Studio and Verdict (type, default, secret flag), the precedence rules and the environment-variable naming from ADR-007. Define the profile file format and write the three built-in profiles in `config/profiles/`: guardrail (default ALLOW), authorization (default DENY, fail-closed), business rule (default asks the author). Include a script that generates `docs/configuration.md` from the schema. Acceptance: sample config files validate, the generated reference lists every option, and a fourth profile file can be added without any code change.
-- [ ] **P0-12 Conformance vectors.** `spec/vectors/` with at least 50 cases, each: policy, input, expected output. Cover: FIRED, NOT_APPLICABLE, INDETERMINATE (missing field, wrong type, expression error), default ALLOW applied, default DENY applied with `defaultApplied` true, default `none` giving NOT_APPLICABLE, a fired rule winning over the default, every row of the ADR-011 truth tables, each Phase 1 combinator, computed outcomes, `onIndeterminate` forms, and determinism on repeated runs. Acceptance: file format documented, vectors reviewed.
+- [ ] **P0-12 Conformance vectors.** `spec/vectors/` with at least 50 cases, each: policy, input, expected output. Two layers. Policy vectors cover combinators, defaults, INDETERMINATE and the output contract, and describe conditions neutrally so a generator can render them in each language. Language vectors, one set per language, cover numbers and overflow, missing and null values, strings and Unicode, timestamps and error behaviour. Cover: FIRED, NOT_APPLICABLE, INDETERMINATE (missing field, wrong type, expression error), default ALLOW applied, default DENY applied with `defaultApplied` true, default `none` giving NOT_APPLICABLE, a fired rule winning over the default, every row of the ADR-011 truth tables, each Phase 1 combinator, computed outcomes, `onIndeterminate` forms, and determinism on repeated runs. Acceptance: file format documented, vectors reviewed.
 - [ ] **P0-13 Studio API contract.** OpenAPI for policies (CRUD on drafts), validate, test-run, publish, version list, profiles, and the bundle endpoint used by Verdict (with ETag). Acceptance: reviewed against the Studio UI tasks in Phase 1.
+- [ ] **P0-17 Engine interface spec (FR-6.9 to FR-6.15).** `spec/engine-interface.md`: the compile and evaluate contract, capabilities, errors as values, thread-safety and determinism requirements, the plain value model, language and version naming, the registry, the rules of the conformance gate, and the formats of the conformance runner and the differential runner. Acceptance: reviewed, and consistent with ADR-015.
 
 ### Skeleton
 
@@ -43,20 +45,20 @@ Each task finalizes one proposed ADR: read its options and "To confirm" list, de
 
 ### Exit criteria
 
-ADR-006 to ADR-014 accepted, specs reviewed, vectors and configuration schema in place, CI running, and Phase 1 can start with no open question on language, expression language, storage, semantics, defaults or configuration.
+ADR-006 to ADR-015 accepted, specs reviewed, vectors and configuration schema in place, CI running, and Phase 1 can start with no open question on language, expression language, storage, semantics, defaults or configuration.
 
 ---
 
 ## Phase 1: MVP, prove the loop
 
-Goal: define, test, publish and decide, end to end, with the smallest feature set that proves the model and the architecture. Scope: single rules and rule sets, deny-overrides and first-match, enum and computed outcomes, explicit configurable defaults, enforce mode only, pull-based distribution, minimal Studio, externalized configuration, stdout decision logs.
+Goal: define, test, publish and decide, end to end, with the smallest feature set that proves the model and the architecture. Scope: single rules and rule sets, deny-overrides and first-match, enum and computed outcomes, explicit configurable defaults, enforce mode only, pull-based distribution, minimal Studio, externalized configuration, pluggable engines behind a conformance gate, stdout decision logs.
 
 Out of scope for this phase: authentication beyond a local single user, signing, environments, decision tables, shadow mode, custom profiles, external evaluators.
 
 ### A. Evaluation core
 
 - [ ] **P1-A1 Policy loader and validator.** Parse a policy document, validate against the JSON Schema, and check semantic rules: unique rule ids, conditions compile, outcomes match `outcomeType`, referenced inputs exist in `inputSchema`, and `default` is present (an outcome or `none`). Acceptance: every invalid example under `spec/examples/` is rejected with a clear message and location, including a missing `default`.
-- [ ] **P1-A2 Condition evaluation.** Compile conditions once at load time and evaluate against an input. No access to clock, randomness or I/O. Acceptance: expression errors become INDETERMINATE, never exceptions that escape.
+- [ ] **P1-A2 Condition evaluation.** Compile conditions once at load time through the engine interface (P1-I1) and evaluate against an input. No access to clock, randomness or I/O. Acceptance: expression errors become INDETERMINATE, never exceptions that escape.
 - [ ] **P1-A3 Rule evaluation.** Return FIRED with outcome, NOT_APPLICABLE or INDETERMINATE, with computed outcomes supported. Acceptance: matches vectors for single rules.
 - [ ] **P1-A4 Combinators.** Implement deny-overrides and first-match, following ADR-011. Acceptance: matches all combinator vectors, plus a property test that regrouping nested deny-overrides does not change the result.
 - [ ] **P1-A5 Policy evaluation.** Input validation against `inputSchema`, default handling (an outcome, or `none`), `onIndeterminate` per ADR-011, and the full output contract including reason, obligations and a trace with `defaultApplied`. Acceptance: all conformance vectors pass, and a default result is distinguishable from a rule result in the trace.
@@ -105,7 +107,7 @@ Out of scope for this phase: authentication beyond a local single user, signing,
 
 - [ ] **P1-G1 End-to-end test.** Automated: create policy through the API, test, publish, wait for Verdict to pick it up, decide, assert output. Run in CI.
 - [ ] **P1-G2 Resilience tests.** Stop Studio, confirm Verdict keeps answering. Publish a bad bundle, confirm it is rejected and the old one keeps serving. Start Verdict with Studio down, confirm not-ready.
-- [ ] **P1-G3 Benchmark.** A harness in `/bench` that measures latency and throughput through the Verdict endpoint and in-process, with policies of 10, 100 and 1,000 rules. Record the baseline in `bench/BASELINE.md` with hardware and settings. Compare with NFR-1 and NFR-2, and adjust targets in the README if the baseline shows they were wrong.
+- [ ] **P1-G3 Benchmark.** A harness in `/bench` that measures latency and throughput through the Verdict endpoint and in-process, with policies of 10, 100 and 1,000 rules, for every registered engine, reporting the interface and input-conversion cost separately from evaluation (NFR-14). Record the baseline in `bench/BASELINE.md` with hardware and settings. Compare with NFR-1 and NFR-2, and adjust targets in the README if the baseline shows they were wrong.
 - [ ] **P1-G4 Conformance in both components.** The shared vectors run against Studio's test-run and Verdict's decide, in CI.
 - [ ] **P1-G5 Default posture end to end.** Publish the security policy, send a request that matches no rule, and assert DENY with `defaultApplied` true. Publish a new version with a different default and assert that the behaviour changes only after publish. Acceptance: automated in CI.
 
@@ -117,9 +119,19 @@ Out of scope for this phase: authentication beyond a local single user, signing,
 - [ ] **P1-H4 Operational settings never change decisions.** Run the whole conformance suite against Verdict instances with different operational settings (log level, poll interval, safety limits within bounds, log destination) and assert identical outputs. Acceptance: automated in CI, covering NFR-13.
 - [ ] **P1-H5 No hard-coded environment values.** A CI check that fails if an image or a source file contains an environment-specific value (hostnames, URLs, credentials) outside the example configuration. Acceptance: check runs in CI.
 
+### I. Engines and ports
+
+- [ ] **P1-I1 Engine interface and registry.** Implement the interface from `spec/engine-interface.md` in Core: compile once, thread-safe evaluation with errors as values, capabilities, and a registry keyed by language and version. Acceptance: Core unit tests run against the scripted engine only.
+- [ ] **P1-I2 Scripted test engine.** Returns preset true, false or error results for named conditions. Acceptance: every policy vector passes with it, with no real language involved.
+- [ ] **P1-I3 Reference engine adapter.** The language chosen in ADR-009 (CEL if accepted), including conversion of input into the engine's values and mapping of runtime errors to INDETERMINATE. Acceptance: passes the policy vectors rendered in its syntax and its own language vectors.
+- [ ] **P1-I4 Conformance runner and gate.** Runs the vectors for a given language and implementation. Registering an implementation for a language version fails unless it passes. Acceptance: a deliberately broken implementation cannot be registered, and CI runs every registered implementation.
+- [ ] **P1-I5 Differential runner.** Runs the same policies and inputs through two implementations and reports any difference in output or trace. Acceptance: reports differences for a deliberately broken engine and none for a clean pair.
+- [ ] **P1-I6 Ports with test implementations.** Input validator, bundle source (HTTP and local file), decision sink (stdout and in-memory), and Registry repository (PostgreSQL and in-memory). The adapter for each port is chosen through configuration. Acceptance: Studio and Verdict unit tests run using only in-memory implementations, with no network and no database.
+- [ ] **P1-I7 Language in the policy.** Validate the `language` field. Verdict refuses a bundle that needs an unsupported language, keeps the bundle it has, and reports the reason. Acceptance: a test covers the refusal and the kept bundle.
+
 ### Exit criteria
 
-The seven Phase 1 exit criteria in the README, plus: all tasks above checked, CI green, quickstart verified by someone who has not seen the project.
+The eight Phase 1 exit criteria in the README, plus: all tasks above checked, CI green, quickstart verified by someone who has not seen the project.
 
 ---
 
@@ -156,7 +168,7 @@ Exit: a policy can be introduced in shadow mode, compared against live traffic, 
 
 ## Phase 4: Pluggable evaluators
 
-- [ ] **Leaf interface.** A stable contract for evaluator leaves, with per-evaluator timeout and circuit breaker (FR-4.10, FR-1.11). The timeout that maps to INDETERMINATE is part of the policy, not of deployment configuration (ADR-007).
+- [ ] **Leaf interface.** A stable contract for evaluator leaves, registered in the same registry as condition engines (ADR-015), with per-evaluator timeout and circuit breaker (FR-4.10, FR-1.11). The timeout that maps to INDETERMINATE is part of the policy, not of deployment configuration (ADR-007).
 - [ ] **External engines.** OPA/Rego and DMN leaves (FR-6.2).
 - [ ] **Classifier leaf** for content guardrails (FR-6.3).
 - [ ] **Agent leaf**, shadow or advisory only, with deterministic leaves ordered first (FR-6.4).

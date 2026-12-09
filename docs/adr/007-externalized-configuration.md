@@ -21,12 +21,12 @@ Configuration is split into three kinds, by what it can affect.
 - The effective configuration is logged at startup with secrets masked.
 - Every option is documented in `docs/configuration.md`, generated from the schema, with its type, default and whether it is a secret.
 - Images contain no environment-specific values and run as a non-root user with an arbitrary UID.
-- Examples: listen address, bundle source and poll interval, credentials, TLS, log level and destination, safety limits (maximum input size, maximum rules per policy), enabled evaluator types, database connection, authentication provider.
+- Examples: listen address, bundle source and poll interval, credentials, TLS, log level and destination, safety limits (maximum input size, maximum rules per policy), enabled evaluator types, which implementation of a condition language runs (only implementations that pass the language's conformance vectors can be selected, so the choice cannot change a decision), the adapter used for each port (ADR-015), database connection, authentication provider.
 - Safety limits reject a request with an explicit error. They never change what a decision is. A per-evaluator timeout that turns into `INDETERMINATE` does change a decision, so it is semantic configuration and belongs in the policy (Phase 4). An operational ceiling above it may still exist and returns an explicit error.
 - Most settings apply at start. Selected ones, such as log level, can reload without a restart (Phase 3).
 
 **2. Semantic configuration: anything that can change a decision result.**
-- Defaults (ADR-006), failure modes, combinators, outcome types, thresholds and mode.
+- Defaults (ADR-006), failure modes, combinators, outcome types, thresholds, mode, and the condition language and version a policy uses (ADR-015).
 - These live in the policy and travel in the bundle: versioned, reviewed, hashed and traced.
 - They are never read from Verdict's environment or config files.
 - Rule of thumb: if changing it can change an output for the same input, it belongs in the bundle.

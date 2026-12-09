@@ -27,7 +27,8 @@ Deterministic and free of I/O, typed with a compile-time check, evaluation speed
 ## Decision (proposed, not yet decided)
 
 Recommend **CEL**, subject to a spike. The spike (TODO P0-3) should:
-- evaluate 100 conditions against sample inputs and record time per evaluation, memory and compile time;
+- run every candidate through the engine interface from ADR-015, using a neutral corpus of conditions rendered into each language's syntax, so timings compare like with like;
+- evaluate 100 conditions against sample inputs and record time per evaluation, memory and compile time, and report the cost of the interface boundary and of converting input separately from evaluation;
 - confirm how a missing field or a runtime error surfaces, so it maps cleanly to `INDETERMINATE` (ADR-011);
 - check support for limiting evaluation cost;
 - check that `inputSchema` (JSON Schema) can be mapped to the language's type declarations;
@@ -40,6 +41,7 @@ If CEL fails a criterion, the next candidate is evaluated against the same spike
 - The condition syntax in the README examples is illustrative and becomes CEL-like if this is accepted.
 - A mapping from JSON Schema to the expression language's types has to be designed and tested.
 - Runtime evaluation errors become `INDETERMINATE` results, never exceptions that escape.
+- The language chosen here is the first one behind the engine interface. ADR-015 keeps alternatives, and other implementations of the same language, pluggable and comparable.
 
 ## To confirm
 

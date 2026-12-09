@@ -90,6 +90,24 @@ The names are proposals and are cheap to change before code exists.
 - **Pull first.** Verdict polls with conditional requests. Push notification is added later to shorten propagation delay, with polling kept as the fallback.
 - **One evaluation core, one conformance suite.** Shared test vectors guard behaviour across components and any future SDKs.
 - **Everything is configured from outside.** Components read operational settings from environment variables and config files, and no environment-specific value is built into an image. Anything that can change a decision result (defaults, failure modes, combinators, outcome types) lives in the policy and travels in its bundle, never in deployment configuration, so two instances running the same bundle always decide the same way.
+- **Engines and dependencies are pluggable.** Condition engines, evaluators and every external dependency sit behind a port with a test implementation, and any implementation has to pass the shared conformance vectors before it can be selected. This is how different implementations are tested and validated against each other.
+
+### Extension points
+
+| Port | Purpose | Implementations |
+|---|---|---|
+| Condition engine | Compiles and evaluates conditions in a condition language | Reference engine, scripted test engine, alternative implementations |
+| Evaluator leaf | General evaluator for external engines, classifiers and agents (Phase 4) | OPA, DMN, classifier, agent |
+| Input validator | Validates input against `inputSchema` | JSON Schema implementation, test double |
+| Bundle source | Where Verdict gets bundles | HTTP polling, local file, push (Phase 2) |
+| Decision sink | Where decision records go | stdout, buffered shipper, in-memory |
+| Registry repository | Where Studio stores policies | PostgreSQL, in-memory |
+
+Two ideas keep this safe:
+- **Language versus implementation.** The language is what authors write, and each policy declares it. The implementation is the software that runs that language. Only implementations that pass the language's conformance vectors can be selected, so choosing one is operational configuration and cannot change a decision.
+- **Conformance is the gate.** Policy vectors and per-language vectors run against any engine, and a differential runner compares two implementations on the same inputs.
+
+The details are in ADR-015.
 
 ---
 
@@ -103,6 +121,7 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `scope` | What the policy applies to, so callers know when to ask it |
 | `inputSchema` | The facts it needs (JSON Schema) |
 | `outcomeType` | An enum (ALLOW/DENY/MODIFY) or a typed value |
+| `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
 | `onIndeterminate` | `fail-closed`, `fail-open`, or `escalate` |
@@ -115,6 +134,7 @@ id: agent-tool-guardrail
 description: Block risky tool calls made by agents
 scope: { kind: agent-action }
 inputSchema: ref://schemas/agent-action
+language: cel@1                  # illustrative until ADR-009 is accepted
 outcomeType: Decision            # ALLOW | DENY | MODIFY
 combinator: deny-overrides
 default: { outcome: ALLOW }
@@ -136,6 +156,7 @@ id: records-access
 description: Who may read a record
 scope: { kind: data-access }
 inputSchema: ref://schemas/data-access
+language: cel@1
 outcomeType: Decision            # ALLOW | DENY
 combinator: first-match
 default: { outcome: DENY, reason: No rule allows this access }
@@ -203,7 +224,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | ID | Requirement | Phase |
 |---|---|---|
 | FR-1.1 | A policy is a declarative document validated against a published JSON Schema. | 1 |
-| FR-1.2 | Fields: id, description, owner, scope, inputSchema, outcomeType, body, default, onIndeterminate, mode. In phase 1 only `enforce` mode exists. | 1 |
+| FR-1.2 | Fields: id, description, owner, scope, inputSchema, outcomeType, language, body, default, onIndeterminate, mode. In phase 1 only `enforce` mode exists. | 1 |
 | FR-1.3 | A rule is a condition plus an outcome (fixed or computed from the input). Evaluation yields FIRED, NOT_APPLICABLE or INDETERMINATE. | 1 |
 | FR-1.4 | Rule sets with combinators. Phase 1: deny-overrides and first-match. Later: permit-overrides, priority, sum, max. | 1, 2 |
 | FR-1.5 | Outcomes are typed: an enum or a typed JSON value declared inline. | 1 |
@@ -288,6 +309,13 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-6.6 | SDKs for common languages. | 5 |
 | FR-6.7 | GitOps: policies as code synchronised from Git. | 5 |
 | FR-6.8 | Kubernetes CRD and operator. | 5 |
+| FR-6.9 | Condition engines implement a documented engine interface: compile once, evaluate thread-safely and without side effects, return errors as values, report capabilities. | 1 |
+| FR-6.10 | Conformance gate: an implementation is registered for a language version only if it passes that language's conformance vectors (policy vectors and language vectors). | 1 |
+| FR-6.11 | A policy declares its condition language and version. Verdict refuses a bundle that needs an unsupported language, keeps the bundle it has, and reports the reason. | 1 |
+| FR-6.12 | Which implementation of a language runs is operational configuration and never changes a decision. | 1 |
+| FR-6.13 | Every external dependency (input validator, bundle source, decision sink, Registry repository, evaluator) sits behind a port that has an in-memory or test implementation. | 1 |
+| FR-6.14 | A differential runner executes the same policies and inputs through two implementations and reports any difference in output or trace. | 1 |
+| FR-6.15 | A scripted test engine returns preset results for named conditions, so combinators, defaults and INDETERMINATE can be tested without a real language. | 1 |
 
 ### 5.7 Configuration
 
@@ -324,6 +352,7 @@ Numeric targets are initial proposals. They are validated against a benchmark in
 | NFR-11 | Self-hosting | No external SaaS dependency and no telemetry sent out of the deployment. |
 | NFR-12 | Safe failure | An invalid bundle is rejected and the previous one stays active. Unknown policy or missing bundle yields an explicit error, never an implicit allow. |
 | NFR-13 | Configurability | All operational behaviour is controlled by external configuration without a rebuild. Two instances with different operational settings, running the same bundle, produce identical decisions. |
+| NFR-14 | Plug-in boundary cost | The cost of the engine interface and of converting input is measured and reported per engine, separately from evaluation. The interface must not be the dominant cost of a decision. |
 
 ---
 
@@ -349,7 +378,7 @@ Build the smallest end-to-end loop first, prove it works, then add capability. D
 | Phase | Theme | What it delivers |
 |---|---|---|
 | **0** | Foundations | Decisions and specs before code: implementation language, expression language, policy schema, output contract, conformance vectors, repo skeleton and CI. |
-| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, decision logs, Docker Compose, a benchmark baseline. |
+| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, pluggable engines behind a conformance gate, decision logs, Docker Compose, a benchmark baseline. |
 | **2** | Production core | Authentication and RBAC, signed bundles, environments, audit log, decision tables, static analysis, saved tests, push updates, fleet view, CLI, gRPC. |
 | **3** | Governance and lifecycle | Shadow and advisory modes, review and approval, decision-log store and explorer, replay and what-if, outcome-type registry, policy composition, canary rollout, namespaces. |
 | **4** | Pluggable evaluators | External engines, classifiers and agents as leaves with timeouts and circuit breakers. Gateway adapters and embeddable library. |
@@ -365,12 +394,13 @@ Phase 1 is valid when all of these hold:
 5. A benchmark exists and has recorded a latency and throughput baseline against NFR-1 and NFR-2.
 6. The conformance vectors pass on the shared core, used by both Studio and Verdict.
 7. Studio and Verdict run entirely from environment variables and config files. An invalid configuration stops startup with a clear message. Two Verdict instances with different operational settings give identical decisions for the same bundle.
+8. The same policy vectors pass on the reference engine and on the scripted engine through the engine interface. The differential runner reports differences for a deliberately broken engine. Studio and Verdict unit tests run with in-memory implementations of every port.
 
 ---
 
 ## 8. Open decisions
 
-D1 to D7 and D10 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
+D1 to D7, D10 and D11 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
 
 | # | Decision | Notes |
 |---|---|---|
@@ -384,6 +414,7 @@ D1 to D7 and D10 are settled in Phase 0. Their records already exist in [docs/ad
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
 | D10 | Component names | Studio and Verdict are placeholders. |
+| D11 | Engine and port abstraction | How condition engines, evaluators and external dependencies plug in, and how implementations are validated against each other. |
 
 Where each decision is recorded:
 
@@ -396,8 +427,9 @@ Where each decision is recorded:
 | D5, D6 | ADR-012 |
 | D7 | ADR-013 |
 | D10 | ADR-014 |
+| D11 | ADR-015 |
 
-ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture) and ADR-007 (externalized configuration) record the requirements in sections 2 and 5.7, and stay proposed until their mechanism is reviewed.
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture), ADR-007 (externalized configuration) and ADR-015 (pluggable engines and ports) record the requirements in sections 2, 5.7 and 5.6, and stay proposed until their mechanism is reviewed.
 
 ---
 
@@ -406,7 +438,7 @@ ADR-001 to ADR-005 record decisions already taken in this document (process, pla
 Subject to D1.
 
 ```
-/spec          policy JSON Schema, output contract, conformance vectors
+/spec          policy JSON Schema, output contract, engine interface, conformance vectors
 /core          evaluation core shared by Studio and Verdict
 /verdict       decision runtime
 /studio-api    control-plane backend

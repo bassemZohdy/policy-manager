@@ -24,6 +24,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Phase 0 tasks for the configuration schema and built-in profiles (P0-11).
   - Phase 1 work package H for the configuration loader, the generated configuration reference, profiles, and checks that operational settings never change decisions (P1-H1 to P1-H5).
   - Phase 1 tasks for the profiles endpoint (P1-D8) and the default-posture end-to-end test (P1-G5).
+- Pluggable engines and ports (2026-12-09)
+  - ADR-015 (proposed): two plug points (condition engine and evaluator leaf) in one registry, language versus implementation, a conformance gate, two vector layers, a differential runner, ports with test implementations, and a scripted test engine.
+  - Requirements FR-6.9 to FR-6.15 and NFR-14, the `language` field of a policy, the extension-points section and decision D11 in the README.
+  - Phase 0 tasks for finalizing ADR-015 (P0-16) and for the engine interface spec (P0-17).
+  - Phase 1 work package I for the engine interface, scripted engine, reference engine adapter, conformance runner and gate, differential runner, ports with test implementations, and the `language` field (P1-I1 to P1-I7).
 - `CHANGELOG.md` (2026-12-09)
 
 ### Changed
@@ -33,3 +38,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - README: the open-decisions section links each decision to its record, and the repository layout adds `config/` and the generated configuration reference (2026-12-09).
 - TODO: Phase 0 decision tasks now finalize the proposed ADRs instead of creating them, and the Phase 0 spec and skeleton tasks were renumbered (2026-12-09).
 - TODO: the Phase 1 container task takes all settings from the shared configuration loader (2026-12-09).
+- ADR-007, ADR-008 and ADR-009 reference ADR-015. The language a policy uses is semantic configuration, the implementation that runs it is operational, and the expression-language spike now runs every candidate through the engine interface with a neutral corpus (2026-12-09).
+- TODO: Phase 1 exit criteria, the benchmark task and the conformance-vector task now cover engines and the two vector layers, and the Phase 4 leaf interface joins the same registry (2026-12-09).

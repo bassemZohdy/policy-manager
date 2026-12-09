@@ -41,7 +41,7 @@ The final choice should follow the expression-language spike (TODO P0-3) and the
 
 - Fixes the repository layout, build and CI for every component.
 - Determines how Studio shares Core (a library, WASM, or a call to a service).
-- A change later is expensive, so decide before any code is written.
+- A change later is expensive, so decide before any code is written. The language-neutral conformance vectors in ADR-015 reduce that cost: a second implementation of Core in another language can be validated against the same vectors without sharing code.
 
 ## To confirm
 

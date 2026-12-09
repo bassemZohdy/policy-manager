@@ -37,5 +37,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [012](012-storage-and-bundle-format.md) | Storage and bundle format | Proposed | D5, D6 | P0-6 |
 | [013](013-nesting-depth.md) | Nesting depth | Proposed | D7 | P0-7 |
 | [014](014-component-names.md) | Component names | Proposed | D10 | P0-8 |
+| [015](015-pluggable-engines-and-ports.md) | Pluggable engines and ports | Proposed | D11 | P0-16 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.
