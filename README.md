@@ -453,7 +453,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
-| D11 | Engine and port abstraction | How condition engines, evaluators and external dependencies plug in, and how implementations are validated against each other. |
+| D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
 | D12 | Interfaces and interface feature flags | Which protocols Verdict and Studio expose (HTTP and JSON, gRPC, sockets, standards adapters), and how each is switched on or off by external configuration. |
 
 Where each decision is recorded:
@@ -470,7 +470,7 @@ Where each decision is recorded:
 | D11 | ADR-015 |
 | D12 | ADR-016 |
 
-ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture) and ADR-007 (externalized configuration) record the requirements in sections 2 and 5.7 and were accepted 2026-12-09 (TASK-001.3). ADR-015 (pluggable engines and ports) and ADR-016 (interfaces and interface feature flags) record the requirements in sections 5.6 and 5.8, and stay proposed until their mechanism is reviewed.
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture) and ADR-007 (externalized configuration) record the requirements in sections 2 and 5.7 and were accepted 2026-12-09 (TASK-001.3). ADR-015 (pluggable engines and ports, section 5.6) was accepted 2026-12-09 (TASK-001.9). ADR-016 (interfaces and interface feature flags, section 5.8) stays proposed until its mechanism is reviewed.
 
 ---
 

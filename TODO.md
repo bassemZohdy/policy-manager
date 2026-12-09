@@ -28,7 +28,7 @@
     - Links: Depends: TASK-001.4
   - [x] **TASK-001.8** · low · Accept ADR-014: component names
     - Done when: record accepted and chosen artifact names verified free; `grep -q "^- Status: Accepted" docs/adr/014-component-names.md`
-  - [ ] **TASK-001.9** · mid · Accept ADR-015: pluggable engines and ports
+  - [x] **TASK-001.9** · mid · Accept ADR-015: pluggable engines and ports
     - Done when: record accepted, README FR-6.9 to FR-6.15 and NFR-14 consistent; `grep -q "^- Status: Accepted" docs/adr/015-pluggable-engines-and-ports.md`
     - Links: Depends: TASK-001.1
   - [ ] **TASK-001.10** · mid · Accept ADR-016: interfaces and feature flags
