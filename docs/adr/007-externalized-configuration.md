@@ -1,21 +1,21 @@
 # ADR-007: Externalized configuration
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Related: ADR-002, ADR-005, ADR-006, FR-7.1 to FR-7.9, NFR-10, NFR-13
-- The requirement is confirmed by the owner: the whole solution must be externally configurable. This record proposes how, and stays Proposed until the mechanism is reviewed.
+- Settled by: TASK-001.3
 
 ## Context
 
 Components must run in different environments from the same images, with no rebuild. At the same time, some settings change what a decision means. If those were taken from the environment of each Verdict instance, two instances running the same bundle could decide differently, which breaks determinism (ADR-004) and attribution of decisions to a bundle (ADR-005).
 
-## Decision (proposed)
+## Decision
 
 Configuration is split into three kinds, by what it can affect.
 
 **1. Operational configuration: how a component runs.**
 - Supplied through environment variables and config files, with this precedence from lowest to highest: built-in defaults, config file, environment variables, command-line flags.
-- Environment variable names are derived from the option path, for example `verdict.sync.interval` becomes `PM_VERDICT_SYNC_INTERVAL` (names are illustrative until the configuration schema is written).
+- Environment variable names are derived from the option path, for example `verdict.sync.interval` becomes `PM_VERDICT_SYNC_INTERVAL` (the exact option list is fixed by the configuration schema, TASK-003.3).
 - Validated against a schema at startup. Missing or invalid configuration stops the process with a clear message.
 - Secrets come from environment variables, mounted files (a `_FILE` suffix convention) or a secret store. They never appear in policies, bundles or logs.
 - The effective configuration is logged at startup with secrets masked.
@@ -48,8 +48,9 @@ Configuration is split into three kinds, by what it can affect.
 - **Verdict reading its configuration from Studio at runtime.** Couples Verdict to Studio on the decision path (ADR-002).
 - **Environment variables only.** Poor fit for structured configuration such as profiles and limits.
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- The environment variable naming scheme.
-- Whether hot reload of selected settings is needed earlier than Phase 3.
-- Whether Studio's authoring configuration lives only in files in Phase 1, with Registry storage added in Phase 2.
+- The requirement was already confirmed by the owner: the whole solution must be externally configurable. The mechanism above — the three-way split and its rules — is accepted as proposed (TASK-001.3), consistent with README FR-7.1 to FR-7.9 and NFR-13.
+- Environment variable names are derived from the option path with the `PM_` prefix (for example `verdict.sync.interval` becomes `PM_VERDICT_SYNC_INTERVAL`). The exact option list is fixed by the configuration schema (TASK-003.3); the derivation scheme is settled here.
+- Hot reload of selected settings is not needed earlier than Phase 3 (FR-7.9); most settings apply at start, as the Decision states.
+- Studio's authoring configuration lives only in files in Phase 1 (built-in profiles ship as files, FR-7.7); Registry storage for custom profiles is added in Phase 2.

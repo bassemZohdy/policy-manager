@@ -1,17 +1,16 @@
 # ADR-015: Pluggable engines and ports
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Decision ID: D11
 - Related: ADR-004, ADR-007, ADR-008, ADR-009, ADR-011, FR-6.9 to FR-6.15, NFR-14
-- Settled by: TODO P0-16
-- The requirement is confirmed by the owner: different engine implementations must be pluggable, so they can be tested and validated against each other. This record proposes the mechanism and stays Proposed until it is reviewed.
+- Settled by: TASK-001.9
 
 ## Context
 
 Several things need to be tried and compared: CEL against alternatives, different implementations of the same language, in-process engines against external ones. Components also need to be tested without their real dependencies. This needs a well-defined boundary, one shared gate that any implementation has to pass, no meaningful cost on the decision path, and no way for a deployment choice to change what a decision means (ADR-007).
 
-## Decision (proposed)
+## Decision
 
 **1. Two plug points, one registry.**
 - **Condition engine.** In-process, pure and compiled once.
@@ -67,10 +66,10 @@ The choice of adapter for a port that does not change decisions is operational c
 - **Implementation choice as a field in the policy.** Puts an operational detail into semantic configuration. The conformance gate makes it unnecessary.
 - **Plug-ins loaded dynamically at runtime** (shared libraries or WASM). More flexible, with a larger attack surface and a harder safety story. Revisit after Phase 1.
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- Two plug points (condition engine and evaluator leaf) sharing one registry.
-- The language is declared in the policy. The implementation is chosen by operational configuration, behind the conformance gate.
-- Two conformance layers and a differential runner.
-- Phase 1 ships at least two engines, the reference engine and the scripted one.
-- Compile-time registration only in Phase 1.
+- The requirement was already confirmed by the owner: different engine implementations must be pluggable, so they can be tested and validated against each other. The mechanism above is accepted as proposed (TASK-001.9), consistent with README FR-6.9 to FR-6.15 and NFR-14.
+- Two plug points (condition engine and evaluator leaf) sharing one registry: confirmed.
+- The language is declared in the policy; the implementation is chosen by operational configuration, behind the conformance gate: confirmed.
+- Two conformance layers and a differential runner: confirmed.
+- Phase 1 ships at least two engines through the interface, the reference engine and the scripted test engine, with compile-time registration only: confirmed. Dynamic loading stays out of scope for Phase 1.

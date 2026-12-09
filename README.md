@@ -80,7 +80,7 @@ Two planes, kept strictly separate: a control plane for authoring and distributi
 | **Core** | The evaluation library shared by Studio (for validation and the test console) and Verdict. One implementation guarantees that what you test is what runs. |
 | **Registry** | Storage for policies, versions, bundles and the audit log. |
 
-The names are proposals and are cheap to change before code exists.
+The short names are used in prose; published artifacts carry the `policy-manager-` prefix (ADR-014, accepted 2026-12-09, names verified free on the registries checked that day).
 
 **Architecture principles**
 - **Verdict is independent of Studio at decision time.** It starts from its last-known-good bundle (or a local bundle file) and keeps serving if Studio is unreachable.
@@ -136,9 +136,9 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `inputSchema` | The facts it needs (JSON Schema) |
 | `outcomeType` | An enum (ALLOW/DENY/MODIFY) or a typed value |
 | `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
-| `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf |
+| `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
-| `onIndeterminate` | `fail-closed`, `fail-open`, or `escalate` |
+| `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
 | `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
 
 Illustrative example. The condition syntax is a placeholder until the expression language is chosen in Phase 0.
@@ -210,7 +210,7 @@ rules:
 | Outcome | ALLOW / DENY / MODIFY | PERMIT / DENY | typed value (fee, tier, route) |
 | Combinator | deny-overrides | deny-overrides | first-match, priority or sum |
 | Default | ALLOW | DENY | a defined value |
-| Indeterminate | fail-closed | fail-closed | escalate |
+| Indeterminate | `{ outcome: DENY }` | `{ outcome: DENY }` | escalate |
 | Typical body | rules, classifier leaf | rules, external engine | decision table |
 
 Profiles are presets stored as configuration data, not code (FR-7.7). They pre-fill a new policy, including its default, and the policy then carries those values explicitly. A profile is never inherited at runtime, so what a policy does is always visible in the policy itself.
@@ -290,7 +290,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 |---|---|---|
 | FR-4.1 | `POST /v1/decide` takes a policy id (optional version) and an input, and returns the output contract. | 1 |
 | FR-4.2 | Input is validated against `inputSchema`. Invalid input yields INDETERMINATE with a reason, never a silent allow. | 1 |
-| FR-4.3 | `onIndeterminate` (fail-closed or fail-open) is applied at the policy root. | 1 |
+| FR-4.3 | `onIndeterminate` is applied at the policy root: `{ outcome }` or `error` in Phase 1, `escalate` in Phase 3 (FR-4.8). For decision-enum outcome types, `fail-closed` and `fail-open` are accepted aliases against the declared closed/open values; they are not valid for typed values. Intermediate `INDETERMINATE` children follow the combinator's rules (ADR-011). | 1, 3 |
 | FR-4.4 | Evaluation is in memory, with no network or database call on the decision path for rule and table policies. | 1 |
 | FR-4.5 | Health, readiness and metrics endpoints. Ready only after the first bundle is loaded. | 1 |
 | FR-4.6 | Batch decide. | 2 |
@@ -344,7 +344,7 @@ The whole solution is externally configurable. Operational settings come from ou
 | FR-7.5 | Settings that can change a decision result (defaults, failure modes, combinators, outcome types) live in the policy and travel in the bundle. They are never read from deployment configuration. | 1 |
 | FR-7.6 | The effective configuration, with secrets masked, is logged at startup. | 1 |
 | FR-7.7 | Purpose profiles (guardrail, authorization, business rule) are configuration data, not code. Built-in profiles ship as files and pre-fill new policies, including the default. Custom profiles can be added without a code change. | 1 (built-in), 2 (custom) |
-| FR-7.8 | Namespace constraints are configurable and enforced at publish, for example "the security namespace requires default DENY and fail-closed". | 3 |
+| FR-7.8 | Namespace constraints are configurable and enforced at publish, for example "the security namespace requires default DENY and `onIndeterminate: { outcome: DENY }`". | 3 |
 | FR-7.9 | Selected operational settings, such as log level, can change without a restart. | 3 |
 
 ### 5.8 Interfaces
@@ -439,22 +439,22 @@ Phase 1 is valid when all of these hold:
 
 ## 8. Open decisions
 
-D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
+D1 to D7 and D10 to D12 are settled in Phase 0 and their records in [docs/adr](docs/adr/README.md) are accepted. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
 
 | # | Decision | Notes |
 |---|---|---|
-| D1 | Implementation language(s) for core, Verdict and Studio | Verdict needs predictable low latency and a small footprint. Studio can use a different stack if the core is reusable (library or WASM). |
-| D2 | Condition and expression language | Must be deterministic, non-Turing-complete, typed and fast. CEL is the leading candidate, subject to availability in the chosen language. |
-| D3 | One Rule type with Policy as a root wrapper, or separate types | Leaning to one type. A policy is a named, scoped, versioned root rule with a default. |
-| D4 | INDETERMINATE semantics | Proposed: it is a state, it propagates to the parent, the combinator defines whether children errors are skipped or fail the composite, and `onIndeterminate` maps the final state at the root. |
-| D5 | Storage for the Registry | PostgreSQL is proposed from the start to avoid a later migration. A repository interface keeps this swappable. |
-| D6 | Bundle format and signing | Content-addressed archive, signature scheme to be chosen. |
-| D7 | Nested policies | Full tree from the start, or two levels (rules inside policies) until phase 3. |
+| D1 | Implementation language(s) for core, Verdict and Studio | Accepted 2026-12-09: Go for Core, Verdict and Studio API; TypeScript with a component framework for Studio UI ([ADR-008](docs/adr/008-language-and-stack.md), on the [expression-language spike](bench/language-spike.md) and ADR-009). Java is the recorded fallback. |
+| D2 | Condition and expression language | Accepted 2026-12-09: CEL (`cel@1`), spiked in [bench/language-spike.md](bench/language-spike.md). Availability confirmed for Go by ADR-008. |
+| D3 | One Rule type with Policy as a root wrapper, or separate types | Accepted 2026-12-09: one `Rule` type (`Input -> Output`); a policy is a named, scoped, versioned root rule plus metadata (schemas, `default`, failure mode, mode) ([ADR-010](docs/adr/010-rule-and-policy-typing.md)). Nesting depth is ADR-013. |
+| D4 | INDETERMINATE semantics | Accepted 2026-12-09: it is a state; each combinator defines how `INDETERMINATE` children combine (propagation is the safe default; deny-overrides and first-match tables in [ADR-011](docs/adr/011-indeterminate-semantics.md)); `onIndeterminate` (`{ outcome }`, `error`, `escalate`, with `fail-closed`/`fail-open` aliases for decision enums only) maps the final state at the root. |
+| D5 | Storage for the Registry | Accepted 2026-12-09: PostgreSQL from the start (append-only versions, audit table), behind a repository interface ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
+| D6 | Bundle format and signing | Accepted 2026-12-09: deterministic archive (`manifest.json` + `policies/<id>@<version>.json`, SHA-256 identified), OCI wrapper later; signing deferred to Phase 2, scheme chosen then ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
+| D7 | Nested policies | Accepted 2026-12-09: two levels in Phase 1 (one level of combinator over leaf rules; node schema admits deeper trees additively), composition by reference from Phase 3 ([ADR-013](docs/adr/013-nesting-depth.md)). |
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
-| D10 | Component names | Studio and Verdict are placeholders. |
-| D11 | Engine and port abstraction | How condition engines, evaluators and external dependencies plug in, and how implementations are validated against each other. |
-| D12 | Interfaces and interface feature flags | Which protocols Verdict and Studio expose (HTTP and JSON, gRPC, sockets, standards adapters), and how each is switched on or off by external configuration. |
+| D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
+| D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
+| D12 | Interfaces and interface feature flags | Accepted 2026-12-09: HTTP/JSON reference, gRPC+Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE bundle notification (Phase 2); every interface behind external feature flags, minimal defaults, startup failure on unknown/unavailable/none ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
 
 Where each decision is recorded:
 
@@ -470,13 +470,13 @@ Where each decision is recorded:
 | D11 | ADR-015 |
 | D12 | ADR-016 |
 
-ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture), ADR-007 (externalized configuration), ADR-015 (pluggable engines and ports) and ADR-016 (interfaces and interface feature flags) record the requirements in sections 2, 5.7, 5.6 and 5.8, and stay proposed until their mechanism is reviewed.
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 
 ---
 
 ## 9. Proposed repository layout
 
-Subject to D1.
+Per D1 (ADR-008); created by TASK-002.1.
 
 ```
 /spec          policy JSON Schema, output contract, decision API, engine interface, conformance vectors

@@ -1,10 +1,10 @@
 # ADR-010: Rule and policy typing
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Decision ID: D3
 - Related: ADR-003, ADR-011, ADR-013, FR-1.3, FR-1.4
-- Settled by: TODO P0-4
+- Settled by: TASK-001.4
 
 ## Context
 
@@ -24,12 +24,15 @@ A rule maps an input to an optional outcome. A policy also maps an input to an o
 | Traces | A tree of nodes | Three kinds of node |
 | Familiarity | Less common | Matches existing standards |
 
-## Decision (proposed, not yet decided)
+## Decision
 
-Recommend **A**.
+**Option A: one type, `Rule`; a `Policy` is a root rule plus metadata.**
+
 - It keeps the model small and makes nesting and later composition by reference straightforward.
 - It matches the contract-first definition in ADR-003: a policy is defined by input and output, not by how its body is built.
 - A policy stays a distinct, named, versioned and scoped thing, because it is the root rule plus metadata.
+
+**B (separate types, as in XACML) is rejected:** more concepts to learn, fixed nesting levels, and three kinds of trace node, in exchange for familiarity with existing standards. A's costs — a union-typed `body` schema node and tree traces — are accepted in the Consequences below.
 
 ## Consequences
 
@@ -37,6 +40,7 @@ Recommend **A**.
 - Traces are trees, and the UI has to render trees.
 - How deep nesting may go in Phase 1 is a separate decision (ADR-013).
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- Single type with `Policy` as a root wrapper, as recommended.
+- Single type with `Policy` as a root wrapper, as recommended: accepted (TASK-001.4), consistent with README §2 ("composites are rules too") and decision D3.
+- Nesting depth in Phase 1 stays a separate decision (ADR-013, TASK-001.7).

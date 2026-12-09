@@ -6,33 +6,6 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-001** · P0 · mid · L · Phase 0 decisions: finalize ADR-006 to ADR-016 (legacy P0-1 to P0-8, P0-16, P0-18)
-  - Done when: every child record is Accepted with a date, the ADR index and README open-decisions table match, and affected README requirements are consistent; `grep -c "^- Status: Accepted" docs/adr/00[6-9]-*.md docs/adr/01[0-6]-*.md`
-  - State: branch todo/TASK-001-phase-0-decisions-finalize from main; next: build children
-  - [ ] **TASK-001.1** · high · Expression-language spike through the engine-interface prototype, then accept ADR-009 (legacy P0-3)
-    - Done when: spike results for 100 conditions committed in `bench/language-spike.md` with per-candidate time, memory, error behaviour and cost limits, interface cost reported separately, and the record accepted; `grep -c "" bench/language-spike.md && grep -q "^- Status: Accepted" docs/adr/009-expression-language.md`
-  - [ ] **TASK-001.2** · mid · Accept ADR-008: language and stack (legacy P0-2)
-    - Done when: record accepted from the spike data, README D1 consistent; `grep -q "^- Status: Accepted" docs/adr/008-language-and-stack.md`
-    - Links: Depends: TASK-001.1
-  - [ ] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration (legacy P0-1)
-    - Done when: both records accepted, README FR-1.12 and FR-7.1 to FR-7.9 consistent; `grep -q "^- Status: Accepted" docs/adr/006-configurable-default-posture.md && grep -q "^- Status: Accepted" docs/adr/007-externalized-configuration.md`
-  - [ ] **TASK-001.4** · mid · Accept ADR-010: rule and policy typing (legacy P0-4)
-    - Done when: record accepted, README D3 consistent; `grep -q "^- Status: Accepted" docs/adr/010-rule-and-policy-typing.md`
-  - [ ] **TASK-001.5** · high · Accept ADR-011: INDETERMINATE semantics (legacy P0-5)
-    - Done when: truth tables, `onIndeterminate` forms and enum aliases confirmed, README `fail-closed`/`fail-open` wording aligned; `grep -q "^- Status: Accepted" docs/adr/011-indeterminate-semantics.md`
-    - Links: Depends: TASK-001.1
-  - [ ] **TASK-001.6** · mid · Accept ADR-012: storage and bundle format (legacy P0-6)
-    - Done when: record accepted, README D5 and D6 consistent; `grep -q "^- Status: Accepted" docs/adr/012-storage-and-bundle-format.md`
-  - [ ] **TASK-001.7** · mid · Accept ADR-013: nesting depth (legacy P0-7)
-    - Done when: record accepted and consistent with ADR-010; `grep -q "^- Status: Accepted" docs/adr/013-nesting-depth.md`
-    - Links: Depends: TASK-001.4
-  - [ ] **TASK-001.8** · low · Accept ADR-014: component names (legacy P0-8)
-    - Done when: record accepted and chosen artifact names verified free; `grep -q "^- Status: Accepted" docs/adr/014-component-names.md`
-  - [ ] **TASK-001.9** · mid · Accept ADR-015: pluggable engines and ports (legacy P0-16)
-    - Done when: record accepted, README FR-6.9 to FR-6.15 and NFR-14 consistent; `grep -q "^- Status: Accepted" docs/adr/015-pluggable-engines-and-ports.md`
-    - Links: Depends: TASK-001.1
-  - [ ] **TASK-001.10** · mid · Accept ADR-016: interfaces and feature flags (legacy P0-18)
-    - Done when: record accepted, README FR-8.1 to FR-8.14 and NFR-15 consistent; `grep -q "^- Status: Accepted" docs/adr/016-decision-interfaces-and-feature-flags.md`
 - [ ] **TASK-002** · P0 · mid · L · Repo skeleton, CI and dev environment
   - Done when: directory layout per README section 9, CI green except the pending conformance job, and the dev environment starts with one command; `bash .todo/check.sh`
   - Links: Depends: TASK-001
@@ -47,7 +20,7 @@
     - Done when: valid and invalid samples under `spec/examples/` pass or fail as expected, including a policy with no `default`; `bash .todo/check.sh`
   - [ ] **TASK-003.2** · mid · Output contract and decide API: `spec/output.schema.json` and OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` with the error model
     - Done when: error model covers unknown policy, unknown version, no bundle, malformed request, oversize, bad credentials and disabled endpoint, mapped to HTTP and gRPC codes; `bash .todo/check.sh`
-  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, env naming, interface flags, profile format and three built-in profiles
+  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, option list and per-option env names under ADR-007 derivation, interface flags, profile format and three built-in profiles
     - Done when: samples validate, the generated `docs/configuration.md` lists every option, and a fourth profile file needs no code change; `bash .todo/check.sh`
   - [ ] **TASK-003.4** · high · Conformance vectors, two layers, at least 50 transport-neutral cases
     - Done when: negative and boundary cases present (missing field, wrong type, expression error, default ALLOW and DENY with `defaultApplied`, every ADR-011 truth-table row), format documented and reviewed; `bash .todo/check.sh`
