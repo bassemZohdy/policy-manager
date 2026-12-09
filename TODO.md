@@ -26,8 +26,9 @@
   - [x] **TASK-001.7** · mid · Accept ADR-013: nesting depth
     - Done when: record accepted and consistent with ADR-010; `grep -q "^- Status: Accepted" docs/adr/013-nesting-depth.md`
     - Links: Depends: TASK-001.4
-  - [ ] **TASK-001.8** · low · Accept ADR-014: component names
+  - [/] **TASK-001.8** · low · Accept ADR-014: component names
     - Done when: record accepted and chosen artifact names verified free; `grep -q "^- Status: Accepted" docs/adr/014-component-names.md`
+    - State: attempts 0/3; baseline none; branch todo/TASK-001.8-accept-adr-014-component-names from todo/TASK-001-phase-0-decisions-finalize; next: read docs
   - [ ] **TASK-001.9** · mid · Accept ADR-015: pluggable engines and ports
     - Done when: record accepted, README FR-6.9 to FR-6.15 and NFR-14 consistent; `grep -q "^- Status: Accepted" docs/adr/015-pluggable-engines-and-ports.md`
     - Links: Depends: TASK-001.1
