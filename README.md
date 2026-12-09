@@ -445,7 +445,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 |---|---|---|
 | D1 | Implementation language(s) for core, Verdict and Studio | Accepted 2026-12-09: Go for Core, Verdict and Studio API; TypeScript with a component framework for Studio UI ([ADR-008](docs/adr/008-language-and-stack.md), on the [expression-language spike](bench/language-spike.md) and ADR-009). Java is the recorded fallback. |
 | D2 | Condition and expression language | Accepted 2026-12-09: CEL (`cel@1`), spiked in [bench/language-spike.md](bench/language-spike.md). Availability confirmed for Go by ADR-008. |
-| D3 | One Rule type with Policy as a root wrapper, or separate types | Leaning to one type. A policy is a named, scoped, versioned root rule with a default. |
+| D3 | One Rule type with Policy as a root wrapper, or separate types | Accepted 2026-12-09: one `Rule` type (`Input -> Output`); a policy is a named, scoped, versioned root rule plus metadata (schemas, `default`, failure mode, mode) ([ADR-010](docs/adr/010-rule-and-policy-typing.md)). Nesting depth is ADR-013. |
 | D4 | INDETERMINATE semantics | Proposed: it is a state, it propagates to the parent, the combinator defines whether children errors are skipped or fail the composite, and `onIndeterminate` maps the final state at the root. |
 | D5 | Storage for the Registry | PostgreSQL is proposed from the start to avoid a later migration. A repository interface keeps this swappable. |
 | D6 | Bundle format and signing | Content-addressed archive, signature scheme to be chosen. |

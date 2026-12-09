@@ -32,7 +32,7 @@ Accepting a record means changing its status and date in the same commit that ca
 | [007](007-externalized-configuration.md) | Externalized configuration | Accepted | | TASK-001.3 |
 | [008](008-language-and-stack.md) | Language and stack | Accepted | D1 | TASK-001.2 |
 | [009](009-expression-language.md) | Condition and expression language | Accepted | D2 | TASK-001.1 |
-| [010](010-rule-and-policy-typing.md) | Rule and policy typing | Proposed | D3 | P0-4 |
+| [010](010-rule-and-policy-typing.md) | Rule and policy typing | Accepted | D3 | TASK-001.4 |
 | [011](011-indeterminate-semantics.md) | INDETERMINATE semantics | Proposed | D4 | P0-5 |
 | [012](012-storage-and-bundle-format.md) | Storage and bundle format | Proposed | D5, D6 | P0-6 |
 | [013](013-nesting-depth.md) | Nesting depth | Proposed | D7 | P0-7 |
