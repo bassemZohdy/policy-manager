@@ -31,7 +31,7 @@ Accepting a record means changing its status and date in the same commit that ca
 | [006](006-configurable-default-posture.md) | Configurable default posture | Proposed | | P0-1 |
 | [007](007-externalized-configuration.md) | Externalized configuration | Proposed | | P0-1 |
 | [008](008-language-and-stack.md) | Language and stack | Proposed | D1 | P0-2 |
-| [009](009-expression-language.md) | Condition and expression language | Proposed | D2 | P0-3 |
+| [009](009-expression-language.md) | Condition and expression language | Accepted | D2 | TASK-001.1 |
 | [010](010-rule-and-policy-typing.md) | Rule and policy typing | Proposed | D3 | P0-4 |
 | [011](011-indeterminate-semantics.md) | INDETERMINATE semantics | Proposed | D4 | P0-5 |
 | [012](012-storage-and-bundle-format.md) | Storage and bundle format | Proposed | D5, D6 | P0-6 |

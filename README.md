@@ -444,7 +444,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | # | Decision | Notes |
 |---|---|---|
 | D1 | Implementation language(s) for core, Verdict and Studio | Verdict needs predictable low latency and a small footprint. Studio can use a different stack if the core is reusable (library or WASM). |
-| D2 | Condition and expression language | Must be deterministic, non-Turing-complete, typed and fast. CEL is the leading candidate, subject to availability in the chosen language. |
+| D2 | Condition and expression language | Accepted 2026-12-09: CEL (`cel@1`), spiked in [bench/language-spike.md](bench/language-spike.md). ADR-008 tracks availability in the chosen implementation language. |
 | D3 | One Rule type with Policy as a root wrapper, or separate types | Leaning to one type. A policy is a named, scoped, versioned root rule with a default. |
 | D4 | INDETERMINATE semantics | Proposed: it is a state, it propagates to the parent, the combinator defines whether children errors are skipped or fail the composite, and `onIndeterminate` maps the final state at the root. |
 | D5 | Storage for the Registry | PostgreSQL is proposed from the start to avoid a later migration. A repository interface keeps this swappable. |
