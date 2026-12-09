@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: planning.** This repository currently holds requirements and a phased plan only. See [TODO.md](TODO.md) for the task plan.
+**Status: planning.** This repository currently holds requirements, architecture decision records and a phased plan only. See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 ---
 
@@ -42,7 +42,7 @@ Policy Manager gives one definition of a policy and one way to author, deploy, a
 | **Decision vs enforcement** | The platform decides. The calling system enforces what it is told. This keeps policies free of side effects and safe to replay. |
 
 Three rules of thumb behind the model:
-1. A false condition is not a "deny". `NOT_APPLICABLE` means the rule had nothing to say, and the policy's default decides what happens next.
+1. A false condition is not an implicit "deny" or "allow". `NOT_APPLICABLE` means the rule had nothing to say. What happens when no rule fires is configured explicitly on every policy through its `default`: DENY for security rules (default-deny), typically ALLOW for a guardrail, a defined value or none for a business rule.
 2. Composites are rules too. Combining rules produces something with the same shape as a rule, so policies can be nested.
 3. Anything non-deterministic (an AI agent, a classifier) is a leaf evaluator only. Combinators stay deterministic, so non-determinism enters at known, traceable points.
 
@@ -89,6 +89,7 @@ The names are proposals and are cheap to change before code exists.
 - **Evaluation is in-memory.** No network or database call on the decision path for rule and table policies.
 - **Pull first.** Verdict polls with conditional requests. Push notification is added later to shorten propagation delay, with polling kept as the fallback.
 - **One evaluation core, one conformance suite.** Shared test vectors guard behaviour across components and any future SDKs.
+- **Everything is configured from outside.** Components read operational settings from environment variables and config files, and no environment-specific value is built into an image. Anything that can change a decision result (defaults, failure modes, combinators, outcome types) lives in the policy and travels in its bundle, never in deployment configuration, so two instances running the same bundle always decide the same way.
 
 ---
 
@@ -103,7 +104,7 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `inputSchema` | The facts it needs (JSON Schema) |
 | `outcomeType` | An enum (ALLOW/DENY/MODIFY) or a typed value |
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf |
-| `default` | The outcome when no rule fires, or none |
+| `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
 | `onIndeterminate` | `fail-closed`, `fail-open`, or `escalate` |
 | `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
 
@@ -128,6 +129,24 @@ rules:
       obligations: [{ type: log }]
 ```
 
+A security policy uses the same model with a different default. Nothing is allowed unless a rule says so:
+
+```yaml
+id: records-access
+description: Who may read a record
+scope: { kind: data-access }
+inputSchema: ref://schemas/data-access
+outcomeType: Decision            # ALLOW | DENY
+combinator: first-match
+default: { outcome: DENY, reason: No rule allows this access }
+onIndeterminate: fail-closed
+mode: enforce
+rules:
+  - id: owner-can-read
+    when: input.action == "read" && input.user == input.resource.owner
+    then: { outcome: ALLOW }
+```
+
 ### Output contract (identical for every purpose)
 
 ```json
@@ -141,12 +160,13 @@ rules:
     "version": 7,
     "bundle": "sha256:...",
     "mode": "enforce",
+    "defaultApplied": false,
     "evaluated": [{ "rule": "block-external-email", "fired": true }]
   }
 }
 ```
 
-`status` is `FIRED`, `NOT_APPLICABLE` or `INDETERMINATE`. `outcome` is present only when `FIRED`.
+`status` is `FIRED`, `NOT_APPLICABLE` or `INDETERMINATE`. `outcome` is present only when `FIRED`. `trace.defaultApplied` is true when no rule fired and the policy's `default` produced the result, so an audit can tell a rule that denied from a default that denied.
 
 ### Purposes are profiles, not different systems
 
@@ -157,6 +177,8 @@ rules:
 | Default | ALLOW | DENY | a defined value |
 | Indeterminate | fail-closed | fail-closed | escalate |
 | Typical body | rules, classifier leaf | rules, external engine | decision table |
+
+Profiles are presets stored as configuration data, not code (FR-7.7). They pre-fill a new policy, including its default, and the policy then carries those values explicitly. A profile is never inherited at runtime, so what a policy does is always visible in the policy itself.
 
 ### Body forms
 
@@ -191,6 +213,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-1.9 | Shared outcome-type registry so callers know what to expect. | 3 |
 | FR-1.10 | Policy composition by reference, validated as acyclic. | 3 |
 | FR-1.11 | Evaluator leaves: external engine, classifier, agent. | 4 |
+| FR-1.12 | The default is a required, explicit field: an outcome, or `none` to return NOT_APPLICABLE. A false condition never implies allow or deny. Security policies set DENY. The output records whether the default was applied. | 1 |
 
 ### 5.2 Studio (control panel)
 
@@ -266,7 +289,23 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-6.7 | GitOps: policies as code synchronised from Git. | 5 |
 | FR-6.8 | Kubernetes CRD and operator. | 5 |
 
-### 5.7 Non-functional requirements
+### 5.7 Configuration
+
+The whole solution is externally configurable. Operational settings come from outside the artifact. Settings that change what a decision means stay inside the policy, so they are versioned, reviewed and traced.
+
+| ID | Requirement | Phase |
+|---|---|---|
+| FR-7.1 | Every component is configured only through externalized configuration: environment variables and config files, with a documented precedence (defaults, then file, then environment, then command-line flags). No environment-specific value is built into an image or hard-coded. | 1 |
+| FR-7.2 | Configuration is validated against a schema at startup. Invalid or missing required configuration stops the process with a clear message. | 1 |
+| FR-7.3 | A configuration reference lists every option with its type, default and whether it is a secret. | 1 |
+| FR-7.4 | Secrets come from environment variables, mounted files or a secret store. They never appear in policies, bundles or logs. | 1 |
+| FR-7.5 | Settings that can change a decision result (defaults, failure modes, combinators, outcome types) live in the policy and travel in the bundle. They are never read from deployment configuration. | 1 |
+| FR-7.6 | The effective configuration, with secrets masked, is logged at startup. | 1 |
+| FR-7.7 | Purpose profiles (guardrail, authorization, business rule) are configuration data, not code. Built-in profiles ship as files and pre-fill new policies, including the default. Custom profiles can be added without a code change. | 1 (built-in), 2 (custom) |
+| FR-7.8 | Namespace constraints are configurable and enforced at publish, for example "the security namespace requires default DENY and fail-closed". | 3 |
+| FR-7.9 | Selected operational settings, such as log level, can change without a restart. | 3 |
+
+### 5.8 Non-functional requirements
 
 Numeric targets are initial proposals. They are validated against a benchmark in Phase 1 and then adjusted or confirmed.
 
@@ -284,6 +323,7 @@ Numeric targets are initial proposals. They are validated against a benchmark in
 | NFR-10 | Portability | Container images. Runs on Kubernetes, including as a non-root user with an arbitrary UID. No cloud-vendor lock-in. |
 | NFR-11 | Self-hosting | No external SaaS dependency and no telemetry sent out of the deployment. |
 | NFR-12 | Safe failure | An invalid bundle is rejected and the previous one stays active. Unknown policy or missing bundle yields an explicit error, never an implicit allow. |
+| NFR-13 | Configurability | All operational behaviour is controlled by external configuration without a rebuild. Two instances with different operational settings, running the same bundle, produce identical decisions. |
 
 ---
 
@@ -309,7 +349,7 @@ Build the smallest end-to-end loop first, prove it works, then add capability. D
 | Phase | Theme | What it delivers |
 |---|---|---|
 | **0** | Foundations | Decisions and specs before code: implementation language, expression language, policy schema, output contract, conformance vectors, repo skeleton and CI. |
-| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies, decision logs, Docker Compose, a benchmark baseline. |
+| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, decision logs, Docker Compose, a benchmark baseline. |
 | **2** | Production core | Authentication and RBAC, signed bundles, environments, audit log, decision tables, static analysis, saved tests, push updates, fleet view, CLI, gRPC. |
 | **3** | Governance and lifecycle | Shadow and advisory modes, review and approval, decision-log store and explorer, replay and what-if, outcome-type registry, policy composition, canary rollout, namespaces. |
 | **4** | Pluggable evaluators | External engines, classifiers and agents as leaves with timeouts and circuit breakers. Gateway adapters and embeddable library. |
@@ -320,16 +360,17 @@ Build the smallest end-to-end loop first, prove it works, then add capability. D
 Phase 1 is valid when all of these hold:
 1. A policy created in the Studio UI can be tested, published, picked up by Verdict within the poll interval, and answer decision requests correctly with a trace.
 2. Stopping Studio does not affect a running Verdict, which keeps answering from its last-known-good bundle. A Verdict started while Studio is down reports not-ready, because offline start from a local bundle file is planned for Phase 2 (FR-3.5).
-3. Two policies for different purposes run on the same engine with no code change: a guardrail (enum outcome, deny-overrides) and a business rule (computed outcome, first-match).
+3. Three policies for different purposes run on the same engine with no code change: a guardrail (enum outcome, deny-overrides, default ALLOW), a business rule (computed outcome, first-match) and a security rule whose default is DENY, which denies when no rule matches and says so in the trace.
 4. An invalid input yields INDETERMINATE and the configured failure mode, never a silent allow.
 5. A benchmark exists and has recorded a latency and throughput baseline against NFR-1 and NFR-2.
 6. The conformance vectors pass on the shared core, used by both Studio and Verdict.
+7. Studio and Verdict run entirely from environment variables and config files. An invalid configuration stops startup with a clear message. Two Verdict instances with different operational settings give identical decisions for the same bundle.
 
 ---
 
 ## 8. Open decisions
 
-D1 to D7 and D10 are settled in Phase 0 and each becomes a short decision record under `docs/adr/`. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
+D1 to D7 and D10 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
 
 | # | Decision | Notes |
 |---|---|---|
@@ -344,6 +385,20 @@ D1 to D7 and D10 are settled in Phase 0 and each becomes a short decision record
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
 | D10 | Component names | Studio and Verdict are placeholders. |
 
+Where each decision is recorded:
+
+| Decision | Record |
+|---|---|
+| D1 | ADR-008 |
+| D2 | ADR-009 |
+| D3 | ADR-010 |
+| D4 | ADR-011 |
+| D5, D6 | ADR-012 |
+| D7 | ADR-013 |
+| D10 | ADR-014 |
+
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture) and ADR-007 (externalized configuration) record the requirements in sections 2 and 5.7, and stay proposed until their mechanism is reviewed.
+
 ---
 
 ## 9. Proposed repository layout
@@ -357,8 +412,10 @@ Subject to D1.
 /studio-api    control-plane backend
 /studio-ui     web interface
 /bench         benchmark harness and baseline results
+/config        example configuration files and built-in purpose profiles
 /deploy        Docker Compose, later Helm and manifests
 /docs/adr      decision records
+/docs          configuration reference (generated from the configuration schema)
 ```
 
 ---

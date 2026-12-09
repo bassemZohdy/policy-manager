@@ -1,0 +1,41 @@
+# Architecture decision records
+
+Decisions that shape Policy Manager, one file per decision. Requirements are in the [README](../../README.md) and tasks are in [TODO.md](../../TODO.md).
+
+## Format
+
+Every record has a status, a date, the related decision IDs from the README (D1 to D10) and four sections: Context, Decision, Consequences, Alternatives considered. Records that are still open end with a short list of what the owner has to confirm.
+
+Files are named `NNN-short-title.md`. Numbers are never reused.
+
+## Statuses
+
+| Status | Meaning |
+|---|---|
+| Proposed | Options and a recommendation are written down, but nothing is decided. The record says what has to be confirmed. |
+| Accepted | Decided. An accepted record is not rewritten. A change is a new record that supersedes it. |
+| Superseded by ADR-NNN | Replaced by a later decision. |
+| Deprecated | No longer relevant, with nothing replacing it. |
+
+Accepting a record means changing its status and date in the same commit that carries the decision.
+
+## Index
+
+| ADR | Title | Status | Decision | Settled by |
+|---|---|---|---|---|
+| [001](001-record-architecture-decisions.md) | Record architecture decisions | Accepted | | |
+| [002](002-control-plane-and-data-plane-separation.md) | Control plane and data plane separation | Accepted | | |
+| [003](003-policy-contract-and-decision-enforcement-separation.md) | Policy contract, and decision separate from enforcement | Accepted | | |
+| [004](004-deterministic-evaluation-and-agent-leaves.md) | Deterministic evaluation, agents as leaves only | Accepted | | |
+| [005](005-immutable-bundles-and-pull-first-distribution.md) | Immutable bundles and pull-first distribution | Accepted | | |
+| [006](006-configurable-default-posture.md) | Configurable default posture | Proposed | | P0-1 |
+| [007](007-externalized-configuration.md) | Externalized configuration | Proposed | | P0-1 |
+| [008](008-language-and-stack.md) | Language and stack | Proposed | D1 | P0-2 |
+| [009](009-expression-language.md) | Condition and expression language | Proposed | D2 | P0-3 |
+| [010](010-rule-and-policy-typing.md) | Rule and policy typing | Proposed | D3 | P0-4 |
+| [011](011-indeterminate-semantics.md) | INDETERMINATE semantics | Proposed | D4 | P0-5 |
+| [012](012-storage-and-bundle-format.md) | Storage and bundle format | Proposed | D5, D6 | P0-6 |
+| [013](013-nesting-depth.md) | Nesting depth | Proposed | D7 | P0-7 |
+| [014](014-component-names.md) | Component names | Proposed | D10 | P0-8 |
+
+D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.
