@@ -6,6 +6,7 @@
 - Related: ADR-002, ADR-003, ADR-004, ADR-005, ADR-007, ADR-015, FR-3.4, FR-4.1, FR-4.5 to FR-4.7, FR-4.11, FR-6.5, FR-8.1 to FR-8.14, NFR-1, NFR-7, NFR-13, NFR-15
 - Settled by: TODO P0-18
 - The requirement is confirmed by the owner: support interfaces that match the requirements (API, gRPC, sockets), evaluate all options before adding any, go with the most suitable, and make the selected interface options switchable through external configuration feature flags. This record proposes the choice and the mechanism, and stays Proposed until it is reviewed.
+- Amended by the owner on 2026-12-09: gRPC moves from Phase 2 to Phase 1 as a second transport over the same contract, because most service-to-service callers and agent frameworks that call guardrails expect gRPC. HTTP and JSON stays the reference interface and gRPC stays off by default. This is an adoption argument, not a performance one, so the benchmark still decides whether gRPC earns its place on speed.
 
 ## Context
 
@@ -27,7 +28,7 @@ Ratings are judgements from the design, not measurements. The latency column is 
 | Option | Latency | Caller reach | Tooling | Contract and evolution | Operations | Build and run cost | Result |
 |---|---|---|---|---|---|---|---|
 | HTTP/1.1 and JSON | Good | Strong: any language, curl, agent frameworks | Strong | Strong: OpenAPI, and JSON Schema is already used for policies | Strong: every proxy, balancer and mesh | Low | **Adopt, Phase 1, reference interface** |
-| gRPC (HTTP/2, protobuf) | Good | Fair: generated clients, browsers need a proxy | Good | Fair: typed envelope, but the input is dynamic per policy | Good: needs HTTP/2-aware balancing, native in Envoy | Medium | **Adopt, Phase 2, off by default** |
+| gRPC (HTTP/2, protobuf) | Good | Fair: generated clients, browsers need a proxy | Good | Fair: typed envelope, but the input is dynamic per policy | Good: needs HTTP/2-aware balancing, native in Envoy | Medium | **Adopt, Phase 1 (unary decide), second transport over the same contract, off by default** |
 | WebSocket | Good once connected | Fair | Weak | Weak: correlation and backpressure must be invented | Weak: long-lived connections, rebalancing, token rotation | High | Not adopted |
 | Custom TCP protocol | Best | Weak: every caller needs an SDK | Weak | Weak: own versioning | Weak | High | Not adopted |
 | Unix domain socket carrying HTTP or gRPC | Best | Local callers only | Good | Same as the protocol it carries | Good for sidecars, no network exposure | Low | **Adopt as a transport option, Phase 2** |
@@ -40,7 +41,7 @@ Ratings are judgements from the design, not measurements. The latency column is 
 
 What drives the result:
 - **Reach decides the reference interface.** HTTP and JSON works for every caller on the list with no client library, which matters for a generic platform whose callers are not known in advance. It also matches the JSON-based policy model.
-- **Transport is not the dominant cost.** The expected costs are building and validating the input, tracing and logging, and these are the same on any transport. gRPC does not remove them, because the input is defined per policy by its JSON Schema, so protobuf can only carry it as a dynamic structure. The benefits of gRPC are multiplexing, streaming, generated clients and native gateway support, not a faster evaluation. That is why it comes second and has to prove itself in the benchmark.
+- **Transport is not the dominant cost.** The expected costs are building and validating the input, tracing and logging, and these are the same on any transport. gRPC does not remove them, because the input is defined per policy by its JSON Schema, so protobuf can only carry it as a dynamic structure. The benefits of gRPC are multiplexing, streaming, generated clients and native gateway support, not a faster evaluation. That is why HTTP stays the reference interface. gRPC is adopted in Phase 1 for adoption: service-to-service callers and agent frameworks that call guardrails commonly expect it. Its performance is still measured against HTTP in the Phase 1 benchmark, and it is reported, not assumed.
 - **A custom protocol or WebSocket gains nothing over HTTP/2 keep-alive** for request and response traffic, and costs an SDK per language.
 - **Standards come as adapters, not as the contract.** AuthZEN and Envoy shapes are fixed and cannot carry the full output contract, so they are mappings on top of the same service.
 - **Sockets are a transport, not a protocol.** A Unix domain socket under HTTP or gRPC gives sidecar deployments a listener with no network exposure and the lowest latency, without a new protocol.
@@ -73,7 +74,7 @@ An error never reads as an allow (NFR-12).
 
 | Surface | Phase 1 | Later |
 |---|---|---|
-| Decision | HTTP and JSON | gRPC and Unix socket listeners (Phase 2), AuthZEN adapter (Phase 3), Envoy ext_authz adapter (Phase 4), in-process library (Phase 4) |
+| Decision | HTTP and JSON (reference), gRPC unary decide, off by default | gRPC batch and Unix socket listeners (Phase 2), AuthZEN adapter (Phase 3), Envoy ext_authz adapter (Phase 4), in-process library (Phase 4) |
 | Operations | HTTP on a separate listener | |
 | Studio API | REST and OpenAPI | CLI as a client (Phase 2) |
 | Distribution | HTTP pull | SSE notification (Phase 2) |
@@ -109,7 +110,7 @@ verdict:
         batch: false                # Phase 2
       adapters:
         authzen: false              # Phase 3
-    grpc:                           # Phase 2
+    grpc:                           # Phase 1, off by default
       enabled: false
       listen: "0.0.0.0:9000"
       adapters:
@@ -134,7 +135,7 @@ studio:
 | `interfaces.http.endpoints.decide` | Verdict | true | 1 |
 | `interfaces.http.endpoints.batch` | Verdict | false | 2 |
 | `interfaces.http.adapters.authzen` | Verdict | false | 3 |
-| `interfaces.grpc.enabled` | Verdict | false | 2 |
+| `interfaces.grpc.enabled` | Verdict | false | 1 |
 | `interfaces.grpc.adapters.extAuthz` | Verdict | false | 4 |
 | `interfaces.management.enabled` | Verdict | true | 1 |
 | `sync.push.enabled` | Verdict | false | 2 |
@@ -143,12 +144,12 @@ studio:
 | `interfaces.bundles.enabled` | Studio | true | 1 |
 | `distribution.push.sse.enabled` | Studio | false | 2 |
 
-**5. A new interface is admitted by a gate**, like an engine (ADR-015). It must pass the conformance vectors end to end, map errors as in the table, carry the interface label in metrics and logs, and be benchmarked against the reference interface. gRPC has to show its figures against HTTP before Phase 2 closes.
+**5. A new interface is admitted by a gate**, like an engine (ADR-015). It must pass the conformance vectors end to end, map errors as in the table, carry the interface label in metrics and logs, and be benchmarked against the reference interface. gRPC has to show its figures against HTTP in the Phase 1 benchmark (P1-G3) before Phase 1 closes.
 
 ## Consequences
 
-- Phase 1 has one decision interface and one operations interface to build, test and secure. The seam for the others exists from the start, so adding gRPC is an adapter and a proto file, not a redesign.
-- The decision contract is written once, in the OpenAPI file and the output schema, and the other interfaces are derived from it. The protobuf definition of the envelope is added in Phase 2 and is checked against the same vectors.
+- Phase 1 has two decision interfaces (HTTP and gRPC, with gRPC off by default) and one operations interface to build, test and secure. The seam for the others exists from the start, so gRPC is an adapter and a proto file, not a redesign, and it adds a protobuf toolchain and a second error mapping to Phase 1.
+- The decision contract is written once, in the OpenAPI file and the output schema, and the other interfaces are derived from it. The protobuf definition of the envelope is added in Phase 1 and is checked against the same vectors.
 - Every enabled interface is attack surface, which is why the defaults are minimal and unauthenticated access to a non-loopback address needs an explicit acknowledgment.
 - The vectors have to run through a transport, so the vector format must not assume HTTP.
 - Interface flags are a new kind of option that operators will want to change at runtime. Phase 1 keeps them at startup to keep the failure modes simple.
@@ -156,17 +157,18 @@ studio:
 ## Alternatives considered
 
 - **Build all the interfaces in Phase 1.** More reach early, but each one needs its own tests, security review and benchmark, and nothing yet shows which ones are needed.
-- **gRPC as the primary interface.** Wins on streaming and gateway support, but costs every caller a generated client and does not reduce the dominant costs.
+- **gRPC as the primary interface.** Wins on streaming and gateway support, but costs every caller a generated client and does not reduce the dominant costs. Not adopted: HTTP and JSON stays the reference contract, and gRPC is a second transport over it.
+- **gRPC in Phase 2, after a benchmark.** The original proposal. It kept Phase 1 smaller, but delays the interface that many service and agent callers expect. Replaced by the Phase 1 adoption above.
 - **A runtime feature-flag service (OpenFeature or a vendor).** Adds a dependency and runtime variability, conflicts with self-hosting (NFR-11), and is not needed: these flags change rarely and are not user-targeted.
 - **Interface flags inside the bundle.** The set of open ports is a property of an instance, not of a policy. Putting it in the bundle would couple a publish to network exposure.
 - **Compile-time selection with build tags only.** Needs a rebuild per variant, which conflicts with ADR-007. Build tags can still remove an interface from a build, and the startup check then reports it clearly.
 
 ## To confirm
 
-- HTTP and JSON as the reference interface, and gRPC in Phase 2 after a benchmark against it.
+- HTTP and JSON as the reference interface, and gRPC (unary decide) in Phase 1 as a second transport, off by default, benchmarked against HTTP in the same phase.
 - The set of options not adopted: WebSocket, custom TCP protocol, GraphQL, a message bus on the decision path and an MCP tool for decisions.
 - Unix domain sockets as a listener option for HTTP and gRPC, not a separate protocol.
 - SSE for bundle-change notification, with polling as the fallback.
 - AuthZEN in Phase 3 and Envoy ext_authz in Phase 4, both as adapters that are off by default.
 - Minimal defaults, startup-only flags in Phase 1, and the failure rules for unknown, unavailable or missing interfaces.
-- Authentication modes in Phase 1 (`none` with an acknowledgment, and API key), which brings part of the Phase 2 security work forward for the decide API.
+- Authentication modes in Phase 1 (`none` with an acknowledgment, and API key), which brings part of the Phase 2 security work forward for the decide API. The same two modes apply to gRPC, with the key sent as call metadata.

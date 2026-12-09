@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Performance targets (2026-12-09)
   - `README.md` section 5.10: proposed latency, throughput and reliability targets for in-process evaluation and for the Verdict endpoint, how to measure them, and the trigger for revisiting the implementation language.
   - `TODO.md`: the benchmark task (P1-G3) compares its baseline with these targets.
+- gRPC in Phase 1 (2026-12-09)
+  - ADR-016 amended at the owner's request: gRPC unary decide moves from Phase 2 to Phase 1 as a second transport over the same contract, off by default, with HTTP and JSON staying the reference interface. `README.md` (FR-4.7, FR-8.11, roadmap, exit criterion 9) and `TODO.md` (task P1-J8, Phase 2 epic) are updated to match. The benchmark (P1-G3) still reports gRPC against HTTP.
 - ADR-017 runtime flavors and performance budget (2026-12-09)
   - Proposed: one Verdict runtime first, flavors as implementations behind one contract, Cedar as a language, and the conditions for a second runtime. `README.md` gets open decision D13, and `TODO.md` gets the review task P0-19.
 - Architecture decision records in `docs/adr/` (2026-12-09)

@@ -28,7 +28,7 @@ Each task finalizes one proposed ADR: read its options and "To confirm" list, de
 - [ ] **P0-7 ADR-013 nesting depth (D7).** Depends on P0-4.
 - [ ] **P0-8 ADR-014 component names (D10).** Check that the chosen artifact names are free before anything is published.
 - [ ] **P0-16 ADR-015 engine and port abstraction (D11).** Review the two plug points, language versus implementation, the conformance gate, the two vector layers, the differential runner and the compile-time-registration limit. P0-3 prototypes the interface, and this task finalizes it. Acceptance: record accepted or amended, and README requirements FR-6.9 to FR-6.15 and NFR-14 consistent with it.
-- [ ] **P0-18 ADR-016 interfaces and interface feature flags (D12).** Review the evaluation of decision interfaces and the options not adopted, HTTP and JSON as the reference interface, gRPC in Phase 2 after a benchmark, Unix sockets as a transport option, SSE for bundle-change notification, AuthZEN and Envoy adapters, minimal defaults, the startup failure rules, and the Phase 1 authentication modes. Acceptance: record accepted or amended, and README requirements FR-8.1 to FR-8.14 and NFR-15 consistent with it.
+- [ ] **P0-18 ADR-016 interfaces and interface feature flags (D12).** Review the evaluation of decision interfaces and the options not adopted, HTTP and JSON as the reference interface, gRPC unary decide in Phase 1 as a second transport (off by default, benchmarked against HTTP), Unix sockets as a transport option, SSE for bundle-change notification, AuthZEN and Envoy adapters, minimal defaults, the startup failure rules, and the Phase 1 authentication modes. Acceptance: record accepted or amended, and README requirements FR-8.1 to FR-8.14 and NFR-15 consistent with it.
 - [ ] **P0-19 ADR-017 runtime flavors and performance budget (D13).** Review one Verdict runtime first with the engine interface from the start, flavors as implementations behind one contract and one set of conformance vectors, Cedar as a language for authorization-shaped policies (evaluate cedar-go in the P0-3 spike), and the two conditions that justify a second runtime. Acceptance: record accepted or amended, and README section 5.10 and open decision D13 consistent with it.
 
 ### Specs
@@ -55,7 +55,7 @@ ADR-006 to ADR-016 accepted, specs reviewed, vectors and configuration schema in
 
 Goal: define, test, publish and decide, end to end, with the smallest feature set that proves the model and the architecture. Scope: single rules and rule sets, deny-overrides and first-match, enum and computed outcomes, explicit configurable defaults, enforce mode only, pull-based distribution, minimal Studio, externalized configuration, pluggable engines behind a conformance gate, an HTTP decision interface and a separate operations interface switched by feature flags, stdout decision logs.
 
-Out of scope for this phase: authentication beyond a local single user for Studio and a static API key for Verdict, other decision interfaces (gRPC, sockets, standards adapters), signing, environments, decision tables, shadow mode, custom profiles, external evaluators.
+Out of scope for this phase: authentication beyond a local single user for Studio and a static API key for Verdict, other decision interfaces beyond HTTP and gRPC unary decide (gRPC batch, sockets, standards adapters), signing, environments, decision tables, shadow mode, custom profiles, external evaluators.
 
 ### A. Evaluation core
 
@@ -140,6 +140,7 @@ Out of scope for this phase: authentication beyond a local single user for Studi
 - [ ] **P1-J5 Interface conformance.** Run the conformance vectors end to end through every enabled interface, comparing the full output with the direct core result, and run them again with different interface settings (listen address, limits, authentication on and off). Acceptance: automated in CI, identical outputs (FR-8.8, NFR-13), and a new interface cannot be added to the CI matrix without passing.
 - [ ] **P1-J6 Interface label.** Metrics and decision-log records carry the interface that served the request (FR-8.9). Acceptance: visible in both.
 - [ ] **P1-J7 Studio switches.** Separate switches for the Studio API, the UI and the bundle endpoint. Acceptance: with the UI disabled Studio serves no UI route, with the bundle endpoint disabled Verdict cannot pull and reports a sync error while still serving its last-known-good bundle.
+- [ ] **P1-J8 gRPC decision interface.** A gRPC adapter over the decision service (P1-J1) with a unary decide call, the protobuf envelope carrying the input as a dynamic structure, the error mapping of ADR-016, the `none` and API-key authentication modes (key as call metadata), the interface label (P1-J6), and a switch that is off by default. Acceptance: the conformance vectors (P1-J5) pass through gRPC with identical output, a disabled gRPC interface has no open port, and P1-G3 reports gRPC against HTTP.
 
 ### Exit criteria
 
@@ -158,7 +159,7 @@ Break down when Phase 1 is complete. Epics:
 - [ ] **Authoring quality.** Saved test cases run before publish (FR-2.7). Static analysis for gaps, overlaps, unreachable rules and conflicts (FR-2.10). Version diff and rollback (FR-2.8). Visual rule builder and table editor (FR-2.9).
 - [ ] **Configuration.** Custom purpose profiles added through Studio and stored in the Registry (FR-7.7).
 - [ ] **Operations.** SSE notification of new bundles with polling fallback (FR-3.4, FR-8.13). Offline start from a local bundle file (FR-3.5). Fleet view (FR-2.12). Batch decide (FR-4.6).
-- [ ] **Interfaces.** gRPC decision interface with unary and batch calls, off by default, with a protobuf envelope checked against the same conformance vectors, and a benchmark against HTTP before it is released (FR-4.7, FR-8.11, NFR-15). Unix domain socket listeners for HTTP and gRPC (FR-8.12).
+- [ ] **Interfaces.** gRPC batch call (the unary call ships in Phase 1, P1-J8), with the protobuf envelope still checked against the same conformance vectors (FR-8.11, NFR-15). Unix domain socket listeners for HTTP and gRPC (FR-8.12).
 - [ ] **Tooling.** CLI for validate, test, publish and diff, for CI (FR-6.1).
 
 Exit: meets NFR-3 to NFR-5 and NFR-7 in tests, a policy change can be reviewed in a pull request through the CLI, and a security review of the control plane and bundle path is done.

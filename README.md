@@ -116,7 +116,7 @@ Several ways to call the system were evaluated before any was chosen (ADR-016): 
 
 | Surface | Phase 1 | Later | Not adopted |
 |---|---|---|---|
-| **Decision** (Verdict) | HTTP and JSON, the reference interface | gRPC and Unix socket listeners (2), OpenID AuthZEN adapter (3), Envoy ext_authz adapter (4), in-process library (4) | WebSocket, custom TCP protocol, GraphQL, message bus on the decision path, MCP tool |
+| **Decision** (Verdict) | HTTP and JSON, the reference interface | gRPC unary decide (1, off by default), gRPC batch and Unix socket listeners (2), OpenID AuthZEN adapter (3), Envoy ext_authz adapter (4), in-process library (4) | WebSocket, custom TCP protocol, GraphQL, message bus on the decision path, MCP tool |
 | **Operations** (Verdict) | HTTP on a separate listener: health, readiness, metrics | | |
 | **Studio API** | REST and OpenAPI | CLI as a client (2) | gRPC |
 | **Bundle distribution** | HTTP pull | SSE change notification (2) | WebSocket, webhook |
@@ -294,7 +294,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.4 | Evaluation is in memory, with no network or database call on the decision path for rule and table policies. | 1 |
 | FR-4.5 | Health, readiness and metrics endpoints. Ready only after the first bundle is loaded. | 1 |
 | FR-4.6 | Batch decide. | 2 |
-| FR-4.7 | gRPC decision interface, specified in FR-8.11. | 2 |
+| FR-4.7 | gRPC decision interface, specified in FR-8.11. | 1 |
 | FR-4.8 | `escalate` handling for INDETERMINATE. | 3 |
 | FR-4.9 | Modes `shadow` and `advisory`: results are logged but not returned as the verdict. | 3 |
 | FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. | 4 |
@@ -363,7 +363,7 @@ Every interface is an adapter over one transport-neutral service, and each one c
 | FR-8.8 | Interface flags and options change availability, binding, limits and authentication only. The conformance vectors run end to end through every enabled interface, and an interface that fails them is not released. | 1 |
 | FR-8.9 | Metrics and decision-log records carry the interface that served the request. | 1 |
 | FR-8.10 | The Studio API is REST and JSON with OpenAPI. The API, the UI and the bundle endpoint have separate switches, so Studio can run headless or serve only bundles. | 1 |
-| FR-8.11 | gRPC decision interface with the same contract: unary decide and batch, with the input as a dynamic structure. Off by default. Benchmarked against the reference interface. | 2 |
+| FR-8.11 | gRPC decision interface with the same contract, with the input as a dynamic structure. Unary decide in Phase 1 and batch in Phase 2 (FR-4.6). Off by default. Benchmarked against the reference interface. | 1, 2 |
 | FR-8.12 | Unix domain socket listener for HTTP and gRPC, for sidecar deployments. | 2 |
 | FR-8.13 | Bundle-change notification over SSE that carries only the new bundle hash. Verdict still pulls the bundle, and polling stays the fallback. Switchable on both sides. | 2 |
 | FR-8.14 | Standards adapters, each behind its own flag and off by default: OpenID AuthZEN 1.0 access evaluation (Phase 3) and Envoy ext_authz (Phase 4). | 3, 4 |
@@ -439,8 +439,8 @@ Build the smallest end-to-end loop first, prove it works, then add capability. D
 | Phase | Theme | What it delivers |
 |---|---|---|
 | **0** | Foundations | Decisions and specs before code: implementation language, expression language, policy schema, output contract, conformance vectors, repo skeleton and CI. |
-| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, pluggable engines behind a conformance gate, an HTTP decision interface and a separate operations interface switched by feature flags, decision logs, Docker Compose, a benchmark baseline. |
-| **2** | Production core | Authentication and RBAC, signed bundles, environments, audit log, decision tables, static analysis, saved tests, push updates, fleet view, CLI, gRPC and Unix socket interfaces. |
+| **1** | MVP: prove the loop | Define, test, publish, decide. Minimal Studio, Verdict with hot-swapped bundles, rule and rule-set policies with explicit configurable defaults, externalized configuration, pluggable engines behind a conformance gate, an HTTP decision interface, a gRPC decision interface (off by default) and a separate operations interface switched by feature flags, decision logs, Docker Compose, a benchmark baseline. |
+| **2** | Production core | Authentication and RBAC, signed bundles, environments, audit log, decision tables, static analysis, saved tests, push updates, fleet view, CLI, gRPC batch and Unix socket interfaces. |
 | **3** | Governance and lifecycle | Shadow and advisory modes, review and approval, decision-log store and explorer, replay and what-if, outcome-type registry, policy composition, canary rollout, namespaces, AuthZEN adapter. |
 | **4** | Pluggable evaluators | External engines, classifiers and agents as leaves with timeouts and circuit breakers. Gateway adapters and embeddable library. |
 | **5** | Scale and ecosystem | Multi-region distribution, SDKs, GitOps, Kubernetes operator, feedback analytics. |
@@ -456,7 +456,7 @@ Phase 1 is valid when all of these hold:
 6. The conformance vectors pass on the shared core, used by both Studio and Verdict.
 7. Studio and Verdict run entirely from environment variables and config files. An invalid configuration stops startup with a clear message. Two Verdict instances with different operational settings give identical decisions for the same bundle.
 8. The same policy vectors pass on the reference engine and on the scripted engine through the engine interface. The differential runner reports differences for a deliberately broken engine. Studio and Verdict unit tests run with in-memory implementations of every port.
-9. Verdict starts with only the HTTP decision interface and the operations interface enabled by default. A configuration that names an unknown flag, enables an interface the build does not have, or disables every decision interface stops startup with a clear message. A disabled interface has no open port. The conformance vectors pass end to end through HTTP, and two Verdict instances with different interface settings give identical decisions.
+9. Verdict starts with only the HTTP decision interface and the operations interface enabled by default. A configuration that names an unknown flag, enables an interface the build does not have, or disables every decision interface stops startup with a clear message. A disabled interface has no open port. The conformance vectors pass end to end through HTTP and through gRPC when it is enabled, and two Verdict instances with different interface settings give identical decisions.
 
 ---
 
