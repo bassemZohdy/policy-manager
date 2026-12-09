@@ -470,7 +470,7 @@ Where each decision is recorded:
 | D11 | ADR-015 |
 | D12 | ADR-016 |
 
-ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture), ADR-007 (externalized configuration), ADR-015 (pluggable engines and ports) and ADR-016 (interfaces and interface feature flags) record the requirements in sections 2, 5.7, 5.6 and 5.8, and stay proposed until their mechanism is reviewed.
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture) and ADR-007 (externalized configuration) record the requirements in sections 2 and 5.7 and were accepted 2026-12-09 (TASK-001.3). ADR-015 (pluggable engines and ports) and ADR-016 (interfaces and interface feature flags) record the requirements in sections 5.6 and 5.8, and stay proposed until their mechanism is reviewed.
 
 ---
 
