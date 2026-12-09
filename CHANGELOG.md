@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **TASK-001** (chore): Phase 0 decisions finalized — ADR-006 to ADR-016 all Accepted (2026-12-09). Validated: `grep -c "^- Status: Accepted" docs/adr/00[6-9]-*.md docs/adr/01[0-6]-*.md`. Docs: updated README.md, docs/adr/README.md, docs/adr/006-016, bench/language-spike.md and bench/spike/. Includes: TASK-001.1, TASK-001.2, TASK-001.3, TASK-001.4, TASK-001.5, TASK-001.6, TASK-001.7, TASK-001.8, TASK-001.9, TASK-001.10.
 - README: a false condition is no longer described as simply "not a deny". What happens when no rule fires is configured explicitly on every policy through its `default` (2026-12-09).
 - README: Phase 1 exit criteria now require three demo policies, including a default-deny security rule, and fully externalized configuration (2026-12-09).
 - README: the open-decisions section links each decision to its record, and the repository layout adds `config/` and the generated configuration reference (2026-12-09).

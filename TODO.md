@@ -6,33 +6,6 @@
 
 ## 🌳 Task Tree
 
-- [/] **TASK-001** · P0 · mid · L · Phase 0 decisions: finalize ADR-006 to ADR-016
-  - Done when: every child record is Accepted with a date, the ADR index and README open-decisions table match, and affected README requirements are consistent; `grep -c "^- Status: Accepted" docs/adr/00[6-9]-*.md docs/adr/01[0-6]-*.md`
-  - State: attempts 0/3; baseline none; branch todo/TASK-001-phase-0-decisions-finalize from main; next: read docs
-  - [x] **TASK-001.1** · high · Expression-language spike through the engine-interface prototype, then accept ADR-009
-    - Done when: spike results for 100 conditions committed in `bench/language-spike.md` with per-candidate time, memory, error behaviour and cost limits, interface cost reported separately, and the record accepted; `grep -c "" bench/language-spike.md && grep -q "^- Status: Accepted" docs/adr/009-expression-language.md`
-  - [x] **TASK-001.2** · mid · Accept ADR-008: language and stack
-    - Done when: record accepted from the spike data, README D1 consistent; `grep -q "^- Status: Accepted" docs/adr/008-language-and-stack.md`
-    - Links: Depends: TASK-001.1
-  - [x] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration
-    - Done when: both records accepted, README FR-1.12 and FR-7.1 to FR-7.9 consistent; `grep -q "^- Status: Accepted" docs/adr/006-configurable-default-posture.md && grep -q "^- Status: Accepted" docs/adr/007-externalized-configuration.md`
-  - [x] **TASK-001.4** · mid · Accept ADR-010: rule and policy typing
-    - Done when: record accepted, README D3 consistent; `grep -q "^- Status: Accepted" docs/adr/010-rule-and-policy-typing.md`
-  - [x] **TASK-001.5** · high · Accept ADR-011: INDETERMINATE semantics
-    - Done when: truth tables, `onIndeterminate` forms and enum aliases confirmed, README `fail-closed`/`fail-open` wording aligned; `grep -q "^- Status: Accepted" docs/adr/011-indeterminate-semantics.md`
-    - Links: Depends: TASK-001.1
-  - [x] **TASK-001.6** · mid · Accept ADR-012: storage and bundle format
-    - Done when: record accepted, README D5 and D6 consistent; `grep -q "^- Status: Accepted" docs/adr/012-storage-and-bundle-format.md`
-  - [x] **TASK-001.7** · mid · Accept ADR-013: nesting depth
-    - Done when: record accepted and consistent with ADR-010; `grep -q "^- Status: Accepted" docs/adr/013-nesting-depth.md`
-    - Links: Depends: TASK-001.4
-  - [x] **TASK-001.8** · low · Accept ADR-014: component names
-    - Done when: record accepted and chosen artifact names verified free; `grep -q "^- Status: Accepted" docs/adr/014-component-names.md`
-  - [x] **TASK-001.9** · mid · Accept ADR-015: pluggable engines and ports
-    - Done when: record accepted, README FR-6.9 to FR-6.15 and NFR-14 consistent; `grep -q "^- Status: Accepted" docs/adr/015-pluggable-engines-and-ports.md`
-    - Links: Depends: TASK-001.1
-  - [x] **TASK-001.10** · mid · Accept ADR-016: interfaces and feature flags
-    - Done when: record accepted, README FR-8.1 to FR-8.14 and NFR-15 consistent; `grep -q "^- Status: Accepted" docs/adr/016-decision-interfaces-and-feature-flags.md`
 - [ ] **TASK-002** · P0 · mid · L · Repo skeleton, CI and dev environment
   - Done when: directory layout per README section 9, CI green except the pending conformance job, and the dev environment starts with one command; `bash .todo/check.sh`
   - Links: Depends: TASK-001
