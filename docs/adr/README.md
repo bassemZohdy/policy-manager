@@ -35,7 +35,7 @@ Accepting a record means changing its status and date in the same commit that ca
 | [010](010-rule-and-policy-typing.md) | Rule and policy typing | Accepted | D3 | TASK-001.4 |
 | [011](011-indeterminate-semantics.md) | INDETERMINATE semantics | Accepted | D4 | TASK-001.5 |
 | [012](012-storage-and-bundle-format.md) | Storage and bundle format | Accepted | D5, D6 | TASK-001.6 |
-| [013](013-nesting-depth.md) | Nesting depth | Proposed | D7 | P0-7 |
+| [013](013-nesting-depth.md) | Nesting depth | Accepted | D7 | TASK-001.7 |
 | [014](014-component-names.md) | Component names | Proposed | D10 | P0-8 |
 | [015](015-pluggable-engines-and-ports.md) | Pluggable engines and ports | Proposed | D11 | P0-16 |
 | [016](016-decision-interfaces-and-feature-flags.md) | Interfaces and interface feature flags | Proposed | D12 | P0-18 |

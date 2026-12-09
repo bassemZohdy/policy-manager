@@ -136,7 +136,7 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `inputSchema` | The facts it needs (JSON Schema) |
 | `outcomeType` | An enum (ALLOW/DENY/MODIFY) or a typed value |
 | `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
-| `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf |
+| `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
 | `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
 | `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
@@ -449,7 +449,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | D4 | INDETERMINATE semantics | Accepted 2026-12-09: it is a state; each combinator defines how `INDETERMINATE` children combine (propagation is the safe default; deny-overrides and first-match tables in [ADR-011](docs/adr/011-indeterminate-semantics.md)); `onIndeterminate` (`{ outcome }`, `error`, `escalate`, with `fail-closed`/`fail-open` aliases for decision enums only) maps the final state at the root. |
 | D5 | Storage for the Registry | Accepted 2026-12-09: PostgreSQL from the start (append-only versions, audit table), behind a repository interface ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
 | D6 | Bundle format and signing | Accepted 2026-12-09: deterministic archive (`manifest.json` + `policies/<id>@<version>.json`, SHA-256 identified), OCI wrapper later; signing deferred to Phase 2, scheme chosen then ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
-| D7 | Nested policies | Full tree from the start, or two levels (rules inside policies) until phase 3. |
+| D7 | Nested policies | Accepted 2026-12-09: two levels in Phase 1 (one level of combinator over leaf rules; node schema admits deeper trees additively), composition by reference from Phase 3 ([ADR-013](docs/adr/013-nesting-depth.md)). |
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
 | D10 | Component names | Studio and Verdict are placeholders. |

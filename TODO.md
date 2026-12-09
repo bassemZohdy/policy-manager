@@ -23,7 +23,7 @@
     - Links: Depends: TASK-001.1
   - [x] **TASK-001.6** · mid · Accept ADR-012: storage and bundle format
     - Done when: record accepted, README D5 and D6 consistent; `grep -q "^- Status: Accepted" docs/adr/012-storage-and-bundle-format.md`
-  - [ ] **TASK-001.7** · mid · Accept ADR-013: nesting depth
+  - [x] **TASK-001.7** · mid · Accept ADR-013: nesting depth
     - Done when: record accepted and consistent with ADR-010; `grep -q "^- Status: Accepted" docs/adr/013-nesting-depth.md`
     - Links: Depends: TASK-001.4
   - [ ] **TASK-001.8** · low · Accept ADR-014: component names

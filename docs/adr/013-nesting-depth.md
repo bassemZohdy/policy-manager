@@ -1,10 +1,10 @@
 # ADR-013: Nesting depth
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Decision ID: D7
 - Related: ADR-004, ADR-010, ADR-011, FR-1.4, FR-1.10
-- Settled by: TODO P0-7
+- Settled by: TASK-001.7
 
 ## Context
 
@@ -18,9 +18,9 @@ If a rule and a policy have the same shape (ADR-010), nesting is possible at two
 | B | A full tree of combinators | By reference, from Phase 3 |
 | C | A full tree | By reference from the start |
 
-## Decision (proposed, not yet decided)
+## Decision
 
-Recommend **A** for Phase 1, with a schema that does not need to change when nesting is added.
+**Option A for Phase 1: a flat body (one level of combinator over leaf rules), with a schema that does not need to change when nesting is added.** Options B and C (full tree in Phase 1, with or without by-reference composition from the start) are rejected for Phase 1: the loop must be proved before the full model, both add validation, tracing, UI and analysis cost now for no Phase 1 exit criterion, and by-reference composition ships in Phase 3 (FR-1.10).
 - The Phase 1 body is a combinator over a list of leaf rules.
 - The schema describes the body as a node with a `kind` and a list of child nodes, so allowing deeper trees later is an additive change.
 - The trace is already a tree, with one level in Phase 1.
@@ -32,7 +32,7 @@ Recommend **A** for Phase 1, with a schema that does not need to change when nes
 - Policies that need a combinator inside a combinator have to be flattened until a later phase.
 - A schema version bump is not needed to introduce deeper trees, if the node model is built as described.
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- A flat body (one combinator over leaves) in Phase 1.
-- Composition by reference stays in Phase 3.
+- A flat body (one level of combinator over leaves) in Phase 1: accepted (TASK-001.7), consistent with ADR-010 — the one-`Rule`-type model is unchanged; the Phase 1 depth limit is a validation restriction (the schema admits depth, the validator enforces the flat profile), and the node schema (`kind` + child nodes) makes deeper trees an additive change with no schema version bump.
+- Composition by reference stays in Phase 3 (FR-1.10), validated as acyclic (a DAG) with a maximum depth enforced when nesting is enabled.
