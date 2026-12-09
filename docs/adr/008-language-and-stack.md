@@ -1,10 +1,10 @@
 # ADR-008: Language and stack
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Decision ID: D1
-- Related: ADR-002, ADR-009, NFR-1, NFR-2, NFR-10
-- Settled by: TODO P0-2
+- Related: ADR-002, ADR-009, ADR-015, NFR-1, NFR-2, NFR-10
+- Settled by: TASK-001.2
 
 ## Context
 
@@ -23,27 +23,28 @@ Verdict needs predictable low latency, a small footprint and fast startup, and h
 
 p99 latency predictability, footprint and startup time, maturity of the expression-language implementation (ADR-009), ease of sharing Core between Studio and Verdict, ecosystem for later evaluator leaves, familiarity of the maintainers.
 
-## Decision (proposed, not yet decided)
+## Decision
 
-Recommend **A**.
-- CEL has an official, mature Go implementation, and official Java and C++ implementations.
-- Go produces small static binaries with fast startup, which suits a sidecar or a small service.
-- Studio API and Verdict can import the same Core library directly.
-- OPA is written in Go and embeds as a Go library, which makes the Phase 4 leaf simpler. Common DMN engines are Java, which would need a separate integration in any case.
+**Option A: Go for Core, Verdict and the Studio API; TypeScript with a component framework for the Studio UI.**
 
-**B is the strongest alternative**, and the better choice if maintainer familiarity outweighs footprint. CEL has an official Java implementation and the Java ecosystem has DMN engines. JVM startup time and GC behaviour need attention to meet NFR-1, and a native-image build is an option to evaluate.
+Decided on the expression-language spike (`bench/language-spike.md`, ADR-009) and the criteria:
 
-C offers the best raw performance but has a less mature expression-language ecosystem and a higher cost to build and maintain. D is the fastest to start but is the weakest on latency predictability and on CEL maturity.
+- **Expression language (ADR-009).** CEL, the accepted condition language, has an official, mature Go implementation, and the spike ran it end to end through the engine interface: fastest evaluation of the four candidates (236 ns/condition in the spike corpus mix), full corpus expressibility, errors surfacing as values.
+- **Latency and footprint (NFR-1, NFR-2, NFR-10).** Go produces small static binaries with fast startup, which suits Verdict as a sidecar or small service running as a non-root container with an arbitrary UID.
+- **Sharing Core (ADR-002).** Studio API and Verdict import the same Core library directly.
+- **Evaluator leaves (Phase 4).** OPA is written in Go and embeds as a Go library, which makes the Rego leaf simple. Common DMN engines are Java and would need a separate integration under any option.
 
-The final choice should follow the expression-language spike (TODO P0-3) and the owner's preference between A and B.
+**B (Java) is the recorded fallback.** The one criterion the spike cannot measure is maintainer familiarity: if the team that will maintain this is decisively more productive in Java, B remains viable — CEL has an official Java implementation, the Java ecosystem has DMN engines, and a native-image build is the option to evaluate for JVM startup and GC behaviour against NFR-1. The language-neutral conformance vectors (ADR-015) keep a later move cheap: a second Core implementation validates against the same vectors without shared code. Studio API shares Go with Core and Verdict (a library import, not a service call); the Studio UI stays TypeScript regardless.
+
+**C and D rejected.** C (Rust) offers the best raw performance but has a less mature expression-language ecosystem and a higher cost to build and maintain. D (TypeScript/Node everywhere) is the fastest to start but is the weakest on latency predictability and on CEL maturity.
 
 ## Consequences
 
-- Fixes the repository layout, build and CI for every component.
-- Determines how Studio shares Core (a library, WASM, or a call to a service).
+- Fixes the repository layout, build and CI for every component (TASK-002.1).
+- Studio shares Core as a Go library import; the Studio UI communicates with the Studio API over HTTP.
 - A change later is expensive, so decide before any code is written. The language-neutral conformance vectors in ADR-015 reduce that cost: a second implementation of Core in another language can be validated against the same vectors without sharing code.
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- Preference between A and B.
-- Whether Studio API should share the language of Core and Verdict.
+- The choice follows the expression-language spike (TASK-001.1, `bench/language-spike.md`).
+- Preference between A and B: A, per the record's own recommendation — the repository carries no Java-familiarity signal, and the spike plus criteria favour A. B stays the recorded fallback above.

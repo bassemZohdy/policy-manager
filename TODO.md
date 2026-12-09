@@ -11,7 +11,7 @@
   - State: branch todo/TASK-001-phase-0-decisions-finalize from main; next: build children
   - [x] **TASK-001.1** · high · Expression-language spike through the engine-interface prototype, then accept ADR-009
     - Done when: spike results for 100 conditions committed in `bench/language-spike.md` with per-candidate time, memory, error behaviour and cost limits, interface cost reported separately, and the record accepted; `grep -c "" bench/language-spike.md && grep -q "^- Status: Accepted" docs/adr/009-expression-language.md`
-  - [ ] **TASK-001.2** · mid · Accept ADR-008: language and stack
+  - [x] **TASK-001.2** · mid · Accept ADR-008: language and stack
     - Done when: record accepted from the spike data, README D1 consistent; `grep -q "^- Status: Accepted" docs/adr/008-language-and-stack.md`
     - Links: Depends: TASK-001.1
   - [ ] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration
