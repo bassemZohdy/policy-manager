@@ -447,8 +447,8 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | D2 | Condition and expression language | Accepted 2026-12-09: CEL (`cel@1`), spiked in [bench/language-spike.md](bench/language-spike.md). Availability confirmed for Go by ADR-008. |
 | D3 | One Rule type with Policy as a root wrapper, or separate types | Accepted 2026-12-09: one `Rule` type (`Input -> Output`); a policy is a named, scoped, versioned root rule plus metadata (schemas, `default`, failure mode, mode) ([ADR-010](docs/adr/010-rule-and-policy-typing.md)). Nesting depth is ADR-013. |
 | D4 | INDETERMINATE semantics | Accepted 2026-12-09: it is a state; each combinator defines how `INDETERMINATE` children combine (propagation is the safe default; deny-overrides and first-match tables in [ADR-011](docs/adr/011-indeterminate-semantics.md)); `onIndeterminate` (`{ outcome }`, `error`, `escalate`, with `fail-closed`/`fail-open` aliases for decision enums only) maps the final state at the root. |
-| D5 | Storage for the Registry | PostgreSQL is proposed from the start to avoid a later migration. A repository interface keeps this swappable. |
-| D6 | Bundle format and signing | Content-addressed archive, signature scheme to be chosen. |
+| D5 | Storage for the Registry | Accepted 2026-12-09: PostgreSQL from the start (append-only versions, audit table), behind a repository interface ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
+| D6 | Bundle format and signing | Accepted 2026-12-09: deterministic archive (`manifest.json` + `policies/<id>@<version>.json`, SHA-256 identified), OCI wrapper later; signing deferred to Phase 2, scheme chosen then ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
 | D7 | Nested policies | Full tree from the start, or two levels (rules inside policies) until phase 3. |
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
