@@ -1,17 +1,13 @@
 # Active Backlog
 
-## 🛤️ Lanes
-
-- main: the default track
-
 ## 🌳 Task Tree
 
 - [ ] **TASK-002** · P0 · mid · L · Repo skeleton, CI and dev environment
   - Done when: directory layout per README section 9, CI green except the pending conformance job, and the dev environment starts with one command; `bash .todo/check.sh`
   - Links: Depends: TASK-001
   - State: branch todo/TASK-002-repo-skeleton-ci-dev from main; next: build children
-  - [ ] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line
-    - Done when: CI runs lint, unit tests and spec/config-schema validation with the conformance suite marked pending, `bash .todo/check.sh` runs the lint and tests locally, and README carries a `Tests:` line
+  - [x] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line
+    - Done when: CI runs lint, unit tests and spec/config-schema validation with the conformance suite marked pending, `bash .todo/check.sh` runs the lint and tests locally, and README carries a Tests: line
   - [ ] **TASK-002.2** · mid · Dev-environment Docker Compose for Registry store and Studio/Verdict placeholders, configured only through environment variables
     - Done when: one command starts it; `docker compose config -q`
 - [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors
@@ -29,7 +25,7 @@
     - Done when: reviewed against the Phase 1 Studio UI tasks; `bash .todo/check.sh`
   - [ ] **TASK-003.6** · mid · Engine interface spec `spec/engine-interface.md`
     - Done when: compile/evaluate contract, capabilities, errors as values, thread-safety and determinism, registry and conformance-gate rules consistent with ADR-015; `bash .todo/check.sh`
-- [ ] **FEAT-004** · P1 · mid · L · Phase 1 MVP: prove the loop end to end
+- [ ] **FEAT-004** · P1 · mid · XL · Phase 1 MVP: prove the loop end to end
   - Done when: the nine Phase 1 exit criteria in the README are demonstrable; `bash .todo/check.sh`
   - Links: Depends: TASK-003
   - [ ] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test
