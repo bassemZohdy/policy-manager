@@ -1,0 +1,172 @@
+# TODO
+
+Task plan for Policy Manager. Requirements live in [README.md](README.md); requirement IDs (FR-x.y, NFR-n) and decision IDs (D1 to D10) refer to it.
+
+**How to use this file**
+- Work top to bottom. Each task has an ID, and a task is done only when its acceptance criteria hold.
+- Phases 0 and 1 are broken down into tasks. Phases 2 to 5 are epics, to be broken down when the phase starts.
+- Do not start a phase before the previous phase's exit criteria are met.
+- Record each decision as a short file in `docs/adr/` and tick the matching task.
+- Packaging, tests and docs are part of every task, not a separate phase.
+
+---
+
+## Phase 0: Foundations
+
+Goal: settle the decisions and specs that everything else depends on, so Phase 1 is only implementation.
+
+### Decisions
+
+- [ ] **P0-1 Language and stack (D1).** Choose the language for core and Verdict, and for Studio API and UI. Compare on latency predictability, footprint, availability of the chosen expression language (P0-2), and ease of sharing the core with Studio (library, WASM or a service call). Output: `docs/adr/001-language-and-stack.md`.
+- [ ] **P0-2 Expression language (D2).** Evaluate CEL and at least one alternative against: deterministic, non-Turing-complete, typed, no I/O, fast, available in the chosen language. Spike: evaluate 100 conditions against sample inputs and record time per evaluation. Output: `docs/adr/002-expression-language.md`. Depends on P0-1.
+- [ ] **P0-3 Rule and policy typing (D3).** Decide between one Rule type with Policy as a root wrapper, or separate types. Output: `docs/adr/003-rule-policy-typing.md`.
+- [ ] **P0-4 INDETERMINATE semantics (D4).** Define propagation through combinators, whether child errors are skipped or fail the composite, and how `onIndeterminate` maps the final state. Include a truth table. Output: `docs/adr/004-indeterminate.md`.
+- [ ] **P0-5 Storage and bundle format (D5, D6).** Choose the Registry store and the bundle format (content-addressed archive). Signing can wait for Phase 2, but the format must leave room for it. Output: `docs/adr/005-storage-and-bundle.md`.
+- [ ] **P0-6 Nesting depth for phase 1 (D7).** Decide whether phase 1 supports only rules inside a policy, with composition by reference deferred to phase 3. Output: `docs/adr/006-nesting.md`.
+- [ ] **P0-7 Confirm component names (D10).** Keep or replace Studio, Verdict, Core. Update README if changed.
+
+### Specs
+
+- [ ] **P0-8 Policy JSON Schema.** `spec/policy.schema.json` for the Phase 1 policy document (FR-1.1 to FR-1.7). Acceptance: valid and invalid sample documents under `spec/examples/` pass or fail as expected in CI.
+- [ ] **P0-9 Output contract and decide API.** `spec/output.schema.json` and an OpenAPI file for `/v1/decide`, `/healthz`, `/readyz`, `/metrics`. Include the error model for unknown policy, unknown version, no bundle loaded and malformed request. Acceptance: examples validate against the schemas.
+- [ ] **P0-10 Conformance vectors.** `spec/vectors/` with at least 40 cases, each: policy, input, expected output. Cover: FIRED, NOT_APPLICABLE, INDETERMINATE (missing field, wrong type, expression error), default applied, each Phase 1 combinator, computed outcomes, `onIndeterminate` fail-closed and fail-open, determinism on repeated runs. Acceptance: file format documented, vectors reviewed.
+- [ ] **P0-11 Studio API contract.** OpenAPI for policies (CRUD on drafts), validate, test-run, publish, version list, and the bundle endpoint used by Verdict (with ETag). Acceptance: reviewed against the Studio UI task list in Phase 1.
+
+### Skeleton
+
+- [ ] **P0-12 Repo skeleton.** Directory layout from README section 9, formatter and linter, build scripts, a CI workflow running lint, unit tests, spec validation and the conformance suite (initially empty implementation, so expected failing). Acceptance: CI is green on an empty implementation of everything except the conformance job, which is clearly marked pending.
+- [ ] **P0-13 Dev environment.** A Docker Compose file starting the Registry store and placeholders for Studio and Verdict. Acceptance: one command starts it.
+
+### Exit criteria
+
+All ADRs written, specs reviewed, vectors in place, CI running, and Phase 1 can start with no open questions on language, expression language, storage or semantics.
+
+---
+
+## Phase 1: MVP, prove the loop
+
+Goal: define, test, publish and decide, end to end, with the smallest feature set that proves the model and the architecture. Scope: single rules and rule sets, deny-overrides and first-match, enum and computed outcomes, enforce mode only, pull-based distribution, minimal Studio, stdout decision logs.
+
+Out of scope for this phase: authentication beyond a local single user, signing, environments, decision tables, shadow mode, external evaluators.
+
+### A. Evaluation core
+
+- [ ] **P1-A1 Policy loader and validator.** Parse a policy document, validate against the JSON Schema, and check semantic rules: unique rule ids, conditions compile, outcomes match `outcomeType`, inputs referenced exist in `inputSchema`. Acceptance: every invalid example under `spec/examples/` is rejected with a clear message and location.
+- [ ] **P1-A2 Condition evaluation.** Compile conditions once at load time and evaluate against an input. No access to clock, randomness or I/O. Acceptance: expression errors become INDETERMINATE, never exceptions that escape.
+- [ ] **P1-A3 Rule evaluation.** Return FIRED with outcome, NOT_APPLICABLE or INDETERMINATE, with computed outcomes supported. Acceptance: matches vectors for single rules.
+- [ ] **P1-A4 Combinators.** Implement deny-overrides and first-match, following ADR-004 for INDETERMINATE. Acceptance: matches all combinator vectors, plus a property test that regrouping nested deny-overrides does not change the result.
+- [ ] **P1-A5 Policy evaluation.** Input validation against `inputSchema`, default handling, `onIndeterminate` fail-closed and fail-open, and the full output contract including reason, obligations and trace. Acceptance: all conformance vectors pass.
+- [ ] **P1-A6 Determinism check.** A test that runs every vector many times and in parallel and asserts identical output. Acceptance: green in CI.
+
+### B. Bundles
+
+- [ ] **P1-B1 Bundle builder.** Compile the active policies into one immutable, content-addressed bundle, including a manifest with policy ids, versions and the bundle hash. Acceptance: building the same inputs twice gives the same hash.
+- [ ] **P1-B2 Bundle loader.** Load a bundle, verify its hash, compile all policies, and fail the whole load if any policy is invalid. Acceptance: a corrupted or invalid bundle is rejected with a reason and does not change any state.
+
+### C. Verdict (decision runtime)
+
+- [ ] **P1-C1 Decide endpoint.** `POST /v1/decide` per the OpenAPI spec, with optional version, request validation and the error model. Acceptance: contract tests pass against the spec.
+- [ ] **P1-C2 Bundle sync.** Poll Studio for the active bundle with conditional requests, load it, swap atomically, keep the last-known-good bundle, expose the active bundle hash. Acceptance: a bad bundle is rejected and the old one keeps serving, verified by a test.
+- [ ] **P1-C3 Health and readiness.** `/healthz` always up if the process is alive. `/readyz` ready only after the first bundle is loaded. Acceptance: tests for both states.
+- [ ] **P1-C4 Metrics.** Request latency histogram, decisions by policy and status, active bundle version, bundle load failures, sync age. Acceptance: visible on `/metrics`.
+- [ ] **P1-C5 Decision log.** One structured JSON line per decision with timestamp, policy, version, bundle hash, input, output, trace, latency. Acceptance: fields documented and present, one line per decision.
+- [ ] **P1-C6 Config and container.** Configuration by environment variables, a container image running as a non-root user with an arbitrary UID. Acceptance: the image starts under a random UID.
+
+### D. Studio API
+
+- [ ] **P1-D1 Registry.** Store policies, drafts, versions and bundles behind a repository interface. Acceptance: published versions are immutable, verified by a test that rejects updates.
+- [ ] **P1-D2 Policy CRUD on drafts.** Create, read, update, delete (drafts only), list, search by id and description.
+- [ ] **P1-D3 Validate endpoint.** Run the P1-A1 validator on a draft and return structured errors for the UI.
+- [ ] **P1-D4 Test-run endpoint.** Evaluate a draft against a supplied input using the shared core and return output and trace. Acceptance: result identical to Verdict for the same policy and input, checked by running the conformance vectors through both.
+- [ ] **P1-D5 Publish.** Validate, assign the next version, store it immutable, rebuild the bundle (P1-B1), update the active bundle pointer. Acceptance: publishing an invalid draft is refused and changes nothing.
+- [ ] **P1-D6 Bundle endpoint.** Serve the active bundle with ETag and conditional GET for Verdict. Acceptance: unchanged bundle returns 304.
+- [ ] **P1-D7 Minimal auth.** A single local admin credential from configuration, clearly marked non-production in the README and in logs on startup.
+
+### E. Studio UI
+
+- [ ] **P1-E1 Policy list.** List and search policies with status and latest version.
+- [ ] **P1-E2 Policy editor.** A form for fields, rules, combinator, default and failure mode, plus a raw YAML/JSON view that stays in sync. Live validation errors with locations. Acceptance: a policy can be created from scratch using only the UI.
+- [ ] **P1-E3 Schema editor.** Edit the input schema and outcome type.
+- [ ] **P1-E4 Test console.** Enter an input, run it against the draft, see the output and trace, including which rules fired. Acceptance: matches the test-run endpoint.
+- [ ] **P1-E5 Publish and history.** Publish button with validation feedback, version history list, view a past version read-only.
+
+### F. Packaging and demo
+
+- [ ] **P1-F1 Docker Compose.** Registry store, Studio API and UI, and Verdict, started with one command.
+- [ ] **P1-F2 Demo policies.** Ship two policies: a guardrail (ALLOW/DENY, deny-overrides, fail-closed) and a business rule (computed fee, first-match, defined default). Acceptance: both run on the same engine with no code change.
+- [ ] **P1-F3 Quickstart.** A README section that takes a new reader from `docker compose up` to a decision answered, in under 10 minutes.
+
+### G. Validation
+
+- [ ] **P1-G1 End-to-end test.** Automated: create policy through the API, test, publish, wait for Verdict to pick it up, decide, assert output. Run in CI.
+- [ ] **P1-G2 Resilience tests.** Stop Studio, confirm Verdict keeps answering. Publish a bad bundle, confirm it is rejected and the old one keeps serving. Start Verdict with Studio down, confirm not-ready.
+- [ ] **P1-G3 Benchmark.** A harness in `/bench` that measures latency and throughput through the Verdict endpoint and in-process, with policies of 10, 100 and 1,000 rules. Record the baseline in `bench/BASELINE.md` with hardware and settings. Compare with NFR-1 and NFR-2, and adjust targets in README if the baseline shows they were wrong.
+- [ ] **P1-G4 Conformance in both components.** The shared vectors run against Studio's test-run and Verdict's decide, in CI.
+
+### Exit criteria
+
+The six Phase 1 exit criteria in the README, plus: all tasks above checked, CI green, quickstart verified by someone who has not seen the project.
+
+---
+
+## Phase 2: Production core
+
+Break down when Phase 1 is complete. Epics:
+
+- [ ] **Security.** OIDC authentication and RBAC for Studio (FR-2.14). Authenticated decide API. Signed bundles with verification in Verdict (FR-3.3).
+- [ ] **Environments and promotion.** Dev, staging, prod, with promotion between them (FR-2.11). Bundles per environment.
+- [ ] **Auditability.** Audit log of all Studio changes (FR-2.13). Asynchronous, non-blocking decision logging with a bounded buffer (FR-5.2). Per-policy redaction (FR-5.3).
+- [ ] **More policy forms.** Decision tables with hit policies (FR-1.8). Remaining combinators: permit-overrides, priority, sum, max (FR-1.4).
+- [ ] **Authoring quality.** Saved test cases run before publish (FR-2.7). Static analysis for gaps, overlaps, unreachable rules and conflicts (FR-2.10). Version diff and rollback (FR-2.8). Visual rule builder and table editor (FR-2.9).
+- [ ] **Operations.** Push notification of new bundles with polling fallback (FR-3.4). Offline start from a local bundle file (FR-3.5). Fleet view (FR-2.12). Batch decide (FR-4.6). gRPC API (FR-4.7).
+- [ ] **Tooling.** CLI for validate, test, publish and diff, for CI (FR-6.1).
+
+Exit: meets NFR-3 to NFR-5 and NFR-7 in tests, a policy change can be reviewed in a pull request through the CLI, and a security review of the control plane and bundle path is done.
+
+---
+
+## Phase 3: Governance and lifecycle
+
+- [ ] **Safe rollout.** Shadow and advisory modes (FR-4.9). Promotion from shadow to enforce as a recorded change. Canary or percentage rollout and instant rollback (FR-3.6).
+- [ ] **Review.** Approval workflow before publish or promotion (FR-2.15).
+- [ ] **Decision data.** Log shipping to a store with retention (FR-5.4). Decision log explorer with per-decision traces (FR-2.16).
+- [ ] **What-if.** Replay historical inputs against another version and compare outputs (FR-5.5).
+- [ ] **Model growth.** Outcome-type registry (FR-1.9). Policy composition by reference, validated as acyclic (FR-1.10). `escalate` handling (FR-4.8).
+- [ ] **Organisation.** Namespaces for teams or units (FR-2.17).
+
+Exit: a policy can be introduced in shadow mode, compared against live traffic, promoted through review, rolled out gradually and rolled back, all with a full audit trail.
+
+---
+
+## Phase 4: Pluggable evaluators
+
+- [ ] **Leaf interface.** A stable contract for evaluator leaves, with per-evaluator timeout and circuit breaker (FR-4.10, FR-1.11).
+- [ ] **External engines.** OPA/Rego and DMN leaves (FR-6.2).
+- [ ] **Classifier leaf** for content guardrails (FR-6.3).
+- [ ] **Agent leaf**, shadow or advisory only, with deterministic leaves ordered first (FR-6.4).
+- [ ] **Adapters.** Envoy ext_authz and an agent-gateway guardrail webhook (FR-6.5).
+- [ ] **Embeddable library** mode (FR-4.11).
+
+Exit: a policy mixing deterministic rules and an agent leaf runs in shadow mode with full traces showing which evaluator answered, and the agent can never become enforcing without a reviewed promotion.
+
+---
+
+## Phase 5: Scale and ecosystem
+
+- [ ] Multi-region distribution through relays or mirrors (FR-3.7).
+- [ ] SDKs for common languages, tested against the conformance vectors (FR-6.6).
+- [ ] GitOps synchronisation of policies as code (FR-6.7).
+- [ ] Kubernetes CRD and operator (FR-6.8).
+- [ ] Feedback analytics feeding reviewed changes, never applied automatically (FR-5.6).
+
+---
+
+## Parking lot
+
+Ideas and risks to revisit, not scheduled.
+
+- Authoring layers per purpose (decision tables for business analysts, Rego for engineers) compiled to the generic model (D8).
+- Whether classifier-based guardrails need a different trace shape than rule-based ones.
+- Evaluating a visual editor library versus building one in-house.
+- Policy testing guidance: coverage metrics for rules and table rows.
+- Rate limiting and quotas on the decide API.
