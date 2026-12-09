@@ -11,6 +11,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Requirements and plan (2026-12-09)
   - `README.md` with the vision, core concepts, architecture (Studio, Verdict, Core, Registry), policy definition model and output contract, functional and non-functional requirements, decision API sketch, phased roadmap, open decisions and proposed repository layout.
   - `TODO.md` with the phased task plan: Phases 0 and 1 broken into tasks, Phases 2 to 5 as epics.
+- Performance targets (2026-12-09)
+  - `README.md` section 5.10: proposed latency, throughput and reliability targets for in-process evaluation and for the Verdict endpoint, how to measure them, and the trigger for revisiting the implementation language.
+  - `TODO.md`: the benchmark task (P1-G3) compares its baseline with these targets.
+- gRPC in Phase 1 (2026-12-09)
+  - ADR-016 amended at the owner's request: gRPC unary decide moves from Phase 2 to Phase 1 as a second transport over the same contract, off by default, with HTTP and JSON staying the reference interface. `README.md` (FR-4.7, FR-8.11, roadmap, exit criterion 9) and `TODO.md` (task P1-J8, Phase 2 epic) are updated to match. The benchmark (P1-G3) still reports gRPC against HTTP.
+- ADR-017 runtime flavors and performance budget (2026-12-09)
+  - Proposed: one Verdict runtime first, flavors as implementations behind one contract, Cedar as a language, and the conditions for a second runtime. `README.md` gets open decision D13, and `TODO.md` gets the review task P0-19.
 - Architecture decision records in `docs/adr/` (2026-12-09)
   - Index with format and statuses.
   - Accepted: ADR-001 record architecture decisions, ADR-002 control plane and data plane separation, ADR-003 policy contract and decision separate from enforcement, ADR-004 deterministic evaluation with agents as leaves only, ADR-005 immutable bundles and pull-first distribution.
@@ -38,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- **TASK-002** (chore): Repository skeleton, CI and local development environment. Validated: `bash .todo/check.sh`. Docs: updated README.md, deploy/README.md. Includes: TASK-002.1, TASK-002.2.
 - **TASK-001** (chore): Phase 0 decisions finalized — ADR-006 to ADR-016 all Accepted (2026-12-09). Validated: `grep -c "^- Status: Accepted" docs/adr/00[6-9]-*.md docs/adr/01[0-6]-*.md`. Docs: updated README.md, docs/adr/README.md, docs/adr/006-016, bench/language-spike.md and bench/spike/. Includes: TASK-001.1, TASK-001.2, TASK-001.3, TASK-001.4, TASK-001.5, TASK-001.6, TASK-001.7, TASK-001.8, TASK-001.9, TASK-001.10.
 - README: a false condition is no longer described as simply "not a deny". What happens when no rule fires is configured explicitly on every policy through its `default` (2026-12-09).
 - README: Phase 1 exit criteria now require three demo policies, including a default-deny security rule, and fully externalized configuration (2026-12-09).

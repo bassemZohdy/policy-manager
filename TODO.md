@@ -1,19 +1,7 @@
 # Active Backlog
 
-## 🛤️ Lanes
-
-- main: the default track
-
 ## 🌳 Task Tree
 
-- [ ] **TASK-002** · P0 · mid · L · Repo skeleton, CI and dev environment
-  - Done when: directory layout per README section 9, CI green except the pending conformance job, and the dev environment starts with one command; `bash .todo/check.sh`
-  - Links: Depends: TASK-001
-  - State: branch todo/TASK-002-repo-skeleton-ci-dev from main; next: build children
-  - [ ] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line
-    - Done when: CI runs lint, unit tests and spec/config-schema validation with the conformance suite marked pending, `bash .todo/check.sh` runs the lint and tests locally, and README carries a `Tests:` line
-  - [ ] **TASK-002.2** · mid · Dev-environment Docker Compose for Registry store and Studio/Verdict placeholders, configured only through environment variables
-    - Done when: one command starts it; `docker compose config -q`
 - [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors
   - Done when: all six deliverables reviewed and validated by CI; `bash .todo/check.sh`
   - Links: Depends: TASK-001, TASK-002
@@ -29,7 +17,11 @@
     - Done when: reviewed against the Phase 1 Studio UI tasks; `bash .todo/check.sh`
   - [ ] **TASK-003.6** · mid · Engine interface spec `spec/engine-interface.md`
     - Done when: compile/evaluate contract, capabilities, errors as values, thread-safety and determinism, registry and conformance-gate rules consistent with ADR-015; `bash .todo/check.sh`
-- [ ] **FEAT-004** · P1 · mid · L · Phase 1 MVP: prove the loop end to end
+- [ ] **TASK-009** · P0 · mid · Review ADR-017 runtime flavors, performance budget and Cedar
+  - Done when: ADR-017 reviewed, including a cedar-go maturity and conformance spike and the two conditions for a second runtime, with README section 5.10 and D13 consistent; `bash .todo/check.sh`
+  - Links: Ref: docs/adr/017-runtime-flavors-and-performance-budget.md · Depends: TASK-001
+  - State: next: decompose
+- [ ] **FEAT-004** · P1 · mid · XL · Phase 1 MVP: prove the loop end to end
   - Done when: the nine Phase 1 exit criteria in the README are demonstrable; `bash .todo/check.sh`
   - Links: Depends: TASK-003
   - [ ] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test
@@ -56,7 +48,7 @@
     - Links: Depends: FEAT-004.3, FEAT-004.4
     - State: next: decompose
   - [ ] **FEAT-004.7** · mid · Validation: e2e test in CI, resilience tests, benchmark harness with baseline, conformance in both components, default-posture e2e
-    - Done when: stop-Studio-Verdict-keeps-answering and bad-bundle-rejected cases are automated; `bash .todo/check.sh`
+    - Done when: stop-Studio-Verdict-keeps-answering and bad-bundle-rejected cases are automated; benchmark compares HTTP and gRPC and the targets in README section 5.10, recording profiles if p99 targets are missed; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.6
     - State: next: decompose
   - [ ] **FEAT-004.8** · mid · Configuration: shared loader with precedence and secret masking, generated reference, built-in profiles at startup, ops-settings-never-change-decisions check
@@ -67,8 +59,8 @@
     - Done when: a deliberately broken implementation cannot be registered and differential runner reports its differences; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
     - State: next: decompose
-  - [ ] **FEAT-004.10** · mid · Interfaces and feature flags: transport-neutral decision service, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
-    - Done when: a disabled interface has no open port and unknown flags stop startup; `bash .todo/check.sh`
+  - [ ] **FEAT-004.10** · high · Interfaces and feature flags: transport-neutral decision service, HTTP and gRPC unary adapters, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
+    - Done when: a disabled interface has no open port, unknown flags stop startup, and gRPC passes the same conformance vectors as HTTP with none and API-key authentication; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3
     - State: next: decompose
 - [ ] **FEAT-005** · P1 · mid · Phase 2 production core: security, environments, auditability, authoring quality and CLI

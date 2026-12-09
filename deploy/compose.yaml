@@ -1,0 +1,81 @@
+# Phase 0 development environment (TASK-002.2).
+# Every value is selected outside the file via ${PM_...:-default} interpolation
+# (ADR-007: operational config externalized, PM_ prefix, no baked-in values).
+# Start: cd deploy && docker compose up -d    Stop: docker compose down
+
+name: policy-manager-dev
+
+services:
+  registry-db:
+    image: postgres:16-alpine
+    # DEV-ONLY default password. Real environments MUST override
+    # PM_REGISTRY_DB_PASSWORD from outside (see .env.example); do not reuse
+    # this default anywhere beyond local development.
+    environment:
+      POSTGRES_USER: ${PM_REGISTRY_DB_USER:-policy_manager}
+      POSTGRES_PASSWORD: ${PM_REGISTRY_DB_PASSWORD:-dev-only-registry-db-password}
+      POSTGRES_DB: ${PM_REGISTRY_DB_NAME:-policy_manager}
+    ports:
+      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_REGISTRY_DB_PORT:-5432}:5432"
+    volumes:
+      - registry-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # $$ escapes Compose interpolation; the variables expand in-container.
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - dev
+
+  # PLACEHOLDER: sleeps until the real Verdict image exists (FEAT-004.3),
+  # which will replace this block's image/command and define its configuration.
+  verdict:
+    image: alpine:3.21
+    command: sleep 2147483647
+    user: "65534:65534"
+    ports:
+      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_VERDICT_HTTP_PORT:-8080}:8080"
+    depends_on:
+      registry-db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - dev
+
+  # PLACEHOLDER: replaced by the real Studio API image in FEAT-004.4.
+  studio-api:
+    image: alpine:3.21
+    command: sleep 2147483647
+    user: "65534:65534"
+    ports:
+      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_STUDIO_API_HTTP_PORT:-8081}:8081"
+    depends_on:
+      registry-db:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - dev
+
+  # PLACEHOLDER: replaced by the real Studio UI image in FEAT-004.5.
+  studio-ui:
+    image: alpine:3.21
+    command: sleep 2147483647
+    user: "65534:65534"
+    ports:
+      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_STUDIO_UI_HTTP_PORT:-3000}:3000"
+    depends_on:
+      studio-api:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - dev
+
+volumes:
+  registry-db-data:
+
+networks:
+  dev:
+    driver: bridge
