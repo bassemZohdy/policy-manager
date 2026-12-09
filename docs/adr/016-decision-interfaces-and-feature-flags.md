@@ -1,11 +1,10 @@
 # ADR-016: Interfaces and interface feature flags
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Decision ID: D12
 - Related: ADR-002, ADR-003, ADR-004, ADR-005, ADR-007, ADR-015, FR-3.4, FR-4.1, FR-4.5 to FR-4.7, FR-4.11, FR-6.5, FR-8.1 to FR-8.14, NFR-1, NFR-7, NFR-13, NFR-15
-- Settled by: TODO P0-18
-- The requirement is confirmed by the owner: support interfaces that match the requirements (API, gRPC, sockets), evaluate all options before adding any, go with the most suitable, and make the selected interface options switchable through external configuration feature flags. This record proposes the choice and the mechanism, and stays Proposed until it is reviewed.
+- Settled by: TASK-001.10
 
 ## Context
 
@@ -49,9 +48,9 @@ What drives the result:
 
 - **Operations interface:** HTTP only (`/healthz`, `/readyz`, `/metrics`), on its own listener so that it can be kept off the network that callers use.
 - **Studio API:** REST and JSON with OpenAPI, and nothing else. The UI and the CLI are clients of it. gRPC adds nothing for a browser-driven management API.
-- **Bundle distribution:** HTTP pull with conditional requests (ADR-005). For change notification (FR-3.4) the options were SSE, long-poll, webhook, WebSocket, gRPC stream and a message bus. **SSE is proposed**: one-way, plain HTTP, reconnects by itself, passes through proxies, and carries only the new bundle hash while Verdict still pulls the bundle. Long-poll is the simplest fallback if a proxy blocks SSE. A webhook would give Verdict an inbound listener it does not otherwise need. WebSocket, gRPC streams and a bus add machinery for a one-way signal. Polling stays the fallback.
+- **Bundle distribution:** HTTP pull with conditional requests (ADR-005). For change notification (FR-3.4) the options were SSE, long-poll, webhook, WebSocket, gRPC stream and a message bus. **SSE is adopted**: one-way, plain HTTP, reconnects by itself, passes through proxies, and carries only the new bundle hash while Verdict still pulls the bundle. Long-poll is the simplest fallback if a proxy blocks SSE. A webhook would give Verdict an inbound listener it does not otherwise need. WebSocket, gRPC streams and a bus add machinery for a one-way signal. Polling stays the fallback.
 
-## Decision (proposed)
+## Decision
 
 **1. Interfaces are adapters over one transport-neutral service.** Verdict and Studio each have a service layer that takes a request and returns a response or an error, with no knowledge of any protocol. Each interface is a thin adapter that translates to and from it. There is no decision logic in an adapter, so every interface returns the same output contract for the same request and bundle.
 
@@ -88,7 +87,7 @@ An error never reads as an allow (NFR-12).
 - **Authentication** has the modes `none` and a static API key in Phase 1, and mTLS and JWT in Phase 2. The mode `none` on a non-loopback address needs an explicit acknowledgment option, and the effective-configuration log warns about it. Secrets come from environment variables or files and are never logged.
 - **The interface is recorded.** Metrics and decision-log records carry the interface that served the request, so use of each interface is visible.
 - **Flags are read at startup in Phase 1.** Changing them at runtime belongs to the hot-reload work in Phase 3 (FR-7.9).
-- Names below are illustrative until the configuration schema is written (P0-11):
+- Names below are illustrative until the configuration schema is written (TASK-003.3):
 
 ```yaml
 verdict:
@@ -161,12 +160,13 @@ studio:
 - **Interface flags inside the bundle.** The set of open ports is a property of an instance, not of a policy. Putting it in the bundle would couple a publish to network exposure.
 - **Compile-time selection with build tags only.** Needs a rebuild per variant, which conflicts with ADR-007. Build tags can still remove an interface from a build, and the startup check then reports it clearly.
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- HTTP and JSON as the reference interface, and gRPC in Phase 2 after a benchmark against it.
-- The set of options not adopted: WebSocket, custom TCP protocol, GraphQL, a message bus on the decision path and an MCP tool for decisions.
-- Unix domain sockets as a listener option for HTTP and gRPC, not a separate protocol.
-- SSE for bundle-change notification, with polling as the fallback.
-- AuthZEN in Phase 3 and Envoy ext_authz in Phase 4, both as adapters that are off by default.
-- Minimal defaults, startup-only flags in Phase 1, and the failure rules for unknown, unavailable or missing interfaces.
-- Authentication modes in Phase 1 (`none` with an acknowledgment, and API key), which brings part of the Phase 2 security work forward for the decide API.
+- The requirement was already confirmed by the owner: support interfaces that match the requirements (API, gRPC, sockets), evaluate all options before adding any, go with the most suitable, and make the selected interface options switchable through external configuration feature flags. The evaluation, choice and mechanism above are accepted as proposed (TASK-001.10), consistent with README FR-8.1 to FR-8.14 and NFR-15.
+- HTTP and JSON as the reference interface, and gRPC in Phase 2 after a benchmark against it: confirmed.
+- The set of options not adopted — WebSocket, custom TCP protocol, GraphQL, a message bus on the decision path and an MCP tool for decisions: confirmed.
+- Unix domain sockets as a listener option for HTTP and gRPC, not a separate protocol: confirmed.
+- SSE for bundle-change notification, with polling as the fallback: confirmed.
+- AuthZEN in Phase 3 and Envoy ext_authz in Phase 4, both as adapters that are off by default: confirmed.
+- Minimal defaults, startup-only flags in Phase 1, and the failure rules for unknown, unavailable or missing interfaces: confirmed.
+- Authentication modes in Phase 1 (`none` with an acknowledgment, and API key), bringing part of the Phase 2 security work forward for the decide API: confirmed.
