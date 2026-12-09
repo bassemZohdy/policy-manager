@@ -33,68 +33,83 @@
     - Links: Depends: TASK-001.1
   - [ ] **TASK-001.10** · mid · Accept ADR-016: interfaces and feature flags
     - Done when: record accepted, README FR-8.1 to FR-8.14 and NFR-15 consistent; `grep -q "^- Status: Accepted" docs/adr/016-decision-interfaces-and-feature-flags.md`
-- [ ] **TASK-002** · P0 · mid · L · Repo skeleton, CI and dev environment (legacy P0-14, P0-15)
+- [ ] **TASK-002** · P0 · mid · L · Repo skeleton, CI and dev environment
   - Done when: directory layout per README section 9, CI green except the pending conformance job, and the dev environment starts with one command; `bash .todo/check.sh`
   - Links: Depends: TASK-001
-  - [ ] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line (legacy P0-14)
+  - [ ] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line
     - Done when: CI runs lint, unit tests and spec/config-schema validation with the conformance suite marked pending, `bash .todo/check.sh` runs the lint and tests locally, and README carries a `Tests:` line
-  - [ ] **TASK-002.2** · mid · Dev-environment Docker Compose for Registry store and Studio/Verdict placeholders, configured only through environment variables (legacy P0-15)
+  - [ ] **TASK-002.2** · mid · Dev-environment Docker Compose for Registry store and Studio/Verdict placeholders, configured only through environment variables
     - Done when: one command starts it; `docker compose config -q`
-- [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors (legacy P0-9 to P0-13, P0-17)
+- [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors
   - Done when: all six deliverables reviewed and validated by CI; `bash .todo/check.sh`
   - Links: Depends: TASK-001, TASK-002
-  - [ ] **TASK-003.1** · mid · Policy JSON Schema with valid/invalid examples, `default` required (legacy P0-9)
+  - [ ] **TASK-003.1** · mid · Policy JSON Schema with valid/invalid examples, `default` required
     - Done when: valid and invalid samples under `spec/examples/` pass or fail as expected, including a policy with no `default`; `bash .todo/check.sh`
-  - [ ] **TASK-003.2** · mid · Output contract and decide API: `spec/output.schema.json` and OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` with the error model (legacy P0-10)
+  - [ ] **TASK-003.2** · mid · Output contract and decide API: `spec/output.schema.json` and OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` with the error model
     - Done when: error model covers unknown policy, unknown version, no bundle, malformed request, oversize, bad credentials and disabled endpoint, mapped to HTTP and gRPC codes; `bash .todo/check.sh`
-  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, env naming, interface flags, profile format and three built-in profiles (legacy P0-11)
+  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, env naming, interface flags, profile format and three built-in profiles
     - Done when: samples validate, the generated `docs/configuration.md` lists every option, and a fourth profile file needs no code change; `bash .todo/check.sh`
-  - [ ] **TASK-003.4** · high · Conformance vectors, two layers, at least 50 transport-neutral cases (legacy P0-12)
+  - [ ] **TASK-003.4** · high · Conformance vectors, two layers, at least 50 transport-neutral cases
     - Done when: negative and boundary cases present (missing field, wrong type, expression error, default ALLOW and DENY with `defaultApplied`, every ADR-011 truth-table row), format documented and reviewed; `bash .todo/check.sh`
-  - [ ] **TASK-003.5** · mid · Studio API contract: OpenAPI for drafts CRUD, validate, test-run, publish, versions, profiles and the bundle endpoint with ETag (legacy P0-13)
+  - [ ] **TASK-003.5** · mid · Studio API contract: OpenAPI for drafts CRUD, validate, test-run, publish, versions, profiles and the bundle endpoint with ETag
     - Done when: reviewed against the Phase 1 Studio UI tasks; `bash .todo/check.sh`
-  - [ ] **TASK-003.6** · mid · Engine interface spec `spec/engine-interface.md` (legacy P0-17)
+  - [ ] **TASK-003.6** · mid · Engine interface spec `spec/engine-interface.md`
     - Done when: compile/evaluate contract, capabilities, errors as values, thread-safety and determinism, registry and conformance-gate rules consistent with ADR-015; `bash .todo/check.sh`
-- [ ] **FEAT-004** · P1 · mid · L · Phase 1 MVP: prove the loop end to end (legacy Phase 1)
+- [ ] **FEAT-004** · P1 · mid · L · Phase 1 MVP: prove the loop end to end
   - Done when: the nine Phase 1 exit criteria in the README are demonstrable; `bash .todo/check.sh`
   - Links: Depends: TASK-003
-  - State: next: decompose
-  - [ ] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test (legacy P1-A1 to P1-A6)
+  - [ ] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test
     - Done when: all conformance vectors pass and a default result is distinguishable in the trace; `bash .todo/check.sh`
     - State: next: decompose
-  - [ ] **FEAT-004.2** · mid · Bundles: deterministic content-addressed builder, loader rejects corrupt or invalid bundles atomically (legacy P1-B1, P1-B2)
+  - [ ] **FEAT-004.2** · mid · Bundles: deterministic content-addressed builder, loader rejects corrupt or invalid bundles atomically
     - Done when: same inputs give the same hash and a bad bundle changes no state; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
     - State: next: decompose
-  - [ ] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container (legacy P1-C1 to P1-C6)
+  - [ ] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container
     - Done when: contract tests pass and a bad bundle keeps the old one serving; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1, FEAT-004.2
     - State: next: decompose
-  - [ ] **FEAT-004.4** · mid · Studio API: registry with immutable versions, draft CRUD, validate, test-run, publish, bundle endpoint with ETag, minimal auth, profiles endpoint (legacy P1-D1 to P1-D8)
+  - [ ] **FEAT-004.4** · mid · Studio API: registry with immutable versions, draft CRUD, validate, test-run, publish, bundle endpoint with ETag, minimal auth, profiles endpoint
     - Done when: publishing an invalid draft is refused and unchanged bundle returns 304; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1, FEAT-004.2
     - State: next: decompose
-  - [ ] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history (legacy P1-E1 to P1-E5)
+  - [ ] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
     - Done when: a policy can be created from scratch using only the UI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.4
     - State: next: decompose
-  - [ ] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes (legacy P1-F1 to P1-F3)
+  - [ ] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes
     - Done when: all three policies run on the same engine with no code change; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.4
     - State: next: decompose
-  - [ ] **FEAT-004.7** · mid · Validation: e2e test in CI, resilience tests, benchmark harness with baseline, conformance in both components, default-posture e2e (legacy P1-G1 to P1-G5)
+  - [ ] **FEAT-004.7** · mid · Validation: e2e test in CI, resilience tests, benchmark harness with baseline, conformance in both components, default-posture e2e
     - Done when: stop-Studio-Verdict-keeps-answering and bad-bundle-rejected cases are automated; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.6
     - State: next: decompose
-  - [ ] **FEAT-004.8** · mid · Configuration: shared loader with precedence and secret masking, generated reference, built-in profiles at startup, ops-settings-never-change-decisions check (legacy P1-H1 to P1-H5)
+  - [ ] **FEAT-004.8** · mid · Configuration: shared loader with precedence and secret masking, generated reference, built-in profiles at startup, ops-settings-never-change-decisions check
     - Done when: conformance outputs are identical under different operational settings, automated in CI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
     - State: next: decompose
-  - [ ] **FEAT-004.9** · high · Engines and ports: interface and registry, scripted test engine, reference engine adapter, conformance runner and gate, differential runner, in-memory ports, language refusal (legacy P1-I1 to P1-I7)
+  - [ ] **FEAT-004.9** · high · Engines and ports: interface and registry, scripted test engine, reference engine adapter, conformance runner and gate, differential runner, in-memory ports, language refusal
     - Done when: a deliberately broken implementation cannot be registered and differential runner reports its differences; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
     - State: next: decompose
-  - [ ] **FEAT-004.10** · mid · Interfaces and feature flags: transport-neutral decision service, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches (legacy P1-J1 to P1-J7)
+  - [ ] **FEAT-004.10** · mid · Interfaces and feature flags: transport-neutral decision service, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
     - Done when: a disabled interface has no open port and unknown flags stop startup; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3
     - State: next: decompose
+- [ ] **FEAT-005** · P1 · mid · Phase 2 production core: security, environments, auditability, authoring quality and CLI
+  - Done when: NFR-3 to NFR-5 and NFR-7 verified in tests, a policy change reviews in a pull request through the CLI, and the security review of the control plane and bundle path is done; `bash .todo/check.sh`
+  - Links: Ref: docs/plans/FEAT-005-phase-2-production-core.md · Depends: FEAT-004
+  - State: next: decompose
+- [ ] **FEAT-006** · P2 · mid · Phase 3 governance and lifecycle: rollout, review, decision data and namespaces
+  - Done when: a policy runs in shadow mode, compares against live traffic, promotes through review, rolls out gradually and rolls back with a full audit trail, and a namespace constraint blocks a publish with the wrong default; `bash .todo/check.sh`
+  - Links: Ref: docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md · Depends: FEAT-005
+  - State: next: decompose
+- [ ] **FEAT-007** · P2 · mid · Phase 4 pluggable evaluators: leaves, external engines, classifier and agent
+  - Done when: a policy mixing deterministic rules and an agent leaf runs in shadow mode with full traces, and the agent can never become enforcing without a reviewed promotion; `bash .todo/check.sh`
+  - Links: Ref: docs/plans/FEAT-007-phase-4-pluggable-evaluators.md · Depends: FEAT-006
+  - State: next: decompose
+- [ ] **FEAT-008** · P2 · mid · Phase 5 scale and ecosystem: distribution, SDKs, GitOps, Kubernetes
+  - Done when: the five ecosystem deliverables in the plan doc exist, validated against the conformance vectors where applicable; `bash .todo/check.sh`
+  - Links: Ref: docs/plans/FEAT-008-phase-5-scale-and-ecosystem.md · Depends: FEAT-007
+  - State: next: decompose
