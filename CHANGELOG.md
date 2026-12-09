@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Performance targets (2026-12-09)
   - `README.md` section 5.10: proposed latency, throughput and reliability targets for in-process evaluation and for the Verdict endpoint, how to measure them, and the trigger for revisiting the implementation language.
   - `TODO.md`: the benchmark task (P1-G3) compares its baseline with these targets.
+- ADR-017 runtime flavors and performance budget (2026-12-09)
+  - Proposed: one Verdict runtime first, flavors as implementations behind one contract, Cedar as a language, and the conditions for a second runtime. `README.md` gets open decision D13, and `TODO.md` gets the review task P0-19.
 - Architecture decision records in `docs/adr/` (2026-12-09)
   - Index with format and statuses.
   - Accepted: ADR-001 record architecture decisions, ADR-002 control plane and data plane separation, ADR-003 policy contract and decision separate from enforcement, ADR-004 deterministic evaluation with agents as leaves only, ADR-005 immutable bundles and pull-first distribution.

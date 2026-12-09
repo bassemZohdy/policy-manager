@@ -411,7 +411,7 @@ These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to val
 - Report latency percentiles from a histogram, never averages, and run long enough to include garbage collection and bundle reloads.
 - Report the interface cost and the input-conversion cost separately from evaluation (NFR-14, NFR-15).
 
-**Trigger to revisit the Verdict implementation language.** If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
+**Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
 
 ---
 
@@ -462,7 +462,7 @@ Phase 1 is valid when all of these hold:
 
 ## 8. Open decisions
 
-D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
+D1 to D7 and D10 to D13 are settled in Phase 0. Their records already exist in [docs/adr](docs/adr/README.md) as proposals and become accepted when decided. D8 and D9 only matter later, so they are revisited when their phase starts (D8 is in the parking lot of [TODO.md](TODO.md), D9 belongs to Phase 3).
 
 | # | Decision | Notes |
 |---|---|---|
@@ -478,6 +478,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | D10 | Component names | Studio and Verdict are placeholders. |
 | D11 | Engine and port abstraction | How condition engines, evaluators and external dependencies plug in, and how implementations are validated against each other. |
 | D12 | Interfaces and interface feature flags | Which protocols Verdict and Studio expose (HTTP and JSON, gRPC, sockets, standards adapters), and how each is switched on or off by external configuration. |
+| D13 | Runtime flavors and performance budget | One Verdict runtime first (Go with CEL), with Cedar as a language for authorization-shaped policies. A second runtime (for example Rust) only if the benchmark misses the targets in section 5.10 and the profile points at the runtime. |
 
 Where each decision is recorded:
 
@@ -492,8 +493,9 @@ Where each decision is recorded:
 | D10 | ADR-014 |
 | D11 | ADR-015 |
 | D12 | ADR-016 |
+| D13 | ADR-017 |
 
-ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture), ADR-007 (externalized configuration), ADR-015 (pluggable engines and ports) and ADR-016 (interfaces and interface feature flags) record the requirements in sections 2, 5.7, 5.6 and 5.8, and stay proposed until their mechanism is reviewed.
+ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture), ADR-007 (externalized configuration), ADR-015 (pluggable engines and ports) and ADR-016 (interfaces and interface feature flags) and ADR-017 (runtime flavors and performance budget) record the requirements in sections 2, 5.7, 5.6 and 5.8, and stay proposed until their mechanism is reviewed.
 
 ---
 
