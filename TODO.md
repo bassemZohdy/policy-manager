@@ -10,8 +10,9 @@
   - Done when: directory layout per README section 9, CI green except the pending conformance job, and the dev environment starts with one command; `bash .todo/check.sh`
   - Links: Depends: TASK-001
   - State: branch todo/TASK-002-repo-skeleton-ci-dev from main; next: build children
-  - [ ] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line
+  - [/] **TASK-002.1** · mid · Repo skeleton, CI workflow, check script and README Tests: line
     - Done when: CI runs lint, unit tests and spec/config-schema validation with the conformance suite marked pending, `bash .todo/check.sh` runs the lint and tests locally, and README carries a `Tests:` line
+    - State: attempts 0/3; baseline none; branch todo/TASK-002.1-repo-skeleton-ci-workflow from todo/TASK-002-repo-skeleton-ci-dev; next: read docs
   - [ ] **TASK-002.2** · mid · Dev-environment Docker Compose for Registry store and Studio/Verdict placeholders, configured only through environment variables
     - Done when: one command starts it; `docker compose config -q`
 - [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors
