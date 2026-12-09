@@ -18,10 +18,9 @@
     - Done when: both records accepted, README FR-1.12 and FR-7.1 to FR-7.9 consistent; `grep -q "^- Status: Accepted" docs/adr/006-configurable-default-posture.md && grep -q "^- Status: Accepted" docs/adr/007-externalized-configuration.md`
   - [x] **TASK-001.4** · mid · Accept ADR-010: rule and policy typing
     - Done when: record accepted, README D3 consistent; `grep -q "^- Status: Accepted" docs/adr/010-rule-and-policy-typing.md`
-  - [/] **TASK-001.5** · high · Accept ADR-011: INDETERMINATE semantics
+  - [x] **TASK-001.5** · high · Accept ADR-011: INDETERMINATE semantics
     - Done when: truth tables, `onIndeterminate` forms and enum aliases confirmed, README `fail-closed`/`fail-open` wording aligned; `grep -q "^- Status: Accepted" docs/adr/011-indeterminate-semantics.md`
     - Links: Depends: TASK-001.1
-    - State: attempts 0/3; baseline none; branch todo/TASK-001.5-accept-adr-011-indeterminate from todo/TASK-001-phase-0-decisions-finalize; next: read docs
   - [ ] **TASK-001.6** · mid · Accept ADR-012: storage and bundle format
     - Done when: record accepted, README D5 and D6 consistent; `grep -q "^- Status: Accepted" docs/adr/012-storage-and-bundle-format.md`
   - [ ] **TASK-001.7** · mid · Accept ADR-013: nesting depth
