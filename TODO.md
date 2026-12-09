@@ -14,8 +14,9 @@
   - [x] **TASK-001.2** · mid · Accept ADR-008: language and stack
     - Done when: record accepted from the spike data, README D1 consistent; `grep -q "^- Status: Accepted" docs/adr/008-language-and-stack.md`
     - Links: Depends: TASK-001.1
-  - [ ] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration
+  - [/] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration
     - Done when: both records accepted, README FR-1.12 and FR-7.1 to FR-7.9 consistent; `grep -q "^- Status: Accepted" docs/adr/006-configurable-default-posture.md && grep -q "^- Status: Accepted" docs/adr/007-externalized-configuration.md`
+    - State: attempts 0/3; baseline none; branch todo/TASK-001.3-accept-adr-006-and-007 from todo/TASK-001-phase-0-decisions-finalize; next: read docs
   - [ ] **TASK-001.4** · mid · Accept ADR-010: rule and policy typing
     - Done when: record accepted, README D3 consistent; `grep -q "^- Status: Accepted" docs/adr/010-rule-and-policy-typing.md`
   - [ ] **TASK-001.5** · high · Accept ADR-011: INDETERMINATE semantics
