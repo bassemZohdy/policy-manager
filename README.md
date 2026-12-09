@@ -390,6 +390,29 @@ Numeric targets are initial proposals. They are validated against a benchmark in
 | NFR-14 | Plug-in boundary cost | The cost of the engine interface and of converting input is measured and reported per engine, separately from evaluation. The interface must not be the dominant cost of a decision. |
 | NFR-15 | Interface overhead | The cost of each interface adapter (transport, framing, serialization) is measured per interface and reported separately from evaluation. NFR-1 holds on the reference interface, and a new interface is benchmarked against it before release. |
 
+### 5.10 Performance targets
+
+These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to validate with the Phase 1 benchmark (P1-G3), not measured facts. The benchmark records its hardware and settings in `bench/BASELINE.md`, and any target that the baseline shows to be wrong is adjusted here.
+
+**Scope.** The targets apply to rule and table policies that use static conditions. A decision that includes an AI agent leaf (ADR-004) is far slower by nature, so it follows a separate path with its own targets, set when that evaluator is built.
+
+| Level | Metric | Target |
+|---|---|---|
+| In-process evaluation (one decision, one core) | p50 latency | under 0.2 ms |
+| | p99 latency | under 1 ms |
+| | Throughput | 5,000 to 20,000 decisions per second per core, depending on policy size |
+| Verdict endpoint (reference interface, includes serialization and the network hop) | Added latency | p99 under 5 ms, p99.9 under 10 ms |
+| | Throughput | 10,000 requests per second per instance as the starting point, then scale out by adding instances |
+| Reliability under load | Error rate | under 0.01 % of requests |
+| | Bundle reload | New bundle activates without dropping or failing in-flight requests (NFR-5) |
+
+**How to measure.**
+- Use the benchmark in `/bench`, on named reference hardware, with policies of 10, 100 and 1,000 rules and every registered engine.
+- Report latency percentiles from a histogram, never averages, and run long enough to include garbage collection and bundle reloads.
+- Report the interface cost and the input-conversion cost separately from evaluation (NFR-14, NFR-15).
+
+**Trigger to revisit the Verdict implementation language.** If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
+
 ---
 
 ## 6. Decision API (sketch)

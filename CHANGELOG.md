@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Requirements and plan (2026-12-09)
   - `README.md` with the vision, core concepts, architecture (Studio, Verdict, Core, Registry), policy definition model and output contract, functional and non-functional requirements, decision API sketch, phased roadmap, open decisions and proposed repository layout.
   - `TODO.md` with the phased task plan: Phases 0 and 1 broken into tasks, Phases 2 to 5 as epics.
+- Performance targets (2026-12-09)
+  - `README.md` section 5.10: proposed latency, throughput and reliability targets for in-process evaluation and for the Verdict endpoint, how to measure them, and the trigger for revisiting the implementation language.
+  - `TODO.md`: the benchmark task (P1-G3) compares its baseline with these targets.
 - Architecture decision records in `docs/adr/` (2026-12-09)
   - Index with format and statuses.
   - Accepted: ADR-001 record architecture decisions, ADR-002 control plane and data plane separation, ADR-003 policy contract and decision separate from enforcement, ADR-004 deterministic evaluation with agents as leaves only, ADR-005 immutable bundles and pull-first distribution.
