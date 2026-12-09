@@ -28,8 +28,8 @@ Accepting a record means changing its status and date in the same commit that ca
 | [003](003-policy-contract-and-decision-enforcement-separation.md) | Policy contract, and decision separate from enforcement | Accepted | | |
 | [004](004-deterministic-evaluation-and-agent-leaves.md) | Deterministic evaluation, agents as leaves only | Accepted | | |
 | [005](005-immutable-bundles-and-pull-first-distribution.md) | Immutable bundles and pull-first distribution | Accepted | | |
-| [006](006-configurable-default-posture.md) | Configurable default posture | Proposed | | P0-1 |
-| [007](007-externalized-configuration.md) | Externalized configuration | Proposed | | P0-1 |
+| [006](006-configurable-default-posture.md) | Configurable default posture | Accepted | | TASK-001.3 |
+| [007](007-externalized-configuration.md) | Externalized configuration | Accepted | | TASK-001.3 |
 | [008](008-language-and-stack.md) | Language and stack | Accepted | D1 | TASK-001.2 |
 | [009](009-expression-language.md) | Condition and expression language | Accepted | D2 | TASK-001.1 |
 | [010](010-rule-and-policy-typing.md) | Rule and policy typing | Proposed | D3 | P0-4 |

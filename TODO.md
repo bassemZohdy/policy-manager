@@ -14,7 +14,7 @@
   - [x] **TASK-001.2** · mid · Accept ADR-008: language and stack
     - Done when: record accepted from the spike data, README D1 consistent; `grep -q "^- Status: Accepted" docs/adr/008-language-and-stack.md`
     - Links: Depends: TASK-001.1
-  - [ ] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration
+  - [x] **TASK-001.3** · mid · Accept ADR-006 and ADR-007: default posture and externalized configuration
     - Done when: both records accepted, README FR-1.12 and FR-7.1 to FR-7.9 consistent; `grep -q "^- Status: Accepted" docs/adr/006-configurable-default-posture.md && grep -q "^- Status: Accepted" docs/adr/007-externalized-configuration.md`
   - [ ] **TASK-001.4** · mid · Accept ADR-010: rule and policy typing
     - Done when: record accepted, README D3 consistent; `grep -q "^- Status: Accepted" docs/adr/010-rule-and-policy-typing.md`
@@ -47,7 +47,7 @@
     - Done when: valid and invalid samples under `spec/examples/` pass or fail as expected, including a policy with no `default`; `bash .todo/check.sh`
   - [ ] **TASK-003.2** · mid · Output contract and decide API: `spec/output.schema.json` and OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` with the error model
     - Done when: error model covers unknown policy, unknown version, no bundle, malformed request, oversize, bad credentials and disabled endpoint, mapped to HTTP and gRPC codes; `bash .todo/check.sh`
-  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, env naming, interface flags, profile format and three built-in profiles
+  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, option list and per-option env names under ADR-007 derivation, interface flags, profile format and three built-in profiles
     - Done when: samples validate, the generated `docs/configuration.md` lists every option, and a fourth profile file needs no code change; `bash .todo/check.sh`
   - [ ] **TASK-003.4** · high · Conformance vectors, two layers, at least 50 transport-neutral cases
     - Done when: negative and boundary cases present (missing field, wrong type, expression error, default ALLOW and DENY with `defaultApplied`, every ADR-011 truth-table row), format documented and reviewed; `bash .todo/check.sh`

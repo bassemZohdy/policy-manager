@@ -1,15 +1,15 @@
 # ADR-006: Configurable default posture
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
 - Related: ADR-003, ADR-007, ADR-011, FR-1.12, FR-7.7, FR-7.8
-- The requirement is confirmed by the owner: what happens when no rule fires must be configurable, and security rules need default-deny. This record proposes the mechanism and stays Proposed until the mechanism is reviewed.
+- Settled by: TASK-001.3
 
 ## Context
 
 A rule whose condition is false has nothing to say. Treating that as "deny" is right for a security rule and wrong for a guardrail, where no match normally means "allow", and for a business rule, where it means "use the standard value". The platform must not hide either choice inside the engine.
 
-## Decision (proposed)
+## Decision
 
 1. A rule whose condition is false returns `NOT_APPLICABLE`. The platform never turns that into an implicit allow or deny.
 2. Every policy declares `default`. It is required and explicit: `{ outcome, reason? }`, or `none`. A policy without it fails validation. `none` makes the policy return `NOT_APPLICABLE` when nothing fires, and leaves the decision to the caller.
@@ -33,8 +33,9 @@ A rule whose condition is false has nothing to say. Treating that as "deny" is r
 - **Defaults inherited from the profile at runtime.** Hides behaviour that is not visible in the policy.
 - **A setting that turns an unknown policy id into an allow.** Rejected. A mistyped policy id would silently allow everything.
 
-## To confirm
+## Confirmation (2026-12-09)
 
-- `default` is required (as proposed) rather than optional with a profile fallback.
-- A default result is reported as `FIRED` with `trace.defaultApplied`, rather than as a separate status.
-- An unknown policy stays a non-configurable error.
+- The requirement was already confirmed by the owner: what happens when no rule fires must be configurable, and security rules need default-deny. The mechanism above is accepted as proposed (TASK-001.3), consistent with README FR-1.12.
+- `default` is required rather than optional with a profile fallback; a policy without it fails validation.
+- A default result is reported as `FIRED` with `trace.defaultApplied: true`, rather than as a separate status.
+- An unknown policy or version, or no bundle loaded, stays a non-configurable explicit error.
