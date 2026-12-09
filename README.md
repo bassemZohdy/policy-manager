@@ -4,6 +4,8 @@ A generic, configurable policy platform. Authors build policies in a web control
 
 **Status: planning.** This repository currently holds requirements, architecture decision records and a phased plan only. See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
+Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
+
 ---
 
 ## 1. Problem and goals
