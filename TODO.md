@@ -1,6 +1,6 @@
 # TODO
 
-Task plan for Policy Manager. Requirements live in [README.md](README.md). Requirement IDs (FR-x.y, NFR-n) and decision IDs (D1 to D10) refer to it. Decisions are recorded in [docs/adr](docs/adr/README.md) and referred to as ADR-nnn.
+Task plan for Policy Manager. Requirements live in [README.md](README.md). Requirement IDs (FR-x.y, NFR-n) and decision IDs (D1 to D12) refer to it. Decisions are recorded in [docs/adr](docs/adr/README.md) and referred to as ADR-nnn.
 
 **How to use this file**
 - Work top to bottom. Each task has an ID, and a task is done only when its acceptance criteria hold.
@@ -28,13 +28,14 @@ Each task finalizes one proposed ADR: read its options and "To confirm" list, de
 - [ ] **P0-7 ADR-013 nesting depth (D7).** Depends on P0-4.
 - [ ] **P0-8 ADR-014 component names (D10).** Check that the chosen artifact names are free before anything is published.
 - [ ] **P0-16 ADR-015 engine and port abstraction (D11).** Review the two plug points, language versus implementation, the conformance gate, the two vector layers, the differential runner and the compile-time-registration limit. P0-3 prototypes the interface, and this task finalizes it. Acceptance: record accepted or amended, and README requirements FR-6.9 to FR-6.15 and NFR-14 consistent with it.
+- [ ] **P0-18 ADR-016 interfaces and interface feature flags (D12).** Review the evaluation of decision interfaces and the options not adopted, HTTP and JSON as the reference interface, gRPC in Phase 2 after a benchmark, Unix sockets as a transport option, SSE for bundle-change notification, AuthZEN and Envoy adapters, minimal defaults, the startup failure rules, and the Phase 1 authentication modes. Acceptance: record accepted or amended, and README requirements FR-8.1 to FR-8.14 and NFR-15 consistent with it.
 
 ### Specs
 
 - [ ] **P0-9 Policy JSON Schema.** `spec/policy.schema.json` for the Phase 1 policy document (FR-1.1 to FR-1.7, FR-1.12). `default` is required and accepts an outcome or `none`. The body is a node model that allows deeper trees later (ADR-013). `onIndeterminate` follows ADR-011. Acceptance: valid and invalid sample documents under `spec/examples/` pass or fail as expected in CI, including a policy with no `default`.
-- [ ] **P0-10 Output contract and decide API.** `spec/output.schema.json` and an OpenAPI file for `/v1/decide`, `/healthz`, `/readyz`, `/metrics`. The trace includes `defaultApplied`. Include the error model for unknown policy, unknown version, no bundle loaded, malformed request and rejected oversize input. Acceptance: examples validate against the schemas.
-- [ ] **P0-11 Configuration schema and built-in profiles (FR-7.1 to FR-7.3, FR-7.7).** Write the schema of operational options for Studio and Verdict (type, default, secret flag), the precedence rules and the environment-variable naming from ADR-007. Define the profile file format and write the three built-in profiles in `config/profiles/`: guardrail (default ALLOW), authorization (default DENY, fail-closed), business rule (default asks the author). Include a script that generates `docs/configuration.md` from the schema. Acceptance: sample config files validate, the generated reference lists every option, and a fourth profile file can be added without any code change.
-- [ ] **P0-12 Conformance vectors.** `spec/vectors/` with at least 50 cases, each: policy, input, expected output. Two layers. Policy vectors cover combinators, defaults, INDETERMINATE and the output contract, and describe conditions neutrally so a generator can render them in each language. Language vectors, one set per language, cover numbers and overflow, missing and null values, strings and Unicode, timestamps and error behaviour. Cover: FIRED, NOT_APPLICABLE, INDETERMINATE (missing field, wrong type, expression error), default ALLOW applied, default DENY applied with `defaultApplied` true, default `none` giving NOT_APPLICABLE, a fired rule winning over the default, every row of the ADR-011 truth tables, each Phase 1 combinator, computed outcomes, `onIndeterminate` forms, and determinism on repeated runs. Acceptance: file format documented, vectors reviewed.
+- [ ] **P0-10 Output contract and decide API.** `spec/output.schema.json` and an OpenAPI file for `/v1/decide`, `/healthz`, `/readyz`, `/metrics`. The trace includes `defaultApplied`. Include the error model for unknown policy, unknown version, no bundle loaded, malformed request, rejected oversize input, bad credentials and a disabled endpoint, and its mapping to HTTP status codes and to gRPC status codes (ADR-016). A returned decision of any status is a success. Acceptance: examples validate against the schemas.
+- [ ] **P0-11 Configuration schema and built-in profiles (FR-7.1 to FR-7.3, FR-7.7).** Write the schema of operational options for Studio and Verdict (type, default, secret flag), the precedence rules and the environment-variable naming from ADR-007. Include the interface feature flags and per-interface options from ADR-016 (enabled, listen address, TLS, limits, authentication mode), with their defaults and the phase each becomes available. Define the profile file format and write the three built-in profiles in `config/profiles/`: guardrail (default ALLOW), authorization (default DENY, fail-closed), business rule (default asks the author). Include a script that generates `docs/configuration.md` from the schema. Acceptance: sample config files validate, the generated reference lists every option, and a fourth profile file can be added without any code change.
+- [ ] **P0-12 Conformance vectors.** `spec/vectors/` with at least 50 cases, each: policy, input, expected output. Two layers. Policy vectors cover combinators, defaults, INDETERMINATE and the output contract, and describe conditions neutrally so a generator can render them in each language. Language vectors, one set per language, cover numbers and overflow, missing and null values, strings and Unicode, timestamps and error behaviour. Cover: FIRED, NOT_APPLICABLE, INDETERMINATE (missing field, wrong type, expression error), default ALLOW applied, default DENY applied with `defaultApplied` true, default `none` giving NOT_APPLICABLE, a fired rule winning over the default, every row of the ADR-011 truth tables, each Phase 1 combinator, computed outcomes, `onIndeterminate` forms, and determinism on repeated runs. The vector format does not assume any transport, so the same files run directly against the core and end to end through any interface (FR-8.8). Acceptance: file format documented, vectors reviewed.
 - [ ] **P0-13 Studio API contract.** OpenAPI for policies (CRUD on drafts), validate, test-run, publish, version list, profiles, and the bundle endpoint used by Verdict (with ETag). Acceptance: reviewed against the Studio UI tasks in Phase 1.
 - [ ] **P0-17 Engine interface spec (FR-6.9 to FR-6.15).** `spec/engine-interface.md`: the compile and evaluate contract, capabilities, errors as values, thread-safety and determinism requirements, the plain value model, language and version naming, the registry, the rules of the conformance gate, and the formats of the conformance runner and the differential runner. Acceptance: reviewed, and consistent with ADR-015.
 
@@ -45,15 +46,15 @@ Each task finalizes one proposed ADR: read its options and "To confirm" list, de
 
 ### Exit criteria
 
-ADR-006 to ADR-015 accepted, specs reviewed, vectors and configuration schema in place, CI running, and Phase 1 can start with no open question on language, expression language, storage, semantics, defaults or configuration.
+ADR-006 to ADR-016 accepted, specs reviewed, vectors and configuration schema in place, CI running, and Phase 1 can start with no open question on language, expression language, storage, semantics, defaults or configuration.
 
 ---
 
 ## Phase 1: MVP, prove the loop
 
-Goal: define, test, publish and decide, end to end, with the smallest feature set that proves the model and the architecture. Scope: single rules and rule sets, deny-overrides and first-match, enum and computed outcomes, explicit configurable defaults, enforce mode only, pull-based distribution, minimal Studio, externalized configuration, pluggable engines behind a conformance gate, stdout decision logs.
+Goal: define, test, publish and decide, end to end, with the smallest feature set that proves the model and the architecture. Scope: single rules and rule sets, deny-overrides and first-match, enum and computed outcomes, explicit configurable defaults, enforce mode only, pull-based distribution, minimal Studio, externalized configuration, pluggable engines behind a conformance gate, an HTTP decision interface and a separate operations interface switched by feature flags, stdout decision logs.
 
-Out of scope for this phase: authentication beyond a local single user, signing, environments, decision tables, shadow mode, custom profiles, external evaluators.
+Out of scope for this phase: authentication beyond a local single user for Studio and a static API key for Verdict, other decision interfaces (gRPC, sockets, standards adapters), signing, environments, decision tables, shadow mode, custom profiles, external evaluators.
 
 ### A. Evaluation core
 
@@ -71,7 +72,7 @@ Out of scope for this phase: authentication beyond a local single user, signing,
 
 ### C. Verdict (decision runtime)
 
-- [ ] **P1-C1 Decide endpoint.** `POST /v1/decide` per the OpenAPI spec, with optional version, request validation and the error model. Unknown policy or version is an explicit error. Acceptance: contract tests pass against the spec.
+- [ ] **P1-C1 Decide endpoint.** `POST /v1/decide` as the HTTP adapter over the decision service (P1-J1), per the OpenAPI spec, with optional version, request validation and the error model. Unknown policy or version is an explicit error. Acceptance: contract tests pass against the spec.
 - [ ] **P1-C2 Bundle sync.** Poll Studio for the active bundle with conditional requests, load it, swap atomically, keep the last-known-good bundle, expose the active bundle hash. Acceptance: a bad bundle is rejected and the old one keeps serving, verified by a test.
 - [ ] **P1-C3 Health and readiness.** `/healthz` always up if the process is alive. `/readyz` ready only after the first bundle is loaded. Acceptance: tests for both states.
 - [ ] **P1-C4 Metrics.** Request latency histogram, decisions by policy and status, defaults applied, active bundle version, bundle load failures, sync age. Acceptance: visible on `/metrics`.
@@ -107,7 +108,7 @@ Out of scope for this phase: authentication beyond a local single user, signing,
 
 - [ ] **P1-G1 End-to-end test.** Automated: create policy through the API, test, publish, wait for Verdict to pick it up, decide, assert output. Run in CI.
 - [ ] **P1-G2 Resilience tests.** Stop Studio, confirm Verdict keeps answering. Publish a bad bundle, confirm it is rejected and the old one keeps serving. Start Verdict with Studio down, confirm not-ready.
-- [ ] **P1-G3 Benchmark.** A harness in `/bench` that measures latency and throughput through the Verdict endpoint and in-process, with policies of 10, 100 and 1,000 rules, for every registered engine, reporting the interface and input-conversion cost separately from evaluation (NFR-14). Record the baseline in `bench/BASELINE.md` with hardware and settings. Compare with NFR-1 and NFR-2, and adjust targets in the README if the baseline shows they were wrong.
+- [ ] **P1-G3 Benchmark.** A harness in `/bench` that measures latency and throughput through each enabled Verdict interface and in-process (NFR-15), with policies of 10, 100 and 1,000 rules, for every registered engine, reporting the interface and input-conversion cost separately from evaluation (NFR-14). Record the baseline in `bench/BASELINE.md` with hardware and settings. Compare with NFR-1 and NFR-2, and adjust targets in the README if the baseline shows they were wrong.
 - [ ] **P1-G4 Conformance in both components.** The shared vectors run against Studio's test-run and Verdict's decide, in CI.
 - [ ] **P1-G5 Default posture end to end.** Publish the security policy, send a request that matches no rule, and assert DENY with `defaultApplied` true. Publish a new version with a different default and assert that the behaviour changes only after publish. Acceptance: automated in CI.
 
@@ -129,9 +130,19 @@ Out of scope for this phase: authentication beyond a local single user, signing,
 - [ ] **P1-I6 Ports with test implementations.** Input validator, bundle source (HTTP and local file), decision sink (stdout and in-memory), and Registry repository (PostgreSQL and in-memory). The adapter for each port is chosen through configuration. Acceptance: Studio and Verdict unit tests run using only in-memory implementations, with no network and no database.
 - [ ] **P1-I7 Language in the policy.** Validate the `language` field. Verdict refuses a bundle that needs an unsupported language, keeps the bundle it has, and reports the reason. Acceptance: a test covers the refusal and the kept bundle.
 
+### J. Interfaces and feature flags
+
+- [ ] **P1-J1 Transport-neutral decision service.** A service layer in Verdict that takes a decision request and returns a response or an error, with no knowledge of HTTP. The HTTP adapter (P1-C1) only translates. Acceptance: the same requests give identical results when called on the service directly and through HTTP, and a test or lint rule shows there is no decision logic in the adapter.
+- [ ] **P1-J2 Interface flags and startup rules.** Add the interface options from P0-11 to the configuration schema: enabled switches, listen address, TLS, request size limit, timeouts. Defaults: HTTP and the operations interface on, everything else off. Startup fails with a clear message for an unknown flag, for an enabled interface that does not exist in the build, and for no decision interface enabled. Acceptance: one test for each failure, and a test that a disabled interface has no open port.
+- [ ] **P1-J3 Operations listener.** Serve `/healthz`, `/readyz` and `/metrics` (P1-C3, P1-C4) from their own listener with their own switch. Acceptance: with the operations interface disabled the endpoints are unreachable, and they are not served on the decision listener.
+- [ ] **P1-J4 Authentication modes.** `none` and a static API key from a file or environment variable. `none` on a non-loopback address needs the explicit acknowledgment option, and the effective-configuration log warns about it. Acceptance: a missing or wrong key gets the unauthenticated error, `none` without acknowledgment on a public address stops startup, and the key never appears in logs.
+- [ ] **P1-J5 Interface conformance.** Run the conformance vectors end to end through every enabled interface, comparing the full output with the direct core result, and run them again with different interface settings (listen address, limits, authentication on and off). Acceptance: automated in CI, identical outputs (FR-8.8, NFR-13), and a new interface cannot be added to the CI matrix without passing.
+- [ ] **P1-J6 Interface label.** Metrics and decision-log records carry the interface that served the request (FR-8.9). Acceptance: visible in both.
+- [ ] **P1-J7 Studio switches.** Separate switches for the Studio API, the UI and the bundle endpoint. Acceptance: with the UI disabled Studio serves no UI route, with the bundle endpoint disabled Verdict cannot pull and reports a sync error while still serving its last-known-good bundle.
+
 ### Exit criteria
 
-The eight Phase 1 exit criteria in the README, plus: all tasks above checked, CI green, quickstart verified by someone who has not seen the project.
+The nine Phase 1 exit criteria in the README, plus: all tasks above checked, CI green, quickstart verified by someone who has not seen the project.
 
 ---
 
@@ -139,13 +150,14 @@ The eight Phase 1 exit criteria in the README, plus: all tasks above checked, CI
 
 Break down when Phase 1 is complete. Epics:
 
-- [ ] **Security.** OIDC authentication and RBAC for Studio (FR-2.14). Authenticated decide API. Signed bundles with verification in Verdict (FR-3.3), with its own ADR for the signing scheme.
+- [ ] **Security.** OIDC authentication and RBAC for Studio (FR-2.14). mTLS and JWT authentication for the decide API, building on the Phase 1 modes (FR-8.6). Signed bundles with verification in Verdict (FR-3.3), with its own ADR for the signing scheme.
 - [ ] **Environments and promotion.** Dev, staging, prod, with promotion between them (FR-2.11). Bundles per environment.
 - [ ] **Auditability.** Audit log of all Studio changes (FR-2.13). Asynchronous, non-blocking decision logging with a bounded buffer (FR-5.2). Per-policy redaction (FR-5.3).
 - [ ] **More policy forms.** Decision tables with hit policies (FR-1.8). Remaining combinators: permit-overrides, priority, sum, max (FR-1.4).
 - [ ] **Authoring quality.** Saved test cases run before publish (FR-2.7). Static analysis for gaps, overlaps, unreachable rules and conflicts (FR-2.10). Version diff and rollback (FR-2.8). Visual rule builder and table editor (FR-2.9).
 - [ ] **Configuration.** Custom purpose profiles added through Studio and stored in the Registry (FR-7.7).
-- [ ] **Operations.** Push notification of new bundles with polling fallback (FR-3.4). Offline start from a local bundle file (FR-3.5). Fleet view (FR-2.12). Batch decide (FR-4.6). gRPC API (FR-4.7).
+- [ ] **Operations.** SSE notification of new bundles with polling fallback (FR-3.4, FR-8.13). Offline start from a local bundle file (FR-3.5). Fleet view (FR-2.12). Batch decide (FR-4.6).
+- [ ] **Interfaces.** gRPC decision interface with unary and batch calls, off by default, with a protobuf envelope checked against the same conformance vectors, and a benchmark against HTTP before it is released (FR-4.7, FR-8.11, NFR-15). Unix domain socket listeners for HTTP and gRPC (FR-8.12).
 - [ ] **Tooling.** CLI for validate, test, publish and diff, for CI (FR-6.1).
 
 Exit: meets NFR-3 to NFR-5 and NFR-7 in tests, a policy change can be reviewed in a pull request through the CLI, and a security review of the control plane and bundle path is done.
@@ -160,7 +172,8 @@ Exit: meets NFR-3 to NFR-5 and NFR-7 in tests, a policy change can be reviewed i
 - [ ] **What-if.** Replay historical inputs against another version and compare outputs (FR-5.5).
 - [ ] **Model growth.** Outcome-type registry (FR-1.9). Policy composition by reference, validated as acyclic (FR-1.10). `escalate` handling (FR-4.8).
 - [ ] **Organisation.** Namespaces for teams or units (FR-2.17). Namespace constraints enforced at publish, for example default DENY and fail-closed for a security namespace (FR-7.8).
-- [ ] **Operations.** Hot reload of selected operational settings (FR-7.9).
+- [ ] **Operations.** Hot reload of selected operational settings (FR-7.9), including interface flags where it is safe to bind and unbind a listener.
+- [ ] **Standards.** OpenID AuthZEN 1.0 access evaluation adapter, mapping the boolean `decision` to the output contract and documenting what is lost, behind its own flag (FR-8.14).
 
 Exit: a policy can be introduced in shadow mode, compared against live traffic, promoted through review, rolled out gradually and rolled back, all with a full audit trail, and a namespace constraint can stop a policy with the wrong default from being published.
 
@@ -172,7 +185,7 @@ Exit: a policy can be introduced in shadow mode, compared against live traffic, 
 - [ ] **External engines.** OPA/Rego and DMN leaves (FR-6.2).
 - [ ] **Classifier leaf** for content guardrails (FR-6.3).
 - [ ] **Agent leaf**, shadow or advisory only, with deterministic leaves ordered first (FR-6.4).
-- [ ] **Adapters.** Envoy ext_authz and an agent-gateway guardrail webhook (FR-6.5).
+- [ ] **Adapters.** Envoy ext_authz, behind its own flag (FR-8.14), and an agent-gateway guardrail webhook (FR-6.5).
 - [ ] **Embeddable library** mode (FR-4.11).
 
 Exit: a policy mixing deterministic rules and an agent leaf runs in shadow mode with full traces showing which evaluator answered, and the agent can never become enforcing without a reviewed promotion.
@@ -199,3 +212,6 @@ Ideas and risks to revisit, not scheduled.
 - Evaluating a visual editor library versus building one in-house.
 - Policy testing guidance: coverage metrics for rules and table rows.
 - Rate limiting and quotas on the decide API.
+- Asynchronous decide over a message bus for batch and audit workloads, never on the interactive decision path (ADR-016).
+- An MCP interface for authoring policies from agents. Not for decisions, because a tool the agent chooses to call is not enforcement (ADR-003, ADR-016).
+- Whether interface flags need runtime reload before Phase 3.

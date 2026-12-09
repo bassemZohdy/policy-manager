@@ -28,6 +28,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - ADR-015 (proposed): two plug points (condition engine and evaluator leaf) in one registry, language versus implementation, a conformance gate, two vector layers, a differential runner, ports with test implementations, and a scripted test engine.
   - Requirements FR-6.9 to FR-6.15 and NFR-14, the `language` field of a policy, the extension-points section and decision D11 in the README.
   - Phase 0 tasks for finalizing ADR-015 (P0-16) and for the engine interface spec (P0-17).
+- Interfaces and interface feature flags (2026-12-09)
+  - ADR-016 (proposed): evaluation of eleven interface options for the decision path (HTTP and JSON, gRPC, WebSocket, custom TCP, Unix sockets, GraphQL, message bus, in-process library, MCP tool, AuthZEN, Envoy ext_authz) and of the operations, Studio and bundle-distribution surfaces. HTTP and JSON is the reference interface in Phase 1, gRPC and Unix socket listeners follow in Phase 2, standards adapters in Phases 3 and 4.
+  - Requirements FR-8.1 to FR-8.14 (new section 5.8 Interfaces), NFR-15, decision D12, an Interfaces overview in the architecture section, and Phase 1 exit criterion 9.
+  - External feature flags for every interface, optional endpoint and adapter, with minimal defaults, startup failure rules for unknown or unavailable interfaces, per-interface options and authentication modes.
+  - Phase 0 task P0-18, and Phase 1 work package J for the transport-neutral decision service, flags, operations listener, authentication modes, interface conformance, interface labels and Studio switches (P1-J1 to P1-J7).
   - Phase 1 work package I for the engine interface, scripted engine, reference engine adapter, conformance runner and gate, differential runner, ports with test implementations, and the `language` field (P1-I1 to P1-I7).
 - `CHANGELOG.md` (2026-12-09)
 
@@ -40,3 +45,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - TODO: the Phase 1 container task takes all settings from the shared configuration loader (2026-12-09).
 - ADR-007, ADR-008 and ADR-009 reference ADR-015. The language a policy uses is semantic configuration, the implementation that runs it is operational, and the expression-language spike now runs every candidate through the engine interface with a neutral corpus (2026-12-09).
 - TODO: Phase 1 exit criteria, the benchmark task and the conformance-vector task now cover engines and the two vector layers, and the Phase 4 leaf interface joins the same registry (2026-12-09).
+- FR-3.4 now names SSE as the bundle-change notification, carrying only the bundle hash, and FR-4.7 refers to FR-8.11. The non-functional requirements section is now 5.9 (2026-12-09).
+- ADR-007 lists interface feature flags as operational configuration. TODO: the decision-API spec, configuration schema and conformance-vector tasks cover interfaces, the Phase 1 scope includes a static API key for Verdict, the benchmark runs per interface, and the Phase 2 to 4 epics carry gRPC, Unix sockets, the AuthZEN adapter and the Envoy adapter (2026-12-09).
