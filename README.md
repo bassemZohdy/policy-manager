@@ -80,7 +80,7 @@ Two planes, kept strictly separate: a control plane for authoring and distributi
 | **Core** | The evaluation library shared by Studio (for validation and the test console) and Verdict. One implementation guarantees that what you test is what runs. |
 | **Registry** | Storage for policies, versions, bundles and the audit log. |
 
-The names are proposals and are cheap to change before code exists.
+The short names are used in prose; published artifacts carry the `policy-manager-` prefix (ADR-014, accepted 2026-12-09, names verified free on the registries checked that day).
 
 **Architecture principles**
 - **Verdict is independent of Studio at decision time.** It starts from its last-known-good bundle (or a local bundle file) and keeps serving if Studio is unreachable.
@@ -452,7 +452,7 @@ D1 to D7 and D10 to D12 are settled in Phase 0. Their records already exist in [
 | D7 | Nested policies | Accepted 2026-12-09: two levels in Phase 1 (one level of combinator over leaf rules; node schema admits deeper trees additively), composition by reference from Phase 3 ([ADR-013](docs/adr/013-nesting-depth.md)). |
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
 | D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
-| D10 | Component names | Studio and Verdict are placeholders. |
+| D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | How condition engines, evaluators and external dependencies plug in, and how implementations are validated against each other. |
 | D12 | Interfaces and interface feature flags | Which protocols Verdict and Studio expose (HTTP and JSON, gRPC, sockets, standards adapters), and how each is switched on or off by external configuration. |
 
