@@ -400,7 +400,7 @@ paths:
               additionalProperties: false
               properties:
                 revision: { type: integer, minimum: 1, description: When given, publishing fails with CONFLICT unless the draft is at this revision. }
-                comment: { type: string, maxLength: 2000, description: A note for the reviewer, kept with the review when the publish waits for one. }
+                comment: { type: string, maxLength: 2000, description: "A note: kept with the review when the publish waits for one, and written to the audit entry of the publish when it does not." }
             examples:
               pinned: { value: { revision: 4 } }
       responses:

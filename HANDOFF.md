@@ -425,3 +425,13 @@ import the TypeScript source, which needs Node.js 22.18) and `sdk/java`
 (Java 11, `java.net.http`, its own JSON in `Json.java`; tests are a
 program with a main method, compiled by `build.sh` with javac alone,
 and `pom.xml` packages the jar). All four SDKs pass the harness.
+
+FEAT-008.4 is done (ADR-038, D34, Proposed): `pm sync DIRECTORY`
+(`cli/sync.go`, guide `docs/gitops.md`). Package `studioclient` now
+holds the client of Studio's API that the command line uses:
+`Compare` says how a document differs from Studio, `Apply` saves the
+draft, the test cases and asks to publish, and does nothing when Studio
+already has it. A publish answered with 202 is a review, not a version:
+`pm publish` used to print it as version 0. The comment of a publish is
+now written to its audit entry (`details.comment`) when no review is
+needed.

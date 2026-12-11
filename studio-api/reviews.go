@@ -112,7 +112,13 @@ func (s *Service) RequestPublish(ctx context.Context, id string, revision *int, 
 			return err
 		}
 		if !s.reviewRequired(ns) {
-			out.Version, err = s.publishTx(ctx, tx, id, revision, false, nil)
+			// What the publisher wrote goes to the audit log also when
+			// nobody has to review it (a GitOps sync writes its commit).
+			var extra map[string]any
+			if comment != "" {
+				extra = map[string]any{"comment": comment}
+			}
+			out.Version, err = s.publishTx(ctx, tx, id, revision, false, extra)
 			if err != errAgentReview {
 				return err
 			}

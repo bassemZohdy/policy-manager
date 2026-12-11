@@ -12,9 +12,9 @@
   - [x] **FEAT-008.3** · mid · TypeScript and Java SDKs (FR-6.6)
     - Done when: both pass the SDK conformance harness and are documented like the first two; `bash .todo/check.sh`
     - Links: Depends: FEAT-008.2
-  - [/] **FEAT-008.4** · mid · GitOps: a directory of policies in Git is synchronised into Studio (FR-6.7)
+  - [x] **FEAT-008.4** · mid · GitOps: a directory of policies in Git is synchronised into Studio (FR-6.7)
     - Done when: one command validates and tests every policy in a checkout, shows what would change, publishes what changed through the same gates as the UI with the commit as the note, and changes nothing when run again; `bash .todo/check.sh`
-  - [ ] **FEAT-008.5** · mid · Kubernetes: a Policy custom resource and an operator that brings it into Studio (FR-6.8)
+  - [/] **FEAT-008.5** · mid · Kubernetes: a Policy custom resource and an operator that brings it into Studio (FR-6.8)
     - Done when: the CRD validates as a Kubernetes manifest, the operator publishes a created or changed Policy object and writes the result to its status, tested against an API server stand-in, and what is not verified on a real cluster is stated; `bash .todo/check.sh`
     - Links: Depends: FEAT-008.4
   - [ ] **FEAT-008.6** · mid · Feedback analytics: what rules did, where shadow versions disagree, and what people overrode (FR-5.6)
