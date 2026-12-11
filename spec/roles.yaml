@@ -1,0 +1,35 @@
+# The roles of Studio and what each may do (FR-2.14, ADR-019).
+#
+# Every operation of the management API in studio-api.openapi.yaml names
+# the one permission it needs in `x-permission`. A role holds a set of
+# permissions; a user may hold several roles and may do what any of them
+# allows. A user with none of these roles may do nothing.
+#
+# Studio enforces this file as it is: the table is data, not a description
+# of code. The roles are fixed in Phase 2; review and approval, which give
+# the reviewer more to do, arrive in Phase 3.
+permissions:
+  - id: read
+    description: See policies, drafts, versions, saved test cases, differences and profiles; validate a document and run it against an input, which stores nothing
+  - id: write
+    description: Create a policy, save or discard its draft, replace its saved test cases, restore an earlier version as the draft
+  - id: publish
+    description: Publish a draft as the next version, which changes what every runtime decides
+  - id: audit
+    description: Read the audit log
+roles:
+  - id: viewer
+    description: Reads everything except the audit log
+    permissions: [read]
+  - id: author
+    description: Writes policies and their tests, cannot publish
+    permissions: [read, write]
+  - id: reviewer
+    description: Reads policies and the audit log
+    permissions: [read, audit]
+  - id: publisher
+    description: Publishes what authors wrote, cannot write
+    permissions: [read, publish]
+  - id: admin
+    description: Everything
+    permissions: [read, write, publish, audit]

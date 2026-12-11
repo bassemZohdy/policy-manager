@@ -50,7 +50,15 @@ Snapshot: 2026-12-11.
   empty key list accepts unsigned bundles and the startup log says so; a
   signature covers the bundle hash only, so an attacker who can answer for
   Studio can replay an older signed bundle (no rollback protection); and the
-  Compose quickstart stays unsigned.
+  Compose quickstart stays unsigned. FEAT-005.7, authentication: `jwt`
+  and `mtls` on Verdict's decision interfaces, `oidc` for Studio with the
+  five roles enforced from `spec/roles.yaml`, and sign-in in the UI
+  (`deploy/README.md`, "Sign-in and roles"). To know: it was tested against a
+  test issuer written for the tests, never against a real identity provider
+  (Keycloak, Entra ID, Okta); the UI keeps the ID token in session storage
+  and there is no token refresh, so a session ends when the token expires;
+  the shared token and mode `none` still exist and act as `admin`; mTLS
+  accepts every certificate of the configured CA.
 
 ## Not verified
 
@@ -67,6 +75,12 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-019 (D15), authentication and roles**, is Proposed. The role table
+  is a choice: writing and publishing are separate roles, `reviewer` reads
+  policies and the audit log and nothing more until Phase 3, and only
+  `reviewer` and `admin` read the audit log. Roles come from a claim of the
+  identity provider; Studio stores no role assignments. It adds the
+  dependency `github.com/golang-jwt/jwt/v5`.
 - **ADR-018 (D14), bundle signing**, is Proposed. Open in it: whether
   verification should become mandatory outside development (FEAT-005.11
   revisits this), and whether rollback protection is needed.
@@ -123,7 +137,7 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.7 (authentication) is the next task. It starts with a decision the
-owner should see: how roles map to endpoints for Studio under OIDC, and which
-claims the decision interfaces require of a JWT. It also gives audit entries a
-named actor in place of `api-token`.
+FEAT-005.8 (environments and promotion, bundles per environment, custom
+profiles in the Registry) is the next task. It changes the Registry schema
+(append a migration, never edit a shipped one) and the bundle endpoint, and
+how environments relate to bundles deserves a decision record first.

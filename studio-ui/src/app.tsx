@@ -1,7 +1,8 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, api, clearToken, setToken, setUnauthenticatedHandler } from './api';
-import type { AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import { ApiError, api, can, clearToken, hasToken, setPermissions, setToken, setUnauthenticatedHandler } from './api';
+import { finishSignIn, returning, startSignIn } from './auth';
+import type { AuthInfo, Session, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -48,6 +49,26 @@ function SignIn(props: { onDone: () => void; failed: boolean }) {
   );
 }
 
+// ProviderSignIn is the sign-in screen of mode oidc.
+function ProviderSignIn(props: { auth: AuthInfo; problem: string; ended: boolean }) {
+  const [error, setError] = useState('');
+  const signIn = props.auth.signIn;
+  return (
+    <main class="signin">
+      <div class="card">
+        <h1>Policy Manager Studio</h1>
+        {signIn
+          ? <p>{props.ended ? 'Your session has ended. Sign in again to continue.' : "Sign in with your organisation's account."}</p>
+          : <p>Signing in is not available right now: Studio has no sign-in configured, or cannot reach the identity provider. Try again in a moment, or ask whoever runs this Studio.</p>}
+        {(props.problem || error) && <p class="field-error" role="alert">{props.problem || error}</p>}
+        {signIn
+          ? <button type="button" class="primary" onClick={() => startSignIn(signIn).catch(e => setError(message(e)))}>Sign in</button>
+          : <button type="button" onClick={() => location.reload()}>Try again</button>}
+      </div>
+    </main>
+  );
+}
+
 // ---- policy list -----------------------------------------------------
 
 function PolicyList(props: { go: (to: string) => void; selected?: string; refresh: number }) {
@@ -64,12 +85,12 @@ function PolicyList(props: { go: (to: string) => void; selected?: string; refres
   return (
     <nav class="sidebar" aria-label="Policies">
       <div class="sidebar-head">
-        <button type="button" class="primary" onClick={() => props.go('/new')}>New policy</button>
+        {can('write') && <button type="button" class="primary" onClick={() => props.go('/new')}>New policy</button>}
         <label class="visually-hidden" for="search">Search policies</label>
         <input id="search" type="search" placeholder="Search policies" value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
       </div>
       {error && <p class="field-error" role="alert">{error}</p>}
-      {list && list.length === 0 && <p class="empty">{q ? 'No policy matches that search.' : 'No policies yet. Create the first one.'}</p>}
+      {list && list.length === 0 && <p class="empty">{q ? 'No policy matches that search.' : (can('write') ? 'No policies yet. Create the first one.' : 'No policies yet.')}</p>}
       <ul class="policy-list">
         {(list ?? []).map(p => (
           <li key={p.id}>
@@ -237,7 +258,7 @@ function TestConsole({ id, doc }: { id: string; doc: Doc }) {
       {error && <p class="field-error" role="alert">{error}</p>}
       <IssueList issues={issues} />
       {output && <OutputView output={output} />}
-      {output && ranInput && <SaveCase id={id} input={ranInput} output={output} done={() => setSaved(n => n + 1)} />}
+      {output && ranInput && can('write') && <SaveCase id={id} input={ranInput} output={output} done={() => setSaved(n => n + 1)} />}
       <SavedTests id={id} refresh={saved} />
     </section>
   );
@@ -295,7 +316,7 @@ function SavedTests({ id, refresh }: { id: string; refresh: number }) {
                     <td>{t.name}</td>
                     <td><code>{JSON.stringify(t.expect)}</code></td>
                     <td>{r ? (r.passed ? 'Passed' : <span class="field-error">Failed: {(r.failures ?? []).join('; ')}</span>) : 'Not run'}</td>
-                    <td><button type="button" class="quiet danger" onClick={() => remove(t.name)} aria-label={`Remove test case ${t.name}`}>Remove</button></td>
+                    <td>{can('write') && <button type="button" class="quiet danger" onClick={() => remove(t.name)} aria-label={`Remove test case ${t.name}`}>Remove</button>}</td>
                   </tr>
                 );
               })}
@@ -322,7 +343,7 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
   useEffect(() => {
     setOpen(null); setChanges(null);
     api.listVersions(id).then(setVersions).catch(e => setError(message(e)));
-    api.listAudit(id).then(setAudit).catch(e => setError(message(e)));
+    if (can('audit')) api.listAudit(id).then(setAudit).catch(e => setError(message(e)));
   }, [id, refresh, draftRevision]);
   const did = (e: AuditEntry) => {
     const d = e.details ?? {};
@@ -366,7 +387,7 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
                   onClick={() => (open?.version === v.version ? setOpen(null) : api.getVersion(id, v.version).then(setOpen).catch(e => setError(message(e))))}>
                   {open?.version === v.version ? 'Hide' : 'View'}</button>
                   {(draftRevision !== undefined || v.version !== latest) && <button type="button" class="quiet" onClick={() => compare(v.version)} aria-label={`Compare version ${v.version} with the current policy`}>Compare</button>}
-                  {v.version !== latest && <button type="button" class="quiet" onClick={() => restore(v.version)} aria-label={`Restore version ${v.version} as the draft`}>Restore as draft</button>}</td>
+                  {v.version !== latest && can('write') && <button type="button" class="quiet" onClick={() => restore(v.version)} aria-label={`Restore version ${v.version} as the draft`}>Restore as draft</button>}</td>
               </tr>
             ))}
           </tbody>
@@ -384,6 +405,7 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
         </>
       )}
       {open && <><h4>Version {open.version}</h4><pre>{JSON.stringify(open.document, null, 2)}</pre></>}
+      {can('audit') && <>
       <h4>Activity</h4>
       <p class="section-note">Every change to this policy: who, what and when. Entries cannot be edited or removed.</p>
       {audit && audit.length === 0 && <p class="empty">No changes recorded.</p>}
@@ -393,6 +415,7 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
           <tbody>{audit.map(e => <tr key={e.seq}><td>{when(e.time)}</td><td>{e.actor}</td><td>{did(e)}</td></tr>)}</tbody>
         </table>
       )}
+      </>}
     </section>
   );
 }
@@ -492,12 +515,13 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
           <p class="state">{state}{dirty ? ' · unsaved changes' : ''}{draft.updatedAt ? ` · saved ${when(draft.updatedAt)}` : ''}</p>
         </div>
         <div class="row">
-          <button type="button" onClick={() => act('save', async () => { await save(); setNotice('Draft saved.'); })} disabled={!dirty || !!busy}>{busy === 'save' ? 'Saving…' : 'Save draft'}</button>
-          <button type="button" class="primary" onClick={publish} disabled={!!busy || errors > 0 || (!stored && !dirty)}
-            title={errors > 0 ? 'Fix the errors first' : (!stored && !dirty ? 'There are no changes to publish' : '')}>{busy === 'publish' ? 'Publishing…' : (dirty ? 'Save and publish' : 'Publish')}</button>
-          {(stored || dirty) && <button type="button" class="quiet danger" onClick={stored ? discard : () => load()} disabled={!!busy}>{stored ? 'Discard draft' : 'Undo changes'}</button>}
+          {can('write') && <button type="button" onClick={() => act('save', async () => { await save(); setNotice('Draft saved.'); })} disabled={!dirty || !!busy}>{busy === 'save' ? 'Saving…' : 'Save draft'}</button>}
+          {can('publish') && <button type="button" class="primary" onClick={publish} disabled={!!busy || errors > 0 || (!stored && !dirty) || (dirty && !can('write'))}
+            title={errors > 0 ? 'Fix the errors first' : (!stored && !dirty ? 'There are no changes to publish' : (dirty && !can('write') ? 'Your role publishes what is saved. Undo your changes first.' : ''))}>{busy === 'publish' ? 'Publishing…' : (dirty && can('write') ? 'Save and publish' : 'Publish')}</button>}
+          {((stored && can('write')) || dirty) && <button type="button" class="quiet danger" onClick={stored && can('write') ? discard : () => load()} disabled={!!busy}>{stored && can('write') ? 'Discard draft' : 'Undo changes'}</button>}
         </div>
       </header>
+      {!can('write') && <p class="section-note" role="note">{can('publish') ? 'Your role publishes drafts and cannot change them. Changes you make here cannot be saved.' : 'You can read this policy. Your role does not let you change it; changes you make here cannot be saved.'}</p>}
       <div aria-live="polite">
         {notice && <p class="notice">{notice}</p>}
         {error && <p class="field-error" role="alert">{error}</p>}
@@ -540,33 +564,73 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
 
 function App() {
   const [path, go] = useRoute();
+  const [auth, setAuth] = useState<AuthInfo | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
   const [signedOut, setSignedOut] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const [problem, setProblem] = useState('');
   const [attempts, setAttempts] = useState(0);
   const [refresh, setRefresh] = useState(0);
-  useEffect(() => { setUnauthenticatedHandler(() => setSignedOut(true)); }, []);
-  if (signedOut) return <SignIn failed={attempts > 0} onDone={() => { setAttempts(a => a + 1); setSignedOut(false); setRefresh(r => r + 1); }} />;
+  useEffect(() => {
+    setUnauthenticatedHandler(() => { setEnded(hasToken()); clearToken(); setSession(null); setSignedOut(true); });
+    (async () => {
+      let info: AuthInfo = { mode: 'token' };
+      try { info = await api.getAuth(); } catch (e) { setProblem(message(e)); }
+      if (info.mode === 'oidc' && returning()) {
+        try { setToken((await finishSignIn()).token ?? ''); } catch (e) { clearToken(); setProblem(message(e)); }
+      }
+      if (info.mode === 'oidc' && !hasToken()) setSignedOut(true);
+      setAuth(info);
+    })();
+  }, []);
+  // Who is signed in and what they may do, read again after every sign-in.
+  useEffect(() => {
+    if (!auth || signedOut) return;
+    let live = true;
+    api.getSession().then(s => { if (live) { setPermissions(s.permissions); setSession(s); setProblem(''); } }).catch(e => { if (live && !(e instanceof ApiError && e.status === 401)) setProblem(message(e)); });
+    return () => { live = false; };
+  }, [auth, signedOut, attempts]);
+
+  if (!auth) return <main class="signin"><p role="status">Loading…</p></main>;
+  if (signedOut) {
+    return auth.mode === 'oidc'
+      ? <ProviderSignIn auth={auth} problem={problem} ended={ended} />
+      : <SignIn failed={attempts > 0} onDone={() => { setAttempts(a => a + 1); setSignedOut(false); setRefresh(r => r + 1); }} />;
+  }
+  if (!session) return <main class="signin"><p role={problem ? 'alert' : 'status'}>{problem || 'Loading…'}</p></main>;
 
   const match = /^\/policies\/([a-z0-9-]+)$/.exec(path);
   const selected = match?.[1];
   const changed = () => setRefresh(r => r + 1);
+  const signOut = () => { clearToken(); setPermissions([]); setSession(null); setAttempts(0); setEnded(false); setProblem(''); setSignedOut(true); };
   return (
     <div class="shell">
       <header class="topbar">
         <a href="/" class="brand" onClick={e => { e.preventDefault(); go('/'); }}>Policy Manager <span>Studio</span></a>
-        <button type="button" class="quiet" onClick={() => { clearToken(); setAttempts(0); setSignedOut(true); }}>Sign out</button>
+        <div class="row">
+          {auth.mode === 'oidc' && <span class="who">{session.actor} · {session.roles.length ? session.roles.join(', ') : 'no role'}</span>}
+          {auth.mode !== 'none' && <button type="button" class="quiet" onClick={signOut}>Sign out</button>}
+        </div>
       </header>
-      <div class="layout">
-        <PolicyList go={go} selected={selected} refresh={refresh} />
-        {path === '/new' ? <NewPolicy go={go} created={changed} />
-          : selected ? <Editor key={`${selected}:${attempts}`} id={selected} go={go} changed={changed} />
-          : (
-            <main class="content welcome">
-              <h1>Policies</h1>
-              <p>Choose a policy on the left, or create one. A policy is edited as a draft, tested here, and published as an immutable version that the decision runtime picks up at its next poll.</p>
-              <button type="button" class="primary" onClick={() => go('/new')}>New policy</button>
-            </main>
-          )}
-      </div>
+      {!can('read') ? (
+        <main class="content welcome">
+          <h1>No access yet</h1>
+          <p>You are signed in as {session.actor}, but your account has no Studio role. Ask whoever manages access for one of these: viewer, author, reviewer, publisher, admin. Then sign out and in again.</p>
+        </main>
+      ) : (
+        <div class="layout">
+          <PolicyList go={go} selected={selected} refresh={refresh} />
+          {path === '/new' && can('write') ? <NewPolicy go={go} created={changed} />
+            : selected ? <Editor key={`${selected}:${attempts}`} id={selected} go={go} changed={changed} />
+            : (
+              <main class="content welcome">
+                <h1>Policies</h1>
+                <p>Choose a policy on the left{can('write') ? ', or create one' : ''}. A policy is edited as a draft, tested here, and published as an immutable version that the decision runtime picks up at its next poll.</p>
+                {can('write') && <button type="button" class="primary" onClick={() => go('/new')}>New policy</button>}
+              </main>
+            )}
+        </div>
+      )}
     </div>
   );
 }

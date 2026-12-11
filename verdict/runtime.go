@@ -210,6 +210,12 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
+		auth, err := r.newAuthenticator("interfaces.http")
+		if err != nil {
+			return err
+		}
+		auth.applyTLS(tc)
+		r.log.Info("authentication", "interface", InterfaceHTTP, "mode", auth.describe())
 		l, err := bind(InterfaceHTTP, "interfaces.http")
 		if err != nil {
 			return err
@@ -217,7 +223,7 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		if tc != nil {
 			l = tls.NewListener(l, tc)
 		}
-		srv := &http.Server{Handler: r.decideHandler(), ReadHeaderTimeout: 5 * time.Second, ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelDebug)}
+		srv := &http.Server{Handler: r.decideHandler(auth), ReadHeaderTimeout: 5 * time.Second, ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelDebug)}
 		r.httpSrvs = append(r.httpSrvs, srv)
 		start = append(start, pending{InterfaceHTTP, func() error { return srv.Serve(l) }})
 	}
@@ -226,11 +232,17 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
+		auth, err := r.newAuthenticator("interfaces.grpc")
+		if err != nil {
+			return err
+		}
+		auth.applyTLS(tc)
+		r.log.Info("authentication", "interface", InterfaceGRPC, "mode", auth.describe())
 		l, err := bind(InterfaceGRPC, "interfaces.grpc")
 		if err != nil {
 			return err
 		}
-		r.grpcSrv = r.newGRPCServer(tc)
+		r.grpcSrv = r.newGRPCServer(tc, auth)
 		start = append(start, pending{InterfaceGRPC, func() error { return r.grpcSrv.Serve(l) }})
 	}
 	if r.cfg.Bool("interfaces.management.enabled") {

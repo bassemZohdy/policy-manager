@@ -2,6 +2,7 @@ package studio
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -43,7 +44,8 @@ var httpStatus = func() map[string]int {
 // HandlerOptions are the interface switches and credentials (FR-8.10).
 type HandlerOptions struct {
 	API, UI, Bundles bool
-	Token            string       // empty: the management API needs no credentials
+	Token            string       // mode token: the shared token
+	OIDC             *OIDC        // mode oidc; nil with Token empty is mode none
 	BundleKey        string       // empty: the bundle endpoint is open
 	Signer           *sign.Signer // nil: bundles are served unsigned
 	MaxRequestBytes  int64
@@ -66,6 +68,25 @@ func writeError(w http.ResponseWriter, e *Error) {
 		w.Header().Set("WWW-Authenticate", `Bearer realm="studio"`)
 	}
 	writeJSON(w, status, map[string]any{"error": e})
+}
+
+func bearerToken(header string) (string, bool) {
+	const p = "Bearer "
+	if len(header) <= len(p) || !strings.EqualFold(header[:len(p)], p) {
+		return "", false
+	}
+	return strings.TrimSpace(header[len(p):]), true
+}
+
+type identityKey struct{}
+
+func withIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, identityKey{}, id)
+}
+
+func identityOf(ctx context.Context) Identity {
+	id, _ := ctx.Value(identityKey{}).(Identity)
+	return id
 }
 
 func bearerOK(header, secret string) bool {
@@ -166,24 +187,46 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		w.Write(b.Raw)
 	})
 
-	api := func(pattern string, h func(w http.ResponseWriter, r *http.Request) (int, any, *Error)) {
+	// identify says who is calling. The shared token and mode none act
+	// as admin: they are for development and for automation on a trusted
+	// network, and cannot tell people apart (ADR-019).
+	identify := func(r *http.Request) (Identity, *Error) {
+		switch {
+		case o.OIDC != nil:
+			token, ok := bearerToken(r.Header.Get("Authorization"))
+			if !ok {
+				return Identity{}, errf(CodeUnauth, "missing or invalid credentials")
+			}
+			return o.OIDC.identify(r.Context(), token)
+		case o.Token != "":
+			if !bearerOK(r.Header.Get("Authorization"), o.Token) {
+				return Identity{}, errf(CodeUnauth, "missing or invalid credentials")
+			}
+			return Identity{Actor: "api-token", Roles: []string{RoleAdmin}}, nil
+		}
+		return Identity{Actor: "anonymous", Roles: []string{RoleAdmin}}, nil
+	}
+	// route registers one operation. permission is the one of
+	// spec/roles.yaml the operation needs; "" needs a valid identity only,
+	// and public skips authentication.
+	route := func(pattern, permission string, public bool, h func(w http.ResponseWriter, r *http.Request) (int, any, *Error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if !o.API {
 				fail(w, errf(CodeDisabled, "the management API is disabled"))
 				return
 			}
-			if o.Token != "" && !bearerOK(r.Header.Get("Authorization"), o.Token) {
-				fail(w, errf(CodeUnauth, "missing or invalid credentials"))
-				return
+			if !public {
+				id, e := identify(r)
+				if e != nil {
+					fail(w, e)
+					return
+				}
+				if permission != "" && !id.Can(permission) {
+					fail(w, errf(CodeForbidden, "this needs the permission '%s', which none of your roles has", permission))
+					return
+				}
+				r = r.WithContext(withIdentity(WithActor(r.Context(), id.Actor), id))
 			}
-			// Who: the credential the request carried. Named identities
-			// arrive with OIDC (FR-2.11); until then every holder of the
-			// token is the same actor.
-			actor := "anonymous"
-			if o.Token != "" {
-				actor = "api-token"
-			}
-			r = r.WithContext(WithActor(r.Context(), actor))
 			status, body, e := h(w, r)
 			switch {
 			case e != nil:
@@ -195,6 +238,50 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			}
 		})
 	}
+	api := func(pattern, permission string, h func(w http.ResponseWriter, r *http.Request) (int, any, *Error)) {
+		route(pattern, permission, false, h)
+	}
+
+	// How to sign in. Public: it is what a client reads before it has
+	// credentials.
+	route("GET /v1/auth", "", true, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		out := map[string]any{"mode": "none"}
+		switch {
+		case o.OIDC != nil:
+			out["mode"] = "oidc"
+			if si := o.OIDC.signIn(r.Context()); si != nil {
+				out["signIn"] = si
+			}
+		case o.Token != "":
+			out["mode"] = "token"
+		}
+		return 200, out, nil
+	})
+	route("POST /v1/auth/token", "", true, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		if o.OIDC == nil {
+			return 0, nil, errf(CodeDisabled, "sign-in with an identity provider is not configured (studio.auth.mode)")
+		}
+		var in struct {
+			Code         string `json:"code"`
+			CodeVerifier string `json:"codeVerifier"`
+			RedirectURI  string `json:"redirectUri"`
+			Nonce        string `json:"nonce"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if in.Code == "" || in.CodeVerifier == "" || in.RedirectURI == "" || in.Nonce == "" {
+			return 0, nil, errf(CodeMalformed, "'code', 'codeVerifier', 'redirectUri' and 'nonce' are required")
+		}
+		s, e := o.OIDC.redeem(r.Context(), in.Code, in.CodeVerifier, in.RedirectURI, in.Nonce)
+		if e != nil {
+			return 0, nil, e
+		}
+		return 200, s, nil
+	})
+	api("GET /v1/session", "", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		return 200, sessionOf(identityOf(r.Context())), nil
+	})
 	pathID := func(r *http.Request) (string, *Error) {
 		id := r.PathValue("id")
 		if !validID(id) {
@@ -203,11 +290,11 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		return id, nil
 	}
 
-	api("GET /v1/policies", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		list, e := s.ListPolicies(r.Context(), r.URL.Query().Get("q"))
 		return 200, map[string]any{"policies": list}, e
 	})
-	api("POST /v1/policies", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("POST /v1/policies", PermWrite, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		var in draftInput
 		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
 			return 0, nil, e
@@ -218,7 +305,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		d, e := s.CreatePolicy(r.Context(), in.Document)
 		return 201, d, e
 	})
-	api("GET /v1/policies/{id}", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies/{id}", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -226,7 +313,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		sum, e := s.GetPolicy(r.Context(), id)
 		return 200, sum, e
 	})
-	api("GET /v1/policies/{id}/draft", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies/{id}/draft", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -234,7 +321,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		d, e := s.GetDraft(r.Context(), id)
 		return 200, d, e
 	})
-	api("PUT /v1/policies/{id}/draft", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("PUT /v1/policies/{id}/draft", PermWrite, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -249,14 +336,14 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		d, e := s.SaveDraft(r.Context(), id, in.Document, in.Revision)
 		return 200, d, e
 	})
-	api("DELETE /v1/policies/{id}/draft", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("DELETE /v1/policies/{id}/draft", PermWrite, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
 		}
 		return 204, nil, s.DeleteDraft(r.Context(), id)
 	})
-	api("POST /v1/policies/{id}/publish", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("POST /v1/policies/{id}/publish", PermPublish, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -273,7 +360,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		v, e := s.Publish(r.Context(), id, in.Revision)
 		return 201, v, e
 	})
-	api("GET /v1/policies/{id}/versions", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies/{id}/versions", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -281,7 +368,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		vs, e := s.ListVersions(r.Context(), id)
 		return 200, map[string]any{"versions": vs}, e
 	})
-	api("GET /v1/policies/{id}/versions/{version}", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies/{id}/versions/{version}", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -293,7 +380,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		v, e := s.GetVersion(r.Context(), id, n)
 		return 200, v, e
 	})
-	api("GET /v1/policies/{id}/tests", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies/{id}/tests", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -301,7 +388,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		t, e := s.GetTests(r.Context(), id)
 		return 200, t, e
 	})
-	api("PUT /v1/policies/{id}/tests", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("PUT /v1/policies/{id}/tests", PermWrite, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -313,7 +400,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		t, e := s.PutTests(r.Context(), id, in)
 		return 200, t, e
 	})
-	api("POST /v1/policies/{id}/tests/run", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("POST /v1/policies/{id}/tests/run", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -321,7 +408,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		rep, e := s.RunTests(r.Context(), id)
 		return 200, rep, e
 	})
-	api("GET /v1/policies/{id}/diff", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/policies/{id}/diff", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -333,7 +420,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		d, e := s.Diff(r.Context(), id, from, to)
 		return 200, d, e
 	})
-	api("POST /v1/policies/{id}/rollback", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("POST /v1/policies/{id}/rollback", PermWrite, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {
 			return 0, nil, e
@@ -351,7 +438,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		d, e := s.Rollback(r.Context(), id, *in.Version, in.Revision)
 		return 200, d, e
 	})
-	api("GET /v1/audit", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("GET /v1/audit", PermAudit, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		q := r.URL.Query()
 		id := q.Get("policy")
 		if id != "" && !validID(id) {
@@ -381,7 +468,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		entries, e := s.ListAudit(r.Context(), id, before, int(limit))
 		return 200, map[string]any{"entries": entries}, e
 	})
-	api("POST /v1/validate", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("POST /v1/validate", PermRead, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		var in struct {
 			Document json.RawMessage `json:"document"`
 		}
@@ -394,7 +481,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		v, e := s.Validate(in.Document)
 		return 200, v, e
 	})
-	api("POST /v1/test-run", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+	api("POST /v1/test-run", PermRead, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		var in struct {
 			Document json.RawMessage `json:"document"`
 			Input    *map[string]any `json:"input"`
@@ -411,7 +498,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		out, e := s.TestRun(in.Document, *in.Input)
 		return 200, map[string]any{"output": out}, e
 	})
-	api("GET /v1/profiles", func(_ http.ResponseWriter, _ *http.Request) (int, any, *Error) {
+	api("GET /v1/profiles", PermRead, func(_ http.ResponseWriter, _ *http.Request) (int, any, *Error) {
 		return 200, map[string]any{"profiles": s.ListProfiles()}, nil
 	})
 

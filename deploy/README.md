@@ -155,6 +155,46 @@ To rotate, list the old and the new public key in
 `PM_VERDICT_SYNC_TRUSTED_KEYS`, switch Studio to the new private key, then
 remove the old public key.
 
+## Sign-in and roles
+
+The quickstart uses one shared token for Studio and one API key for Verdict.
+Both are for trying things out: every holder of the token is `admin`, and the
+audit log cannot tell people apart. For real use
+([ADR-019](../docs/adr/019-authentication-and-roles.md)):
+
+**Studio with your identity provider (OpenID Connect).**
+
+| Setting | Value |
+| --- | --- |
+| `PM_STUDIO_AUTH_MODE` | `oidc` |
+| `PM_STUDIO_AUTH_OIDC_ISSUER` | The provider's issuer URL, exactly as in its tokens |
+| `PM_STUDIO_AUTH_OIDC_AUDIENCE` | The client id you registered for Studio |
+| `PM_STUDIO_AUTH_OIDC_CLIENT_ID` | The same client id; lets the UI start a sign-in |
+| `PM_STUDIO_AUTH_OIDC_ROLES_CLAIM` | The claim that lists roles, `roles` by default (`realm_access.roles` for Keycloak realm roles) |
+| `PM_STUDIO_AUTH_OIDC_ACTOR_CLAIM` | The claim shown in the audit log, `sub` by default (`preferred_username` or `email` read better) |
+
+At the provider: register a public client with the authorization code flow and
+PKCE, the redirect URI `<Studio URL>/`, and put the roles into the ID token.
+Give each person one or more of `viewer`, `author`, `reviewer`, `publisher`,
+`admin`; [`spec/roles.yaml`](../spec/roles.yaml) says what each may do. A
+person with none of them can sign in and do nothing. Browsers only sign in
+over HTTPS or on `localhost`.
+
+Scripts and the `pm` command line send a token of the same provider as
+`POLICY_STUDIO_TOKEN`.
+
+**Verdict with tokens.** Per interface (`HTTP` or `GRPC`): set
+`PM_VERDICT_INTERFACES_HTTP_AUTH_MODE=jwt`, `..._AUTH_JWT_ISSUER` and
+`..._AUTH_JWT_AUDIENCE`. Callers send `Authorization: Bearer <token>`. Choose
+an audience that names this Verdict, so tokens issued for other services are
+refused. `..._AUTH_JWT_JWKS_FILE` reads the keys from a file when Verdict
+cannot reach the issuer.
+
+**Verdict with client certificates.** Set `..._TLS_ENABLED=true` with
+`..._TLS_CERT_FILE` and `..._TLS_KEY_FILE`, then `..._AUTH_MODE=mtls` and
+`..._AUTH_MTLS_CLIENT_CA_FILE`. Every client certificate signed by that CA is
+accepted, so use a CA that signs certificates for Verdict's callers only.
+
 ## Without Docker
 
 The same demo runs from source with Go installed. Start Studio

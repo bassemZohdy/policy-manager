@@ -153,3 +153,4 @@ summary { cursor: pointer; color: var(--accent); }
 
 .signin { display: grid; place-items: center; min-height: 100%; padding: 1rem; }
 .signin .card { max-width: 26rem; display: grid; gap: .6rem; }
+.who { color: var(--muted, inherit); font-size: .9em; }

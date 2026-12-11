@@ -18,7 +18,7 @@ Run these in this folder (Node 20 or newer):
 | `npm ci` | Install the pinned dependencies |
 | `npm run build` | Build into `../studio-api/ui/dist` |
 | `npm run check` | Type-check, build, and verify the committed `dist` matches the sources |
-| `npm run e2e` | Start a real Studio binary and drive the UI in Chromium: create, test and publish a policy |
+| `npm run e2e` | Start a real Studio binary and drive the UI in Chromium: create, test and publish a policy; then sign in through an identity provider and check what each role sees |
 
 `npm run e2e` needs Go (to build Studio) and Playwright with Chromium. Playwright
 is not a dependency of this package; install it once (`npm i --no-save
@@ -33,8 +33,10 @@ After changing anything under `src/`, run `npm run build` and commit the changed
 | Path | Contents |
 | --- | --- |
 | `src/api.ts` | Studio API client and types |
+| `src/auth.ts` | Sign-in with an identity provider (authorization code flow with PKCE) |
 | `src/app.tsx` | Shell, routing, policy list, editor tabs |
 | `src/form.tsx` | The policy form (about, input, outcome, rules, defaults) |
 | `src/fields.tsx` | Shared form controls |
 | `src/styles.css` | All styles |
 | `e2e/ui.e2e.mjs` | Browser test against a real Studio |
+| `e2e/signin.e2e.mjs` | Browser test of sign-in and roles, with an identity provider that runs inside the script |

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -649,8 +650,27 @@ func (c *Config) Warnings() []string {
 	if c.component == Verdict && c.Bool("interfaces.management.enabled") && !isLoopback(c.String("interfaces.management.listen")) {
 		out = append(out, "interfaces.management.listen is not a loopback address: /healthz, /readyz and /metrics have no authentication in Phase 1; restrict access to this port at the network level")
 	}
+	issuers := []string{"interfaces.http.auth.jwt", "interfaces.grpc.auth.jwt"}
+	if c.component == Studio {
+		issuers = []string{"auth.oidc"}
+	}
+	for _, p := range issuers {
+		for _, k := range []string{"issuer", "jwksUrl"} {
+			if u := c.String(p + "." + k); strings.HasPrefix(u, "http://") && !loopbackURL(u) {
+				out = append(out, fmt.Sprintf("%s.%s is a plain HTTP address: whoever can answer for it can issue tokens; use https", p, k))
+			}
+		}
+	}
 	sort.Strings(out)
 	return out
+}
+
+func loopbackURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return u.Hostname() == "localhost" || (net.ParseIP(u.Hostname()) != nil && net.ParseIP(u.Hostname()).IsLoopback())
 }
 
 func isLoopback(listen string) bool {
@@ -690,6 +710,23 @@ func (c *Config) crossChecks() []string {
 				listen("interfaces." + i + ".listen")
 			}
 		}
+		for _, i := range []string{"http", "grpc"} {
+			p := "interfaces." + i
+			if !c.Bool(p + ".enabled") {
+				continue
+			}
+			switch c.String(p + ".auth.mode") {
+			case "jwt":
+				problems = append(problems, c.tokenIssuer("verdict."+p+".auth.jwt", p+".auth.jwt", "jwt")...)
+			case "mtls":
+				if !c.Bool(p + ".tls.enabled") {
+					problems = append(problems, fmt.Sprintf("verdict.%s.auth.mode: mtls needs TLS on this listener; set verdict.%s.tls.enabled with a certificate and key", p, p))
+				}
+				if c.String(p+".auth.mtls.clientCaFile") == "" {
+					problems = append(problems, fmt.Sprintf("verdict.%s.auth.mtls.clientCaFile is required when the authentication mode is mtls: the certificate authorities whose client certificates are accepted", p))
+				}
+			}
+		}
 		url, file := c.String("sync.url"), c.String("sync.bundleFile")
 		if url == "" && file == "" {
 			o := c.options[Verdict+".sync.url"]
@@ -703,9 +740,24 @@ func (c *Config) crossChecks() []string {
 		}
 	case Studio:
 		listen("interfaces.listen")
+		if c.String("auth.mode") == "oidc" {
+			problems = append(problems, c.tokenIssuer("studio.auth.oidc", "auth.oidc", "oidc")...)
+		}
 		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" &&
 			!isLoopback(c.String("interfaces.listen")) && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
 			problems = append(problems, "studio.interfaces.bundles: the bundle endpoint is open (no apiKey) on a non-loopback address; set studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true")
+		}
+	}
+	return problems
+}
+
+// tokenIssuer checks the settings that say whose tokens are accepted
+// (ADR-019).
+func (c *Config) tokenIssuer(name, path, mode string) []string {
+	var problems []string
+	for _, k := range []string{"issuer", "audience"} {
+		if c.String(path+"."+k) == "" {
+			problems = append(problems, fmt.Sprintf("%s.%s is required when the authentication mode is %s", name, k, mode))
 		}
 	}
 	return problems

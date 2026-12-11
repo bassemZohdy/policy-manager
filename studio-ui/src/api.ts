@@ -26,6 +26,11 @@ export interface Change { path: string; op: 'added' | 'removed' | 'changed' | 'm
 
 export interface AuditEntry { seq: number; time: string; actor: string; action: string; policy: string; details?: Record<string, unknown> }
 
+export interface SignIn { authorizationEndpoint: string; clientId: string; scopes: string }
+export interface AuthInfo { mode: 'token' | 'oidc' | 'none'; signIn?: SignIn }
+export interface Session { token?: string; expiresAt?: string; actor: string; roles: string[]; permissions: string[] }
+export type Permission = 'read' | 'write' | 'publish' | 'audit';
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: { issues?: Issue[] }) {
     super(message);
@@ -38,11 +43,18 @@ let onUnauthenticated: () => void = () => {};
 export function setUnauthenticatedHandler(fn: () => void) { onUnauthenticated = fn; }
 export function setToken(token: string) { sessionStorage.setItem(TOKEN_KEY, token); }
 export function clearToken() { sessionStorage.removeItem(TOKEN_KEY); }
+export function hasToken() { return sessionStorage.getItem(TOKEN_KEY) !== null; }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+// What the signed-in user may do (spec/roles.yaml). The API enforces it;
+// the UI uses it to leave out what would be refused.
+let permissions: string[] = [];
+export function setPermissions(p: string[]) { permissions = p; }
+export function can(p: Permission): boolean { return permissions.includes(p); }
+
+async function call<T>(method: string, path: string, body?: unknown, signingIn = false): Promise<T> {
   const headers: Record<string, string> = {};
   const token = sessionStorage.getItem(TOKEN_KEY);
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (token && !signingIn) headers['Authorization'] = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let resp: Response;
   try {
@@ -55,13 +67,16 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   try { data = await resp.json(); } catch { /* handled below */ }
   if (!resp.ok) {
     const e = data?.error;
-    if (resp.status === 401) onUnauthenticated();
+    if (resp.status === 401 && !signingIn) onUnauthenticated();
     throw new ApiError(resp.status, e?.code ?? 'INTERNAL', e?.message ?? `Studio answered ${resp.status}`, e?.details);
   }
   return data as T;
 }
 
 export const api = {
+  getAuth: () => call<AuthInfo>('GET', '/v1/auth', undefined, true),
+  redeem: (code: string, codeVerifier: string, redirectUri: string, nonce: string) => call<Session>('POST', '/v1/auth/token', { code, codeVerifier, redirectUri, nonce }, true),
+  getSession: () => call<Session>('GET', '/v1/session'),
   listPolicies: (q: string) => call<{ policies: PolicySummary[] }>('GET', `/v1/policies${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(r => r.policies),
   getPolicy: (id: string) => call<PolicySummary>('GET', `/v1/policies/${id}`),
   createPolicy: (document: Doc) => call<Draft>('POST', '/v1/policies', { document }),

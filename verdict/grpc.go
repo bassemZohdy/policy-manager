@@ -3,6 +3,9 @@ package verdict
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"google.golang.org/grpc/peer"
 	"strings"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -49,26 +52,25 @@ type grpcAdapter struct {
 	maxItems int
 }
 
-func (r *Runtime) newGRPCServer(tc *tls.Config) *grpc.Server {
+func (r *Runtime) newGRPCServer(tc *tls.Config, auth *authenticator) *grpc.Server {
 	const prefix = "interfaces.grpc"
-	apiKey := ""
-	if r.cfg.String(prefix+".auth.mode") == "apiKey" {
-		apiKey = r.cfg.String(prefix + ".auth.apiKey")
-	}
 	timeout := r.cfg.Duration(prefix + ".requestTimeout")
 	unary := func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-		caller := "anonymous"
-		if apiKey != "" {
-			md, _ := metadata.FromIncomingContext(ctx)
-			ok := false
-			for _, h := range md.Get("authorization") {
-				ok = ok || bearerOK(h, apiKey)
+		md, _ := metadata.FromIncomingContext(ctx)
+		var certs []*x509.Certificate
+		if p, ok := peer.FromContext(ctx); ok {
+			if info, ok := p.AuthInfo.(credentials.TLSInfo); ok {
+				certs = verifiedLeaf(info.State)
 			}
-			if !ok {
-				r.requestError(InterfaceGRPC, codeUnauthenticated)
-				return nil, grpcError(&service.Error{Code: codeUnauthenticated, Message: "a valid API key is required"})
+		}
+		caller, err := auth.check(ctx, md.Get("authorization"), certs)
+		if err != nil {
+			if errors.Is(err, errKeysUnavailable) {
+				r.log.Warn("authentication is failing", "interface", InterfaceGRPC, "error", err.Error())
+				err = errKeysUnavailable
 			}
-			caller = "apiKey"
+			r.requestError(InterfaceGRPC, codeUnauthenticated)
+			return nil, grpcError(&service.Error{Code: codeUnauthenticated, Message: err.Error()})
 		}
 		type result struct {
 			v   any

@@ -2,6 +2,7 @@ package verdict
 
 import (
 	"crypto/subtle"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -107,12 +108,8 @@ func bearerOK(header, key string) bool {
 }
 
 // decideHandler is the reference HTTP interface (spec/decision-api.openapi.yaml).
-func (r *Runtime) decideHandler() http.Handler {
+func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 	const prefix = "interfaces.http"
-	apiKey := ""
-	if r.cfg.String(prefix+".auth.mode") == "apiKey" {
-		apiKey = r.cfg.String(prefix + ".auth.apiKey")
-	}
 	decideOn := r.cfg.Bool(prefix + ".endpoints.decide")
 	batchOn := r.cfg.Bool(prefix + ".endpoints.batch")
 	maxItems := int(r.cfg.Int("limits.maxBatchItems"))
@@ -146,14 +143,19 @@ func (r *Runtime) decideHandler() http.Handler {
 			fail(w, codeMethodNotAllowed, "use POST")
 			return
 		}
-		caller := "anonymous"
-		if apiKey != "" {
-			if !bearerOK(req.Header.Get("Authorization"), apiKey) {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="verdict"`)
-				fail(w, codeUnauthenticated, "a valid API key is required")
-				return
+		var certs []*x509.Certificate
+		if req.TLS != nil {
+			certs = verifiedLeaf(*req.TLS)
+		}
+		caller, err := auth.check(req.Context(), req.Header.Values("Authorization"), certs)
+		if err != nil {
+			if errors.Is(err, errKeysUnavailable) {
+				r.log.Warn("authentication is failing", "interface", InterfaceHTTP, "error", err.Error())
+				err = errKeysUnavailable
 			}
-			caller = "apiKey"
+			w.Header().Set("WWW-Authenticate", `Bearer realm="verdict"`)
+			fail(w, codeUnauthenticated, err.Error())
+			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBytes))
 		if err != nil {

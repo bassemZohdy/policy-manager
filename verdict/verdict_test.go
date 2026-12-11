@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -86,6 +87,11 @@ func buildBundle(t *testing.T, policies ...map[string]any) []byte {
 
 func httpDo(t *testing.T, method, url, key string, body any) (int, map[string]any, http.Header) {
 	t.Helper()
+	return httpDoWith(t, http.DefaultClient, method, url, key, body)
+}
+
+func httpDoWith(t *testing.T, client *http.Client, method, url, key string, body any) (int, map[string]any, http.Header) {
+	t.Helper()
 	var rd io.Reader
 	switch b := body.(type) {
 	case nil:
@@ -99,7 +105,7 @@ func httpDo(t *testing.T, method, url, key string, body any) (int, map[string]an
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,10 +125,18 @@ func errCode(m map[string]any) string {
 // httpTarget runs the conformance vectors end to end through the HTTP
 // interface of a running Verdict.
 type httpTarget struct {
-	t   *testing.T
-	rt  *Runtime
-	src *MemorySource
-	key string
+	t      *testing.T
+	rt     *Runtime
+	src    *MemorySource
+	key    string
+	client *http.Client // nil: plain HTTP with the default client
+}
+
+func (h *httpTarget) post(path string, body any) (int, map[string]any, http.Header) {
+	if h.client != nil {
+		return httpDoWith(h.t, h.client, "POST", "https://"+h.rt.Addr(InterfaceHTTP)+path, h.key, body)
+	}
+	return httpDo(h.t, "POST", "http://"+h.rt.Addr(InterfaceHTTP)+path, h.key, body)
 }
 
 func (h *httpTarget) Load(policies []map[string]any, noBundle bool) error {
@@ -143,7 +157,7 @@ func (h *httpTarget) Load(policies []map[string]any, noBundle bool) error {
 }
 
 func (h *httpTarget) Decide(request any) (map[string]any, string, error) {
-	status, body, _ := httpDo(h.t, "POST", "http://"+h.rt.Addr(InterfaceHTTP)+"/v1/decide", h.key, request)
+	status, body, _ := h.post("/v1/decide", request)
 	if status == http.StatusOK {
 		return body, "", nil
 	}
@@ -216,7 +230,7 @@ func (g *grpcTarget) Decide(request any) (map[string]any, string, error) {
 type httpBatchTarget struct{ httpTarget }
 
 func (h *httpBatchTarget) Decide(request any) (map[string]any, string, error) {
-	status, m, _ := httpDo(h.t, "POST", "http://"+h.rt.Addr(InterfaceHTTP)+"/v1/decide/batch", h.key, map[string]any{"requests": []any{request}})
+	status, m, _ := h.post("/v1/decide/batch", map[string]any{"requests": []any{request}})
 	if status != 200 {
 		if c := errCode(m); c != "" {
 			return nil, c, nil
@@ -260,7 +274,12 @@ func (g *grpcBatchTarget) Decide(request any) (map[string]any, string, error) {
 
 func dial(t *testing.T, rt *Runtime) pb.DecisionServiceClient {
 	t.Helper()
-	conn, err := grpc.NewClient(rt.Addr(InterfaceGRPC), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	return dialWith(t, rt, insecure.NewCredentials())
+}
+
+func dialWith(t *testing.T, rt *Runtime, creds credentials.TransportCredentials) pb.DecisionServiceClient {
+	t.Helper()
+	conn, err := grpc.NewClient(rt.Addr(InterfaceGRPC), grpc.WithTransportCredentials(creds))
 	if err != nil {
 		t.Fatal(err)
 	}

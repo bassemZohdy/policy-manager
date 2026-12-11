@@ -400,14 +400,15 @@
           }
         },
         "auth": {
-          "description": "Minimal local authentication of the Studio API, clearly non-production (FR-2.6).",
+          "description": "Authentication of the Studio API (FR-2.6, FR-2.14, ADR-019).",
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "mode": {
-              "description": "token expects Authorization: Bearer <token> on every API call.",
+              "description": "token expects Authorization: Bearer <token> on every API call; the holder may do everything, and the mode is meant for development and automation on a trusted network. oidc expects a JSON Web Token from the identity provider described under oidc and allows what the roles in the token allow. none needs no credentials.",
               "enum": [
                 "token",
+                "oidc",
                 "none"
               ],
               "default": "token"
@@ -417,6 +418,61 @@
               "type": "string",
               "default": "",
               "x-secret": true
+            },
+            "oidc": {
+              "description": "The OpenID Connect identity provider whose tokens mode oidc accepts.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "issuer": {
+                  "description": "The provider's issuer identifier, exactly as in the iss claim. Required when mode is oidc. Unless jwksUrl or jwksFile is set, the signing keys are found through discovery at <issuer>/.well-known/openid-configuration.",
+                  "type": "string",
+                  "default": ""
+                },
+                "audience": {
+                  "description": "The value the aud claim must contain. Required when mode is oidc. For sign-in through the UI this is the client id, because the UI presents the ID token.",
+                  "type": "string",
+                  "default": ""
+                },
+                "jwksUrl": {
+                  "description": "URL of the provider's key set (JWKS), for a provider without discovery.",
+                  "type": "string",
+                  "default": ""
+                },
+                "jwksFile": {
+                  "description": "File with the provider's key set (JWKS). Read once at startup. Takes precedence over jwksUrl.",
+                  "type": "string",
+                  "default": ""
+                },
+                "rolesClaim": {
+                  "description": "Claim that lists the user's Studio roles: viewer, author, reviewer, publisher, admin. A JSON array of strings or one string separated by spaces or commas; a dotted path reaches into nested claims (realm_access.roles). Other values in the claim are ignored, and a user with none of the five roles may do nothing.",
+                  "type": "string",
+                  "default": "roles",
+                  "minLength": 1
+                },
+                "actorClaim": {
+                  "description": "Claim recorded as the actor in the audit log. When the token lacks it, sub is used.",
+                  "type": "string",
+                  "default": "sub",
+                  "minLength": 1
+                },
+                "clientId": {
+                  "description": "Client id the UI signs in with: authorization code flow with PKCE, where Studio redeems the code at the provider's token endpoint, so the provider needs no cross-origin setup. Register <Studio URL>/ as the redirect URI. Needs the provider's discovery document. Empty: the UI cannot start a sign-in and the API is for callers that bring their own token.",
+                  "type": "string",
+                  "default": ""
+                },
+                "clientSecret": {
+                  "description": "Client secret, only for a provider that demands one from this client. PKCE protects the flow without it.",
+                  "type": "string",
+                  "default": "",
+                  "x-secret": true
+                },
+                "scopes": {
+                  "description": "Scopes the UI asks for, separated by spaces.",
+                  "type": "string",
+                  "default": "openid profile"
+                }
+              }
             },
             "allowUnauthenticatedNonLoopback": {
               "description": "Acknowledges running with mode none on a non-loopback address (FR-8.6).",
@@ -760,10 +816,12 @@
       "additionalProperties": false,
       "properties": {
         "mode": {
-          "description": "Authentication mode of this interface. apiKey expects Authorization: Bearer <key>. mtls and jwt arrive in Phase 2.",
+          "description": "Authentication mode of this interface (FR-8.6, ADR-019). apiKey expects Authorization: Bearer <key>. jwt expects Authorization: Bearer <JSON Web Token> from the issuer described under jwt. mtls needs TLS on this listener and accepts only clients whose certificate chains to mtls.clientCaFile.",
           "enum": [
             "none",
-            "apiKey"
+            "apiKey",
+            "mtls",
+            "jwt"
           ],
           "default": "none"
         },
@@ -772,6 +830,45 @@
           "type": "string",
           "default": "",
           "x-secret": true
+        },
+        "jwt": {
+          "description": "Whose tokens mode jwt accepts.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "issuer": {
+              "description": "The exact iss claim accepted. Required when mode is jwt. Unless jwksUrl or jwksFile is set, the signing keys are found through OpenID Connect discovery at <issuer>/.well-known/openid-configuration.",
+              "type": "string",
+              "default": ""
+            },
+            "audience": {
+              "description": "The value the aud claim must contain. Required when mode is jwt. Use a value that names this Verdict, so that tokens issued for other services are refused.",
+              "type": "string",
+              "default": ""
+            },
+            "jwksUrl": {
+              "description": "URL of the issuer's key set (JWKS), for an issuer without discovery.",
+              "type": "string",
+              "default": ""
+            },
+            "jwksFile": {
+              "description": "File with the issuer's key set (JWKS). Read once at startup; no network access is needed and a key rotation needs a restart. Takes precedence over jwksUrl.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
+        "mtls": {
+          "description": "Which clients mode mtls accepts.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "clientCaFile": {
+              "description": "PEM file with the certificate authorities that sign client certificates. Required when mode is mtls. Every client with a valid certificate from one of them is accepted; use a CA dedicated to callers of this Verdict.",
+              "type": "string",
+              "default": ""
+            }
+          }
         },
         "allowUnauthenticatedNonLoopback": {
           "description": "Acknowledges serving with mode none on a non-loopback address (FR-8.6). The effective-configuration log warns about it.",

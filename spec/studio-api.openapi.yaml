@@ -17,6 +17,15 @@ info:
     the latest version of every policy, and removes the draft. Publishing an
     invalid draft is refused. Versions are never changed or deleted.
 
+    **Who may do what.** The management API has three authentication modes
+    (`studio.auth.mode`, ADR-019). With `oidc` a request carries a JSON Web
+    Token of the configured identity provider, and may do what the roles
+    in the token allow: each operation names the one permission it needs
+    in `x-permission`, and `roles.yaml` says which roles hold it. A valid
+    token without the permission gets `FORBIDDEN`. With `token` (a shared
+    token) and `none`, the caller acts as `admin`. `getSession` tells a
+    client who it is and what it may do; `getAuth` tells it how to sign in.
+
     **Errors** use the one error model of `error.schema.json`, with the
     codes and HTTP statuses of `error-model.yaml`.
 
@@ -67,10 +76,87 @@ paths:
                   status: { const: ok }
               examples:
                 ok: { value: { status: ok } }
+  /v1/auth:
+    get:
+      tags: [operations]
+      operationId: getAuth
+      summary: How to sign in
+      description: |
+        Public, so that a client can read it before it has credentials.
+        `signIn` is present when the mode is `oidc`, a client id is
+        configured and the identity provider is reachable: it is what a
+        browser needs to start the authorization code flow with PKCE.
+      security: []
+      responses:
+        '200':
+          description: The authentication mode.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthInfo' }
+              examples:
+                token: { value: { mode: token } }
+                oidc: { value: { mode: oidc, signIn: { authorizationEndpoint: 'https://id.example.com/authorize', clientId: policy-studio, scopes: openid profile } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/auth/token:
+    post:
+      tags: [operations]
+      operationId: redeemCode
+      summary: Finish a sign-in
+      description: |
+        Exchanges the authorization code the identity provider sent back
+        to the browser for the user's ID token. Studio makes the exchange,
+        so the browser needs no cross-origin access to the provider. The
+        code is useless without `codeVerifier`, which only the browser that
+        started the sign-in has (PKCE). The answer's `token` is what the
+        client then presents as bearer token, until `expiresAt`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, codeVerifier, redirectUri, nonce]
+              properties:
+                code: { type: string, minLength: 1 }
+                codeVerifier: { type: string, minLength: 1 }
+                redirectUri: { type: string, minLength: 1, description: The redirect URI the sign-in was started with. }
+                nonce: { type: string, minLength: 1, description: The nonce the sign-in was started with; the token must carry it. }
+            examples:
+              redeem: { value: { code: SplxlOBeZQQYbYS6WxSbIA, codeVerifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk, redirectUri: 'https://studio.example.com/', nonce: n-0S6_WzA2Mj } }
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              examples:
+                session: { value: { token: eyJhbGciOiJFUzI1NiJ9.e30.c2ln, expiresAt: '2026-12-11T11:30:00Z', actor: dana, roles: [author], permissions: [read, write] } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/session:
+    get:
+      tags: [operations]
+      operationId: getSession
+      summary: Who the caller is and what they may do
+      description: Needs valid credentials and no particular permission.
+      responses:
+        '200':
+          description: The identity behind the credentials of the request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              examples:
+                author: { value: { actor: dana, roles: [author], permissions: [read, write] } }
+                sharedToken: { value: { actor: api-token, roles: [admin], permissions: [audit, publish, read, write] } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
   /v1/policies:
     get:
       tags: [policies]
       operationId: listPolicies
+      x-permission: read
       summary: List policies
       parameters:
         - name: q
@@ -106,9 +192,11 @@ paths:
                         draftValid: false
                         updatedAt: '2026-12-11T09:00:00Z'
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     post:
       tags: [policies]
       operationId: createPolicy
+      x-permission: write
       summary: Create a policy as a draft
       description: |
         The document needs a valid `id` that no policy uses yet. Everything
@@ -146,6 +234,7 @@ paths:
                         - { severity: error, code: SCHEMA, path: '', message: "missing properties 'inputSchema', 'outcomeType', 'language', 'body', 'default', 'onIndeterminate', 'mode'" }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409':
           description: A policy with this id already exists (`CONFLICT`).
           content:
@@ -160,6 +249,7 @@ paths:
     get:
       tags: [policies]
       operationId: getPolicy
+      x-permission: read
       summary: One policy with its draft state and latest version
       responses:
         '200':
@@ -171,6 +261,7 @@ paths:
                 one:
                   value: { id: agent-tool-guardrail, description: Block risky tool calls made by agents, scopeKind: agent-action, latestVersion: 7, hasDraft: false, updatedAt: '2026-12-11T10:30:00Z' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/policies/{id}/draft:
     parameters:
@@ -178,6 +269,7 @@ paths:
     get:
       tags: [authoring]
       operationId: getDraft
+      x-permission: read
       summary: The draft of a policy
       description: |
         When the policy has no draft but has published versions, the answer is
@@ -208,10 +300,12 @@ paths:
                       mode: enforce
                     validation: { valid: true, issues: [] }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [authoring]
       operationId: saveDraft
+      x-permission: write
       summary: Save the draft
       description: |
         Replaces the draft document. `revision` must be the revision the
@@ -247,18 +341,21 @@ paths:
                         - { severity: error, code: SCHEMA, path: '', message: "missing properties 'inputSchema', 'outcomeType', 'language', 'body', 'default', 'onIndeterminate', 'mode'" }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/RequestTooLarge' }
     delete:
       tags: [authoring]
       operationId: deleteDraft
+      x-permission: write
       summary: Discard the draft
       description: Published versions are untouched. A policy that was never published disappears with its draft.
       responses:
         '204':
           description: The draft is gone.
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/policies/{id}/publish:
     parameters:
@@ -266,6 +363,7 @@ paths:
     post:
       tags: [versions]
       operationId: publishDraft
+      x-permission: publish
       summary: Publish the draft as the next immutable version
       description: |
         Validates the draft with the same Core that Verdict runs. A draft with
@@ -301,6 +399,7 @@ paths:
                     bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/NotPublishable' }
@@ -310,6 +409,7 @@ paths:
     get:
       tags: [authoring]
       operationId: getTests
+      x-permission: read
       summary: The saved test cases of a policy
       responses:
         '200':
@@ -324,10 +424,12 @@ paths:
                     tests:
                       - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [authoring]
       operationId: putTests
+      x-permission: write
       summary: Replace the saved test cases of a policy
       description: |
         The cases are stored beside the policy and never travel in a bundle.
@@ -358,6 +460,7 @@ paths:
                       - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '413': { $ref: '#/components/responses/RequestTooLarge' }
   /v1/policies/{id}/tests/run:
@@ -366,6 +469,7 @@ paths:
     post:
       tags: [authoring]
       operationId: runTests
+      x-permission: read
       summary: Run the saved test cases against the draft
       description: Runs against the draft, or the latest version when there is no draft. Nothing is stored. A failing case is a 200 with `passed` false.
       responses:
@@ -389,6 +493,7 @@ paths:
                           obligations: []
                           trace: { policy: maintenance-window, version: 0, bundle: draft, mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night-freeze, status: NOT_APPLICABLE }] }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPolicy' }
   /v1/policies/{id}/diff:
@@ -399,6 +504,7 @@ paths:
     get:
       tags: [versions]
       operationId: diffPolicy
+      x-permission: read
       summary: The differences between two versions, or a version and the draft
       description: |
         A structural comparison of the two documents. The order of the keys
@@ -422,6 +528,7 @@ paths:
                       - { path: /body/when, op: changed, from: input.hourUtc >= 23, to: input.hourUtc >= 22 }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/policies/{id}/rollback:
     parameters:
@@ -429,6 +536,7 @@ paths:
     post:
       tags: [versions]
       operationId: rollbackPolicy
+      x-permission: write
       summary: Make an earlier version the draft
       description: |
         Versions are immutable, so going back is a new version with the old
@@ -457,6 +565,7 @@ paths:
               schema: { $ref: '#/components/schemas/Draft' }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
   /v1/policies/{id}/versions:
@@ -465,6 +574,7 @@ paths:
     get:
       tags: [versions]
       operationId: listVersions
+      x-permission: read
       summary: Version history, newest first
       responses:
         '200':
@@ -486,6 +596,7 @@ paths:
                       - { id: maintenance-window, version: 3, publishedAt: '2026-12-11T10:32:00Z', bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' }
                       - { id: maintenance-window, version: 2, publishedAt: '2026-12-10T08:00:00Z', bundle: 'sha256:0000000000000000000000000000000000000000000000000000000000000001' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/policies/{id}/versions/{version}:
     parameters:
@@ -497,6 +608,7 @@ paths:
     get:
       tags: [versions]
       operationId: getVersion
+      x-permission: read
       summary: One published version with its document
       responses:
         '200':
@@ -523,18 +635,22 @@ paths:
                       onIndeterminate: error
                       mode: enforce
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /v1/audit:
     get:
       tags: [operations]
       operationId: listAudit
+      x-permission: audit
       summary: The audit log, newest first
       description: |
         Every change made through this API has one entry: who, what and when
         (FR-2.13). An entry is written in the same transaction as its change
         and is never updated or removed. `actor` is the identity behind the
-        credentials of the request: `api-token` for the shared token, and
-        `anonymous` when the API runs without authentication.
+        credentials of the request: with `oidc` the claim named by
+        `studio.auth.oidc.actorClaim` (the subject by default), `api-token`
+        for the shared token, and `anonymous` when the API runs without
+        authentication.
 
         Actions: `policy.create`, `draft.save`, `draft.discard`,
         `policy.publish`, `policy.rollback`, `tests.replace`.
@@ -563,10 +679,12 @@ paths:
                       - { seq: 11, time: '2026-12-11T10:31:00Z', actor: api-token, action: draft.save, policy: maintenance-window, details: { revision: 4, valid: true } }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/validate:
     post:
       tags: [authoring]
       operationId: validateDocument
+      x-permission: read
       summary: Validate a policy document without saving it
       description: Runs the schema, the semantic rules and the compilation of every expression. Used for live validation while editing.
       requestBody:
@@ -600,11 +718,13 @@ paths:
                       - { severity: warning, code: SKIP_CHILD_INDETERMINATE, path: /body/onChildIndeterminate, message: 'onChildIndeterminate: skip ignores rules that fail to evaluate; a failing deny rule will not deny' }
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/RequestTooLarge' }
   /v1/test-run:
     post:
       tags: [authoring]
       operationId: testRun
+      x-permission: read
       summary: Evaluate a policy document against a sample input
       description: |
         Evaluates the given document, saved or not, with the same Core that
@@ -664,12 +784,14 @@ paths:
                         evaluated: [{ rule: night-freeze, status: FIRED }]
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '413': { $ref: '#/components/responses/RequestTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPolicy' }
   /v1/profiles:
     get:
       tags: [profiles]
       operationId: listProfiles
+      x-permission: read
       summary: Purpose profiles
       description: |
         Presets that pre-fill a new policy (FR-7.7). They are files, not code:
@@ -701,6 +823,7 @@ paths:
                         authorMustSet:
                           - { field: default, hint: The value to return when no rule matches., example: { outcome: 0 } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/bundles/latest:
     get:
       tags: [bundles]
@@ -767,7 +890,7 @@ components:
     token:
       type: http
       scheme: bearer
-      description: 'The shared token of `studio.auth.token` (`studio.auth.mode: token`). Minimal local authentication, not for production (FR-2.6). With mode `none` no credentials are needed.'
+      description: 'With `studio.auth.mode: oidc`, a JSON Web Token of the configured identity provider (FR-2.14). With mode `token`, the shared token of `studio.auth.token`: minimal local authentication, not for production (FR-2.6). With mode `none` no credentials are needed.'
     bundleKey:
       type: http
       scheme: bearer
@@ -793,6 +916,13 @@ components:
           schema: { $ref: 'error.schema.json' }
           examples:
             badToken: { value: { error: { code: UNAUTHENTICATED, message: missing or invalid credentials } } }
+    Forbidden:
+      description: The credentials are valid, but none of the caller's roles holds the permission the operation needs (`FORBIDDEN`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            forbidden: { value: { error: { code: FORBIDDEN, message: "this needs the permission 'publish', which none of your roles has" } } }
     NotFound:
       description: No such policy, draft or version (`NOT_FOUND`), or the management API is switched off (`ENDPOINT_DISABLED`).
       content:
@@ -848,6 +978,34 @@ components:
                   code: TESTS_FAILED
                   message: '1 of 2 saved test cases failed: night is frozen: outcome: expected "HOLD", got null'
   schemas:
+    AuthInfo:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: { enum: [token, oidc, none] }
+        signIn:
+          type: object
+          additionalProperties: false
+          required: [authorizationEndpoint, clientId, scopes]
+          properties:
+            authorizationEndpoint: { type: string }
+            clientId: { type: string }
+            scopes: { type: string, description: Separated by spaces. }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [actor, roles, permissions]
+      properties:
+        token: { type: string, description: 'Only in the answer of `redeemCode`.' }
+        expiresAt: { type: string, format: date-time, description: 'Only in the answer of `redeemCode`.' }
+        actor: { type: string, description: The name recorded in the audit log. }
+        roles:
+          type: array
+          items: { enum: [viewer, author, reviewer, publisher, admin] }
+        permissions:
+          type: array
+          items: { enum: [read, write, publish, audit] }
     Tests:
       type: object
       additionalProperties: false

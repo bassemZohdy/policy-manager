@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core/authn"
 	"github.com/bassemZohdy/policy-manager/core/engine"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/sign"
@@ -31,6 +32,7 @@ type Options struct {
 
 // Runtime is one Studio instance.
 type Runtime struct {
+	authNote   string
 	signingKey string // the public key bundles are signed with, or empty
 	cfg        *config.Config
 	svc        *Service
@@ -97,6 +99,22 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if cfg.String("auth.mode") == "token" {
 		token = cfg.String("auth.token")
 	}
+	var oidc *OIDC
+	if cfg.String("auth.mode") == "oidc" {
+		v, err := authn.New(authn.Config{
+			Issuer: cfg.String("auth.oidc.issuer"), Audience: cfg.String("auth.oidc.audience"),
+			JWKSURL: cfg.String("auth.oidc.jwksUrl"), JWKSFile: cfg.String("auth.oidc.jwksFile"),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("auth.oidc: %w", err)
+		}
+		oidc = &OIDC{
+			Verifier: v, Issuer: cfg.String("auth.oidc.issuer"), Log: r.log,
+			RolesClaim: cfg.String("auth.oidc.rolesClaim"), ActorClaim: cfg.String("auth.oidc.actorClaim"),
+			ClientID: cfg.String("auth.oidc.clientId"), ClientSecret: cfg.String("auth.oidc.clientSecret"), Scopes: cfg.String("auth.oidc.scopes"),
+		}
+		r.authNote = "oidc, keys from " + v.Source()
+	}
 	var signer *sign.Signer
 	if key := cfg.String("signing.privateKey"); key != "" {
 		var err error
@@ -108,7 +126,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	r.handler = Handler(r.svc, HandlerOptions{
 		Signer: signer,
 		API:    cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
-		Token: token, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
+		Token: token, OIDC: oidc, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
 	})
 	return r, nil
 }
@@ -134,6 +152,14 @@ func (r *Runtime) Start() error {
 		r.log.Info("bundles are signed; give this public key to verdict.sync.trustedKeys", "publicKey", r.signingKey)
 	} else {
 		r.log.Warn("bundles are served unsigned; set signing.privateKey so runtimes can verify them (FR-3.3)")
+	}
+	switch mode := r.cfg.String("auth.mode"); mode {
+	case "oidc":
+		r.log.Info("authentication", "mode", r.authNote, "uiSignIn", r.cfg.String("auth.oidc.clientId") != "")
+	case "token":
+		r.log.Warn("authentication mode token: every holder of the token is admin and the audit log cannot tell people apart; use auth.mode oidc in production (FR-2.14)")
+	default:
+		r.log.Warn("authentication mode none: anyone who can reach the API is admin")
 	}
 	for _, w := range r.cfg.Warnings() {
 		r.log.Warn(w)

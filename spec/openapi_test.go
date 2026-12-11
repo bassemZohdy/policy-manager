@@ -312,3 +312,63 @@ func TestStudioAPICoversThePhase1UI(t *testing.T) {
 		}
 	})
 }
+
+// TestStudioOperationsNameAPermission: every operation of the management
+// API that needs credentials names one permission of roles.yaml, and every
+// permission and role there is used (FR-2.14, ADR-019).
+func TestStudioOperationsNameAPermission(t *testing.T) {
+	doc, err := ReadDoc("roles.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roles := doc.(map[string]any)
+	permissions := map[string]bool{}
+	for _, p := range roles["permissions"].([]any) {
+		permissions[p.(map[string]any)["id"].(string)] = false
+	}
+	for _, r := range roles["roles"].([]any) {
+		m := r.(map[string]any)
+		if len(m["permissions"].([]any)) == 0 {
+			t.Errorf("role %s holds no permission", m["id"])
+		}
+		for _, p := range m["permissions"].([]any) {
+			if _, ok := permissions[p.(string)]; !ok {
+				t.Errorf("role %s holds the unknown permission %q", m["id"], p)
+			}
+		}
+	}
+	// These need valid credentials and nothing more.
+	anyIdentity := map[string]bool{"getSession": true}
+	api := loadOpenAPI(t, "studio-api.openapi.yaml")
+	for p, item := range api["paths"].(map[string]any) {
+		for method, raw := range item.(map[string]any) {
+			op, ok := raw.(map[string]any)
+			if !ok || op["operationId"] == nil {
+				continue
+			}
+			id := op["operationId"].(string)
+			perm, has := op["x-permission"].(string)
+			_, ownSecurity := op["security"]
+			switch {
+			case ownSecurity && has:
+				t.Errorf("%s (%s %s) is outside the management API's authentication and must not name a permission", id, method, p)
+			case ownSecurity || anyIdentity[id]:
+			case !has:
+				t.Errorf("%s (%s %s) names no x-permission", id, method, p)
+			default:
+				if _, ok := permissions[perm]; !ok {
+					t.Errorf("%s names the unknown permission %q", id, perm)
+				}
+				permissions[perm] = true
+				if _, ok := pointerGet(op, "/responses/403"); !ok {
+					t.Errorf("%s needs a permission and must document 403", id)
+				}
+			}
+		}
+	}
+	for p, used := range permissions {
+		if !used {
+			t.Errorf("no operation needs the permission %q", p)
+		}
+	}
+}

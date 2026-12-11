@@ -8,6 +8,7 @@ require (
 )
 
 require (
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/jackc/pgx/v5 v5.7.2
 	golang.org/x/text v0.22.0
 	google.golang.org/grpc v1.72.0
