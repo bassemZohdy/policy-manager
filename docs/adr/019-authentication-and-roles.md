@@ -50,8 +50,9 @@ What each role may do is data, in `spec/roles.yaml`, and Studio enforces that fi
 | --- | --- | --- | --- | --- | --- |
 | `read`: see policies, drafts, versions, tests, differences, profiles; validate and test-run | yes | yes | yes | yes | yes |
 | `write`: create a policy, save or discard a draft, replace test cases, restore a version as the draft | | yes | | | yes |
-| `publish`: publish a draft as the next version | | | | yes | yes |
+| `publish`: publish a draft as the next version, promote a version to another environment | | | | yes | yes |
 | `audit`: read the audit log | | | yes | | yes |
+| `configure`: add, replace and remove custom profiles | | | | | yes |
 
 Every operation of the management API names the one permission it needs (`x-permission` in the OpenAPI document). A user may hold several roles. A valid token whose roles lack the permission gets `FORBIDDEN`; a user with none of the five roles may do nothing. Writing and publishing are separate on purpose: an author cannot put a change into effect alone, unless given both roles.
 

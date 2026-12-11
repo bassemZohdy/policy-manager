@@ -83,7 +83,7 @@ await new Promise(r => idp.listen(idpPort, '127.0.0.1', r));
 execFileSync('go', ['build', '-o', bin, './studio-api/cmd/studio'], { cwd: repo, stdio: 'inherit' });
 const studio = spawn(bin, [], {
   env: {
-    PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'error',
+    PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'error', PM_STUDIO_ENVIRONMENTS: 'dev,prod',
     PM_STUDIO_AUTH_MODE: 'oidc', PM_STUDIO_AUTH_OIDC_ISSUER: issuer, PM_STUDIO_AUTH_OIDC_AUDIENCE: clientId, PM_STUDIO_AUTH_OIDC_CLIENT_ID: clientId,
   },
   stdio: ['ignore', 'inherit', 'inherit'],
@@ -106,6 +106,7 @@ try {
   const problems = [];
   page.on('pageerror', e => problems.push(`page error: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !m.text().includes('401')) problems.push(`console: ${m.text()}`); });
+  page.on('dialog', d => d.accept());
   const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true }); };
   const signInAs = async user => {
     nextUser = user;
@@ -159,7 +160,18 @@ try {
   await page.getByText('Your role publishes drafts and cannot change them.').waitFor();
   assert.equal(await page.getByRole('button', { name: 'Save draft' }).count(), 0, 'a publisher has no save button');
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
-  await page.getByText(/Published version 1\./).waitFor();
+  await page.getByText('Published version 1. It is active in dev; promote it from the History tab to reach prod.').waitFor();
+
+  // The publish reached dev only. The publisher promotes it to prod.
+  assert.equal((await fetch(`${base}/v1/bundles/latest?environment=dev`)).status, 200, 'dev has a bundle after the publish');
+  assert.equal((await fetch(`${base}/v1/bundles/latest?environment=prod`)).status, 404, 'prod has no bundle before a promotion');
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByRole('row').filter({ hasText: 'v1' }).getByRole('cell', { name: 'dev', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Promote version 1 to prod' }).click();
+  await page.getByText('Version 1 is active in prod.').waitFor();
+  await page.getByRole('row').filter({ hasText: 'v1' }).getByRole('cell', { name: 'dev, prod', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Promote version/ }).count(), 0, 'nothing is left to promote');
+  assert.equal((await fetch(`${base}/v1/bundles/latest?environment=prod`)).status, 200, 'prod has a bundle after the promotion');
   await shot('9-publisher');
 
   // A user without a Studio role is told so.
@@ -179,6 +191,8 @@ try {
   const row = what => page.getByRole('row').filter({ hasText: what });
   await row('Created the policy').getByRole('cell', { name: 'dana', exact: true }).waitFor();
   await row('Published version 1').getByRole('cell', { name: 'sam', exact: true }).waitFor();
+  await row('Made version 1 active in prod').getByRole('cell', { name: 'sam', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: /Promote version/ }).count(), 0, 'a reviewer cannot promote');
   await shot('11-reviewer');
 
   // The API refuses what the UI leaves out: the reviewer's own token
@@ -190,7 +204,7 @@ try {
   assert.equal(status, 403, 'the API enforces the roles');
 
   assert.deepEqual(problems.filter(p => !p.includes('403')), [], 'the page logged errors');
-  console.log('UI sign-in e2e passed: sign-in through an identity provider, and what an author, a publisher, a reviewer and a user without a role can do');
+  console.log('UI sign-in e2e passed: sign-in through an identity provider, and what an author, a publisher, a reviewer and a user without a role can do, and a promotion from dev to prod');
 } catch (e) {
   failed = true;
   console.error(e);

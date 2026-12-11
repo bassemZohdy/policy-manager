@@ -16,6 +16,7 @@ go build -o pm ./cli/cmd/pm
 | `pm test [--json] [--tests FILE] POLICY` | Validates the policy, then runs its test cases. | no |
 | `pm diff [--json] OLD NEW` | Lists the differences between two policy documents. | only for `studio:` references |
 | `pm publish [--tests FILE] [--studio URL] POLICY` | Validates and tests locally, then saves the draft and the test cases in Studio and publishes. | yes |
+| `pm promote --policy ID --version N --to ENVIRONMENT [--studio URL]` | Makes a published version active in an environment (ADR-020). `publish` already makes a new version active in the first environment. | yes |
 | `pm keygen --out FILE` | Makes an Ed25519 key pair for signing bundles (ADR-018). The private key is written to FILE, readable only by its owner; the public key is printed. | no |
 | `pm version` | Prints the version of the command line. | no |
 
@@ -26,7 +27,7 @@ Flags come before file names. A policy file is YAML or JSON.
 | Code | Meaning |
 |---|---|
 | 0 | The command did its work and found nothing wrong. For `diff`: no differences. |
-| 1 | The policy is invalid, a test case failed, Studio refused the publish for either reason, or (for `diff`) the documents differ. |
+| 1 | The policy is invalid, a test case failed, Studio refused the publish for either reason, Studio refused a promotion because the version was never active in the environment before, or (for `diff`) the documents differ. |
 | 2 | The command could not do its work: wrong usage, a file that cannot be read, a test file that is not well formed, the network, or any other answer from Studio. |
 
 ## Test cases

@@ -48,15 +48,16 @@ type Options struct {
 
 // Runtime is one Verdict instance.
 type Runtime struct {
-	cfg      *config.Config
-	svc      *service.Service
-	engines  engine.Resolver
-	source   BundleSource
-	log      *slog.Logger
-	metrics  *metrics
-	dlog     *decisionLog
-	verifier *sign.Verifier // nil: bundle signatures are not checked
-	now      func() time.Time
+	cfg         *config.Config
+	svc         *service.Service
+	engines     engine.Resolver
+	source      BundleSource
+	log         *slog.Logger
+	metrics     *metrics
+	dlog        *decisionLog
+	environment string         // the environment whose bundles are accepted; empty accepts any
+	verifier    *sign.Verifier // nil: bundle signatures are not checked
+	now         func() time.Time
 
 	loadOptions  bundle.LoadOptions
 	bundleFile   string // sync.bundleFile: the bundle to start from, "" for none
@@ -121,10 +122,11 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		return nil, fmt.Errorf("sync.trustedKeys: %w", err)
 	}
 	r.verifier = verifier
+	r.environment = cfg.String("sync.environment")
 	r.source = opts.Source
 	if r.source == nil && cfg.String("sync.url") != "" {
 		r.source = &HTTPSource{
-			URL: cfg.String("sync.url"), APIKey: cfg.String("sync.apiKey"), MaxBytes: cfg.Int("limits.maxBundleBytes"),
+			URL: cfg.String("sync.url"), Environment: cfg.String("sync.environment"), APIKey: cfg.String("sync.apiKey"), MaxBytes: cfg.Int("limits.maxBundleBytes"),
 			Client: &http.Client{Timeout: r.syncTimeout},
 		}
 	}

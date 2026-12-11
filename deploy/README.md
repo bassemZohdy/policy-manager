@@ -155,6 +155,26 @@ To rotate, list the old and the new public key in
 `PM_VERDICT_SYNC_TRUSTED_KEYS`, switch Studio to the new private key, then
 remove the old public key.
 
+## Environments
+
+The quickstart has one environment. To keep, say, dev and prod apart
+([ADR-020](../docs/adr/020-environments-and-promotion.md)):
+
+1. Give Studio the list, in promotion order: `PM_STUDIO_ENVIRONMENTS=dev,prod`.
+2. Tell each Verdict which one it belongs to:
+   `PM_VERDICT_SYNC_ENVIRONMENT=dev` or `=prod`. The bundle URL stays the same.
+
+A publish then reaches the Verdicts of dev only. To move a version on, use
+"Promote to prod" in the History tab of the policy, or:
+
+```bash
+go run ./cli/cmd/pm promote --policy maintenance-window --version 3 --to prod
+```
+
+Studio refuses a version that was never active in the environment before, and
+a Verdict refuses a bundle built for another environment. To put prod back to
+an earlier version, promote that version again.
+
 ## Sign-in and roles
 
 The quickstart uses one shared token for Studio and one API key for Verdict.

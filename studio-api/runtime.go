@@ -87,9 +87,16 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 			}
 		}
 	}
+	environments, err := ParseEnvironments(cfg.String("environments"))
+	if err != nil {
+		return nil, fmt.Errorf("environments: %w", err)
+	}
 	r.svc = &Service{
-		Store: store, Engines: engines, Profiles: profiles, Environment: cfg.String("environment"),
+		Store: store, Engines: engines, Profiles: profiles, Environments: environments,
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
+	}
+	if err := r.svc.Initialize(ctx); err != nil {
+		return nil, fmt.Errorf("registry: preparing the first environment: %w", err)
 	}
 	ui := opts.UIFiles
 	if dir := cfg.String("interfaces.ui.dir"); dir != "" {

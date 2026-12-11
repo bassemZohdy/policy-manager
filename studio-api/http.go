@@ -162,7 +162,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
 			return
 		}
-		b, e := s.LatestBundle(r.Context())
+		b, e := s.EnvironmentBundle(r.Context(), r.URL.Query().Get("environment"))
 		if e != nil {
 			fail(w, e)
 			return
@@ -498,8 +498,57 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		out, e := s.TestRun(in.Document, *in.Input)
 		return 200, map[string]any{"output": out}, e
 	})
-	api("GET /v1/profiles", PermRead, func(_ http.ResponseWriter, _ *http.Request) (int, any, *Error) {
-		return 200, map[string]any{"profiles": s.ListProfiles()}, nil
+	api("GET /v1/profiles", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		list, e := s.ListProfiles(r.Context())
+		return 200, map[string]any{"profiles": list}, e
+	})
+	profileID := func(r *http.Request) (string, *Error) {
+		id := r.PathValue("id")
+		if !validID(id) {
+			return "", errf(CodeNotFound, "there is no custom profile '%s'", id)
+		}
+		return id, nil
+	}
+	api("PUT /v1/profiles/{id}", PermConfigure, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := profileID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in json.RawMessage
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		p, e := s.PutProfile(r.Context(), id, in)
+		return 200, p, e
+	})
+	api("DELETE /v1/profiles/{id}", PermConfigure, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := profileID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		return 204, nil, s.DeleteProfile(r.Context(), id)
+	})
+	api("GET /v1/environments", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		list, e := s.ListEnvironments(r.Context())
+		return 200, map[string]any{"environments": list}, e
+	})
+	api("POST /v1/policies/{id}/promote", PermPublish, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in struct {
+			Version     *int   `json:"version"`
+			Environment string `json:"environment"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if in.Version == nil || *in.Version < 1 || in.Environment == "" {
+			return 0, nil, errf(CodeMalformed, "'version' (a positive integer) and 'environment' are required")
+		}
+		p, e := s.Promote(r.Context(), id, *in.Version, in.Environment)
+		return 200, p, e
 	})
 
 	var files http.Handler

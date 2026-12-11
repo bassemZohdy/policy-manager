@@ -45,6 +45,7 @@ Usage:
   pm test     [--json] [--tests FILE] POLICY
   pm diff     [--json] OLD NEW
   pm publish  [--tests FILE] [--studio URL] POLICY
+  pm promote  --policy ID --version N --to ENVIRONMENT [--studio URL]
   pm keygen   --out FILE
   pm version
 
@@ -53,6 +54,10 @@ policy.tests.yaml beside it unless --tests names another file.
 
 In diff, OLD and NEW are files, or studio:ID@VERSION and studio:ID@draft to
 read a published version or the draft from Studio.
+
+publish makes the new version active in Studio's first environment. promote
+makes a published version active in another one; Studio refuses a version
+that was never active in the environment before it.
 
 keygen makes a key pair for signing bundles: the private key is written to
 FILE for Studio, and the public key is printed for Verdict.
@@ -90,7 +95,7 @@ func Run(args []string, stdout, stderr io.Writer, env func(string) string) int {
 	}
 	a := &app{out: stdout, err: stderr, env: env, http: &http.Client{Timeout: 30 * time.Second}}
 	commands := map[string]func([]string) error{
-		"validate": a.validate, "test": a.test, "diff": a.diff, "publish": a.publish, "keygen": a.keygen,
+		"validate": a.validate, "test": a.test, "diff": a.diff, "publish": a.publish, "promote": a.promote, "keygen": a.keygen,
 		"version": func([]string) error { fmt.Fprintln(stdout, "pm", Version); return nil },
 	}
 	cmd, ok := commands[args[0]]
@@ -455,6 +460,38 @@ func (a *app) publish(args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.out, "%s: published %s version %d in bundle %s\n", c.file, id, version.Version, version.Bundle)
+	return nil
+}
+
+// promote makes a published version active in an environment (ADR-020).
+func (a *app) promote(args []string) error {
+	fs := a.flags("promote")
+	policy := fs.String("policy", "", "the policy id")
+	version := fs.Int("version", 0, "the published version to promote")
+	to := fs.String("to", "", "the environment to make it active in")
+	studioURL := fs.String("studio", "", "the Studio URL")
+	if err := fs.Parse(args); err != nil {
+		return usageError{err.Error()}
+	}
+	if *policy == "" || *version < 1 || *to == "" || fs.NArg() != 0 {
+		return usageError{"name the policy, the version and the environment: --policy ID --version N --to ENVIRONMENT"}
+	}
+	studio := a.studio(*studioURL)
+	if err := studio.ready(); err != nil {
+		return err
+	}
+	var out struct {
+		Bundle string `json:"bundle"`
+	}
+	if _, err := studio.call(http.MethodPost, "/v1/policies/"+*policy+"/promote", map[string]any{"version": *version, "environment": *to}, &out); err != nil {
+		var se *studioError
+		if errors.As(err, &se) && se.Code == "CONFLICT" {
+			fmt.Fprintf(a.out, "%s: not promoted: %s\n", *policy, se.Message)
+			return errFailed
+		}
+		return err
+	}
+	fmt.Fprintf(a.out, "%s: version %d is active in %s, bundle %s\n", *policy, *version, *to, out.Bundle)
 	return nil
 }
 

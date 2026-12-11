@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, can, clearToken, hasToken, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, Environment, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -334,8 +334,11 @@ function SavedTests({ id, refresh }: { id: string; refresh: number }) {
 
 // ---- history ---------------------------------------------------------
 
-function History({ id, refresh, draftRevision, restored }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void }) {
+function History({ id, refresh, draftRevision, restored, environments }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void; environments: Environment[] }) {
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
+  const [deployed, setDeployed] = useState<Record<string, number>>({});
+  const [promoted, setPromoted] = useState(0);
+  const [notice, setNotice] = useState('');
   const [open, setOpen] = useState<Version | null>(null);
   const [changes, setChanges] = useState<{ title: string; list: Change[] } | null>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
@@ -343,8 +346,20 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
   useEffect(() => {
     setOpen(null); setChanges(null);
     api.listVersions(id).then(setVersions).catch(e => setError(message(e)));
+    api.getPolicy(id).then(p => setDeployed(Object.fromEntries((p.deployed ?? []).map(d => [d.environment, d.version])))).catch(e => setError(message(e)));
     if (can('audit')) api.listAudit(id).then(setAudit).catch(e => setError(message(e)));
-  }, [id, refresh, draftRevision]);
+  }, [id, refresh, draftRevision, promoted]);
+  const names = environments.map(e => e.name);
+  // Where a version is active, and where it can go next: the environment
+  // after one it is active in, unless it is active there already.
+  const activeIn = (v: number) => names.filter(n => deployed[n] === v);
+  const nextFor = (v: number) => names.filter((n, i) => i > 0 && deployed[names[i - 1]] === v && deployed[n] !== v);
+  const promote = (v: number, to: string) => {
+    const now = deployed[to];
+    if (!confirm(`Make version ${v} of ${id} active in ${to}?${now ? ` It replaces version ${now} there.` : ''} Runtimes of ${to} pick it up at their next poll.`)) return;
+    setError(''); setNotice('');
+    api.promote(id, v, to).then(() => { setNotice(`Version ${v} is active in ${to}.`); setPromoted(n => n + 1); }).catch(e => setError(message(e)));
+  };
   const did = (e: AuditEntry) => {
     const d = e.details ?? {};
     switch (e.action) {
@@ -352,6 +367,7 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
       case 'draft.save': return `Saved draft revision ${d.revision}`;
       case 'draft.discard': return `Discarded draft revision ${d.revision}`;
       case 'policy.publish': return `Published version ${d.version}`;
+      case 'policy.promote': return `Made version ${d.version} active in ${d.environment}`;
       case 'policy.rollback': return `Restored version ${d.fromVersion} as the draft`;
       case 'tests.replace': return `Saved ${d.testCases} test ${d.testCases === 1 ? 'case' : 'cases'}`;
       default: return e.action;
@@ -373,20 +389,23 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
   return (
     <section class="card">
       <h3>Published versions</h3>
-      <p class="section-note">A published version never changes. Publishing a draft adds the next one.</p>
+      <p class="section-note">A published version never changes. Publishing a draft adds the next one{names.length > 1 ? ` and makes it active in ${names[0]}. The other environments (${names.slice(1).join(', ')}) keep their version until one is promoted to them, in that order` : ''}.</p>
       {error && <p class="field-error" role="alert">{error}</p>}
+      {notice && <p class="notice" role="status">{notice}</p>}
       {versions && versions.length === 0 && <p class="empty">Not published yet.</p>}
       {versions && versions.length > 0 && (
         <table class="trace">
-          <thead><tr><th scope="col">Version</th><th scope="col">Published</th><th scope="col">Bundle</th><th scope="col"><span class="visually-hidden">Open</span></th></tr></thead>
+          <thead><tr><th scope="col">Version</th><th scope="col">Published</th>{names.length > 1 ? <th scope="col">Active in</th> : <th scope="col">Bundle</th>}<th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
           <tbody>
             {versions.map(v => (
               <tr key={v.version}>
-                <td>v{v.version}</td><td>{when(v.publishedAt)}</td><td><code title={v.bundle}>{shortHash(v.bundle)}</code></td>
+                <td>v{v.version}</td><td>{when(v.publishedAt)}</td>
+                {names.length > 1 ? <td>{activeIn(v.version).join(', ') || '—'}</td> : <td><code title={v.bundle}>{shortHash(v.bundle)}</code></td>}
                 <td><button type="button" class="quiet" aria-expanded={open?.version === v.version}
                   onClick={() => (open?.version === v.version ? setOpen(null) : api.getVersion(id, v.version).then(setOpen).catch(e => setError(message(e))))}>
                   {open?.version === v.version ? 'Hide' : 'View'}</button>
                   {(draftRevision !== undefined || v.version !== latest) && <button type="button" class="quiet" onClick={() => compare(v.version)} aria-label={`Compare version ${v.version} with the current policy`}>Compare</button>}
+                  {can('publish') && nextFor(v.version).map(to => <button key={to} type="button" class="quiet" onClick={() => promote(v.version, to)} aria-label={`Promote version ${v.version} to ${to}`}>Promote to {to}</button>)}
                   {v.version !== latest && can('write') && <button type="button" class="quiet" onClick={() => restore(v.version)} aria-label={`Restore version ${v.version} as the draft`}>Restore as draft</button>}</td>
               </tr>
             ))}
@@ -425,7 +444,7 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
 type Tab = 'form' | 'raw' | 'test' | 'history';
 const TABS: { id: Tab; label: string }[] = [{ id: 'form', label: 'Edit' }, { id: 'raw', label: 'Raw JSON' }, { id: 'test', label: 'Test' }, { id: 'history', label: 'History' }];
 
-function Editor(props: { id: string; go: (to: string) => void; changed: () => void }) {
+function Editor(props: { id: string; go: (to: string) => void; changed: () => void; environments: Environment[] }) {
   const { id } = props;
   const [draft, setDraft] = useState<Draft | null>(null);
   const [doc, setDoc] = useState<Doc>({});
@@ -494,7 +513,10 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
     const d = dirty || !stored ? await save() : draft;
     const v = await api.publish(id, d.revision);
     await load(); setHistory(h => h + 1); props.changed();
-    setNotice(`Published version ${v.version}. Runtimes pick up bundle ${shortHash(v.bundle)} at their next poll.`);
+    const envs = props.environments;
+    setNotice(envs.length > 1
+      ? `Published version ${v.version}. It is active in ${envs[0].name}; promote it from the History tab to reach ${envs[1].name}.`
+      : `Published version ${v.version}. Runtimes pick up bundle ${shortHash(v.bundle)} at their next poll.`);
   });
   const discard = () => act('discard', async () => {
     if (!confirm(draft.basedOnVersion ? `Discard the draft of ${id}? Version ${draft.basedOnVersion} stays published.` : `Discard ${id}? It was never published, so the policy is removed.`)) return;
@@ -553,7 +575,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
           </section>
         )}
         {tab === 'test' && <TestConsole id={id} doc={doc} />}
-        {tab === 'history' && <History id={id} refresh={history} draftRevision={stored ? draft.revision : undefined}
+        {tab === 'history' && <History id={id} refresh={history} environments={props.environments} draftRevision={stored ? draft.revision : undefined}
           restored={v => { load().then(() => { props.changed(); setTab('form'); setNotice(`Version ${v} is now the draft. Publish it to go back to it; the saved test cases run first.`); }); }} />}
       </div>
     </main>
@@ -571,6 +593,7 @@ function App() {
   const [problem, setProblem] = useState('');
   const [attempts, setAttempts] = useState(0);
   const [refresh, setRefresh] = useState(0);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
   useEffect(() => {
     setUnauthenticatedHandler(() => { setEnded(hasToken()); clearToken(); setSession(null); setSignedOut(true); });
     (async () => {
@@ -587,7 +610,7 @@ function App() {
   useEffect(() => {
     if (!auth || signedOut) return;
     let live = true;
-    api.getSession().then(s => { if (live) { setPermissions(s.permissions); setSession(s); setProblem(''); } }).catch(e => { if (live && !(e instanceof ApiError && e.status === 401)) setProblem(message(e)); });
+    api.getSession().then(s => { if (live) { setPermissions(s.permissions); setSession(s); setProblem(''); if (s.permissions.includes('read')) api.listEnvironments().then(l => { if (live) setEnvironments(l); }).catch(() => { /* the history then shows one environment */ }); } }).catch(e => { if (live && !(e instanceof ApiError && e.status === 401)) setProblem(message(e)); });
     return () => { live = false; };
   }, [auth, signedOut, attempts]);
 
@@ -621,7 +644,7 @@ function App() {
         <div class="layout">
           <PolicyList go={go} selected={selected} refresh={refresh} />
           {path === '/new' && can('write') ? <NewPolicy go={go} created={changed} />
-            : selected ? <Editor key={`${selected}:${attempts}`} id={selected} go={go} changed={changed} />
+            : selected ? <Editor key={`${selected}:${attempts}`} id={selected} go={go} changed={changed} environments={environments} />
             : (
               <main class="content welcome">
                 <h1>Policies</h1>

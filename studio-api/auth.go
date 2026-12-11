@@ -25,6 +25,8 @@ const (
 	PermWrite   = "write"
 	PermPublish = "publish"
 	PermAudit   = "audit"
+	// PermConfigure is for what shapes how others work: custom profiles.
+	PermConfigure = "configure"
 )
 
 // RoleAdmin is what the shared token and mode none act as.

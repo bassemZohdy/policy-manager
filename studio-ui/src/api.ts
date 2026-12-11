@@ -4,7 +4,7 @@ export interface Issue { severity: 'error' | 'warning'; code: string; path: stri
 export interface Validation { valid: boolean; issues: Issue[] }
 export type Doc = Record<string, any>;
 export interface Draft { id: string; revision: number; basedOnVersion?: number; document: Doc; updatedAt?: string; validation: Validation }
-export interface PolicySummary { id: string; description?: string; owner?: string; scopeKind?: string; latestVersion?: number; hasDraft: boolean; draftValid?: boolean; updatedAt?: string }
+export interface PolicySummary { id: string; description?: string; owner?: string; scopeKind?: string; latestVersion?: number; hasDraft: boolean; draftValid?: boolean; updatedAt?: string; deployed?: { environment: string; version: number }[] }
 export interface VersionSummary { id: string; version: number; publishedAt: string; bundle: string }
 export interface Version extends VersionSummary { document: Doc }
 export interface Profile { id: string; name: string; description: string; builtIn: boolean; template: Doc; authorMustSet?: { field: string; hint: string; example: unknown }[] }
@@ -29,7 +29,8 @@ export interface AuditEntry { seq: number; time: string; actor: string; action: 
 export interface SignIn { authorizationEndpoint: string; clientId: string; scopes: string }
 export interface AuthInfo { mode: 'token' | 'oidc' | 'none'; signIn?: SignIn }
 export interface Session { token?: string; expiresAt?: string; actor: string; roles: string[]; permissions: string[] }
-export type Permission = 'read' | 'write' | 'publish' | 'audit';
+export type Permission = 'read' | 'write' | 'publish' | 'audit' | 'configure';
+export interface Environment { name: string; policies: number; bundle?: string; updatedAt?: string }
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: { issues?: Issue[] }) {
@@ -94,5 +95,7 @@ export const api = {
   diff: (id: string, from: string, to: string) => call<{ changes: Change[] }>('GET', `/v1/policies/${id}/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).then(r => r.changes),
   rollback: (id: string, version: number, revision?: number) => call<Draft>('POST', `/v1/policies/${id}/rollback`, revision === undefined ? { version } : { version, revision }),
   listAudit: (id: string) => call<{ entries: AuditEntry[] }>('GET', `/v1/audit?policy=${encodeURIComponent(id)}&limit=50`).then(r => r.entries),
+  listEnvironments: () => call<{ environments: Environment[] }>('GET', '/v1/environments').then(r => r.environments),
+  promote: (id: string, version: number, environment: string) => call<{ bundle: string }>('POST', `/v1/policies/${id}/promote`, { version, environment }),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

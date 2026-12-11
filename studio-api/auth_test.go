@@ -75,7 +75,7 @@ func TestRolesPerEndpoint(t *testing.T) {
 		"author":    {"read", "write"},
 		"reviewer":  {"read", "audit"},
 		"publisher": {"read", "publish"},
-		"admin":     {"read", "write", "publish", "audit"},
+		"admin":     {"read", "write", "publish", "audit", "configure"},
 	}
 	if fmt.Sprint(roleTable) != fmt.Sprint(grants) {
 		t.Fatalf("spec/roles.yaml is %v, this test expects %v", roleTable, grants)
@@ -116,8 +116,8 @@ func TestRolesPerEndpoint(t *testing.T) {
 			t.Errorf("%s without credentials: %d %v", op.id, status, m)
 		}
 	}
-	if checked < 18*len(callers) {
-		t.Errorf("only %d checks ran; the contract lists at least 18 operations with a permission", checked)
+	if checked < 22*len(callers) {
+		t.Errorf("only %d checks ran; the contract lists at least 22 operations with a permission", checked)
 	}
 }
 

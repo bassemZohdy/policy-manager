@@ -278,3 +278,33 @@ func TestKeygen(t *testing.T) {
 		t.Errorf("no file: %d", code)
 	}
 }
+
+func TestPromote(t *testing.T) {
+	cfg, err := config.Load(config.Studio, config.Source{Env: []string{"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + token, "PM_STUDIO_INTERFACES_LISTEN=127.0.0.1:0", "PM_STUDIO_ENVIRONMENTS=dev,staging,prod"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := studio.New(context.Background(), cfg, studio.Options{Log: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(rt.Handler())
+	defer srv.Close()
+	env := map[string]string{cli.EnvStudioURL: srv.URL, cli.EnvStudioToken: token}
+	policy := write(t, t.TempDir(), "window.yaml", example(t, "valid/single-rule-no-default.yaml"))
+	if code, out, errOut := run(t, env, "publish", policy); code != cli.ExitOK {
+		t.Fatalf("publish: %d %s %s", code, out, errOut)
+	}
+	if code, out, _ := run(t, env, "promote", "--policy", "maintenance-window", "--version", "1", "--to", "prod"); code != cli.ExitFailed || !strings.Contains(out, "never active in staging") {
+		t.Errorf("skipping an environment is a failure, not an error: %d %s", code, out)
+	}
+	if code, out, errOut := run(t, env, "promote", "--policy", "maintenance-window", "--version", "1", "--to", "staging"); code != cli.ExitOK || !strings.Contains(out, "version 1 is active in staging, bundle sha256:") {
+		t.Errorf("promote: %d %s %s", code, out, errOut)
+	}
+	if code, _, errOut := run(t, env, "promote", "--policy", "maintenance-window", "--version", "1", "--to", "qa"); code != cli.ExitError || !strings.Contains(errOut, "not an environment") {
+		t.Errorf("unknown environment: %d %s", code, errOut)
+	}
+	if code, _, errOut := run(t, env, "promote", "--policy", "maintenance-window", "--to", "staging"); code != cli.ExitError || !strings.Contains(errOut, "--version") {
+		t.Errorf("usage: %d %s", code, errOut)
+	}
+}

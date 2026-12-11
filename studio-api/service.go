@@ -7,14 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core"
-	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/engine"
 )
 
@@ -70,6 +68,9 @@ type (
 		HasDraft      bool       `json:"hasDraft"`
 		DraftValid    *bool      `json:"draftValid,omitempty"`
 		UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
+		// Deployed lists the environments the policy is active in, in
+		// promotion order, with the version active there.
+		Deployed []DeployedIn `json:"deployed,omitempty"`
 	}
 	VersionSummary struct {
 		ID          string    `json:"id"`
@@ -88,7 +89,7 @@ type Service struct {
 	Store          Store
 	Engines        engine.Resolver
 	Profiles       []config.Profile
-	Environment    string
+	Environments   []string // in promotion order; empty means one, "default"
 	MaxPolicyBytes int
 	MaxRules       int
 	Now            func() time.Time
@@ -300,6 +301,9 @@ func (s *Service) summary(tx Tx, id string) (*PolicySummary, error) {
 		return nil, errf(CodeNotFound, "policy '%s' does not exist", id)
 	}
 	sum := summarize(id, draft, latest)
+	if sum.Deployed, err = s.deployedIn(tx, id); err != nil {
+		return nil, err
+	}
 	return &sum, nil
 }
 
@@ -522,36 +526,32 @@ func (s *Service) Publish(ctx context.Context, id string, revision *int) (*Versi
 		if rep := compiled.RunTests(cases); !rep.Passed {
 			return testsFailed(rep)
 		}
-		policies := []map[string]any{doc}
-		for _, v := range latestAll {
-			if v.PolicyID == id {
-				continue
-			}
-			other, err := core.ParseDocument(v.PolicyID+".json", v.Document)
-			if err != nil {
-				return fmt.Errorf("stored version %s@%d: %w", v.PolicyID, v.Version, err)
-			}
-			policies = append(policies, other)
-		}
-		bundleRaw, hash, err := bundle.Build(s.Environment, policies)
+		// The new version becomes active in the first environment; the
+		// others keep what they have until a promotion (ADR-020).
+		env := s.firstEnvironment()
+		active, err := tx.Active(env)
 		if err != nil {
 			return err
 		}
-		// What is published must be what Verdict will accept.
-		if _, err := bundle.Load(bundleRaw, s.Engines, bundle.LoadOptions{Compile: core.Options{MaxRules: s.MaxRules}}); err != nil {
-			return fmt.Errorf("the new bundle does not load: %w", err)
+		active[id] = next
+		bundleRaw, hash, err := s.buildBundle(tx, env, active, map[string]map[string]any{id: doc})
+		if err != nil {
+			return err
 		}
 		now := s.now()
 		if err := tx.AddVersion(Version{PolicyID: id, Version: next, Document: raw, PublishedAt: now, BundleHash: hash}); err != nil {
 			return err
 		}
-		if err := tx.PutBundle(Bundle{Hash: hash, Raw: bundleRaw, CreatedAt: now}); err != nil {
+		if err := tx.AddDeployment(Deployment{Environment: env, PolicyID: id, Version: next, At: now}); err != nil {
+			return err
+		}
+		if err := tx.PutBundle(Bundle{Environment: env, Hash: hash, Raw: bundleRaw, CreatedAt: now}); err != nil {
 			return err
 		}
 		if err := tx.DeleteDraft(id); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, ActionPublish, id, map[string]any{"version": next, "bundle": hash, "revision": draft.Revision, "testCases": len(cases)}); err != nil {
+		if err := s.audit(ctx, tx, ActionPublish, id, map[string]any{"version": next, "environment": env, "bundle": hash, "revision": draft.Revision, "testCases": len(cases)}); err != nil {
 			return err
 		}
 		out = &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash}
@@ -815,30 +815,6 @@ func (s *Service) GetVersion(ctx context.Context, id string, version int) (*Vers
 		return nil, internal(err)
 	}
 	return out, nil
-}
-
-// LatestBundle returns the current bundle, or NOT_FOUND before the first
-// publish.
-func (s *Service) LatestBundle(ctx context.Context) (*Bundle, *Error) {
-	var b *Bundle
-	err := s.Store.View(ctx, func(tx Tx) (err error) {
-		b, err = tx.CurrentBundle()
-		return err
-	})
-	if err != nil {
-		return nil, internal(err)
-	}
-	if b == nil {
-		return nil, errf(CodeNotFound, "no bundle has been published yet")
-	}
-	return b, nil
-}
-
-// ListProfiles returns the purpose profiles, sorted by id.
-func (s *Service) ListProfiles() []config.Profile {
-	out := append([]config.Profile{}, s.Profiles...)
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
 }
 
 // topLevel reads a JSON object as ordered key/value pairs, so a document

@@ -33,11 +33,23 @@ type Version struct {
 	BundleHash  string
 }
 
-// Bundle is a built bundle.
+// Bundle is a built bundle. Each environment has its own (ADR-020).
 type Bundle struct {
-	Hash      string
-	Raw       []byte
-	CreatedAt time.Time
+	Environment string
+	Hash        string
+	Raw         []byte
+	CreatedAt   time.Time
+}
+
+// Deployment records that a version of a policy became the active one in
+// an environment: by a publish, into the first environment, or by a
+// promotion. Deployments are only added; the newest one of a policy in an
+// environment is its active version there.
+type Deployment struct {
+	Environment string
+	PolicyID    string
+	Version     int
+	At          time.Time
 }
 
 // AuditEntry records one change made through Studio: who, what and when
@@ -84,7 +96,22 @@ type Tx interface {
 	// policyID is empty; only those with seq below before when it is
 	// positive; at most limit.
 	Audit(policyID string, before int64, limit int) ([]AuditEntry, error)
-	CurrentBundle() (*Bundle, error) // nil until the first publish
+	// CurrentBundle is the newest bundle of an environment; nil while
+	// nothing was deployed there.
+	CurrentBundle(environment string) (*Bundle, error)
+	AddDeployment(d Deployment) error
+	// Active returns the active version of every policy deployed in an
+	// environment.
+	Active(environment string) (map[string]int, error)
+	// Deployed reports whether this version was ever active in the
+	// environment.
+	Deployed(environment, id string, version int) (bool, error)
+	// AnyDeployment reports whether the Registry holds any deployment.
+	AnyDeployment() (bool, error)
+	// Custom profiles (FR-7.7), by id.
+	Profiles() (map[string]json.RawMessage, error)
+	PutProfile(id string, doc json.RawMessage) error
+	DeleteProfile(id string) error
 }
 
 // ErrImmutable is returned when a version would be overwritten.
@@ -100,18 +127,28 @@ type MemoryStore struct {
 type memData struct {
 	drafts   map[string]Draft
 	versions map[string][]Version // ascending
-	bundle   *Bundle
+	bundles  map[string]*Bundle   // by environment
+	deployed []Deployment         // ascending
+	profiles map[string]json.RawMessage
 	tests    map[string]json.RawMessage
 	audit    []AuditEntry // ascending
 }
 
 // NewMemoryStore returns an empty in-memory Registry.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}}}
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, profiles: map[string]json.RawMessage{}}}
 }
 
 func (d memData) clone() memData {
-	c := memData{drafts: make(map[string]Draft, len(d.drafts)), versions: make(map[string][]Version, len(d.versions)), bundle: d.bundle, tests: make(map[string]json.RawMessage, len(d.tests))}
+	c := memData{drafts: make(map[string]Draft, len(d.drafts)), versions: make(map[string][]Version, len(d.versions)), tests: make(map[string]json.RawMessage, len(d.tests)),
+		bundles: make(map[string]*Bundle, len(d.bundles)), profiles: make(map[string]json.RawMessage, len(d.profiles))}
+	for k, v := range d.bundles {
+		c.bundles[k] = v
+	}
+	for k, v := range d.profiles {
+		c.profiles[k] = v
+	}
+	c.deployed = append([]Deployment(nil), d.deployed...)
 	for k, v := range d.tests {
 		c.tests[k] = v
 	}
@@ -238,7 +275,7 @@ func (t *memTx) PutBundle(b Bundle) error {
 	if t.readOnly {
 		return errReadOnly
 	}
-	t.d.bundle = &b
+	t.d.bundles[b.Environment] = &b
 	return nil
 }
 
@@ -272,4 +309,59 @@ func (t *memTx) Audit(policyID string, before int64, limit int) ([]AuditEntry, e
 	return out, nil
 }
 
-func (t *memTx) CurrentBundle() (*Bundle, error) { return t.d.bundle, nil }
+func (t *memTx) CurrentBundle(environment string) (*Bundle, error) {
+	return t.d.bundles[environment], nil
+}
+
+func (t *memTx) AddDeployment(d Deployment) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.deployed = append(t.d.deployed, d)
+	return nil
+}
+
+func (t *memTx) Active(environment string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, d := range t.d.deployed {
+		if d.Environment == environment {
+			out[d.PolicyID] = d.Version
+		}
+	}
+	return out, nil
+}
+
+func (t *memTx) Deployed(environment, id string, version int) (bool, error) {
+	for _, d := range t.d.deployed {
+		if d.Environment == environment && d.PolicyID == id && d.Version == version {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *memTx) AnyDeployment() (bool, error) { return len(t.d.deployed) > 0, nil }
+
+func (t *memTx) Profiles() (map[string]json.RawMessage, error) {
+	out := make(map[string]json.RawMessage, len(t.d.profiles))
+	for k, v := range t.d.profiles {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (t *memTx) PutProfile(id string, doc json.RawMessage) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.profiles[id] = doc
+	return nil
+}
+
+func (t *memTx) DeleteProfile(id string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.profiles, id)
+	return nil
+}

@@ -42,5 +42,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [017](017-runtime-flavors-and-performance-budget.md) | Runtime flavors and performance budget | Proposed (reviewed 2026-12-11) | D13 | TASK-009 |
 | [018](018-bundle-signing.md) | Bundle signing | Proposed (implemented 2026-12-11) | D14 | FEAT-005.6 |
 | [019](019-authentication-and-roles.md) | Authentication modes and Studio roles | Proposed (implemented 2026-12-11) | D15 | FEAT-005.7 |
+| [020](020-environments-and-promotion.md) | Environments and promotion | Proposed (implemented 2026-12-11) | D16 | FEAT-005.8 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.

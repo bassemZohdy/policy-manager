@@ -62,6 +62,32 @@ var migrations = []string{
 	END $$;
 	CREATE TRIGGER pm_audit_no_change BEFORE UPDATE OR DELETE ON pm_audit
 		FOR EACH ROW EXECUTE FUNCTION pm_audit_immutable();`,
+	// Environments (ADR-020). Bundles built before environments existed
+	// keep an empty environment and are never served again: Studio
+	// deploys the latest versions into its first environment at the next
+	// start and builds that environment's bundle.
+	`ALTER TABLE pm_bundles ADD COLUMN environment text NOT NULL DEFAULT '';
+	CREATE INDEX pm_bundles_environment ON pm_bundles (environment, seq);
+	CREATE TABLE pm_deployments (
+		seq         bigserial PRIMARY KEY,
+		environment text NOT NULL,
+		policy_id   text NOT NULL,
+		version     integer NOT NULL,
+		at          timestamptz NOT NULL,
+		FOREIGN KEY (policy_id, version) REFERENCES pm_versions (policy_id, version)
+	);
+	CREATE INDEX pm_deployments_lookup ON pm_deployments (environment, policy_id, seq);
+	CREATE FUNCTION pm_deployments_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		RAISE EXCEPTION 'deployments are immutable';
+	END $$;
+	CREATE TRIGGER pm_deployments_no_change BEFORE UPDATE OR DELETE ON pm_deployments
+		FOR EACH ROW EXECUTE FUNCTION pm_deployments_immutable();
+	CREATE TABLE pm_profiles (
+		profile_id text PRIMARY KEY,
+		document   text NOT NULL,
+		updated_at timestamptz NOT NULL DEFAULT now()
+	);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -249,7 +275,7 @@ func (t *pgTx) AddVersion(v Version) error {
 }
 
 func (t *pgTx) PutBundle(b Bundle) error {
-	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_bundles (hash, content, created_at) VALUES ($1, $2, $3)`, b.Hash, b.Raw, b.CreatedAt)
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_bundles (environment, hash, content, created_at) VALUES ($1, $2, $3, $4)`, b.Environment, b.Hash, b.Raw, b.CreatedAt)
 	return err
 }
 
@@ -304,9 +330,9 @@ func (t *pgTx) Audit(policyID string, before int64, limit int) ([]AuditEntry, er
 	return out, rows.Err()
 }
 
-func (t *pgTx) CurrentBundle() (*Bundle, error) {
-	var b Bundle
-	err := t.tx.QueryRowContext(t.ctx, `SELECT hash, content, created_at FROM pm_bundles ORDER BY seq DESC LIMIT 1`).Scan(&b.Hash, &b.Raw, &b.CreatedAt)
+func (t *pgTx) CurrentBundle(environment string) (*Bundle, error) {
+	b := Bundle{Environment: environment}
+	err := t.tx.QueryRowContext(t.ctx, `SELECT hash, content, created_at FROM pm_bundles WHERE environment = $1 ORDER BY seq DESC LIMIT 1`, environment).Scan(&b.Hash, &b.Raw, &b.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -315,4 +341,68 @@ func (t *pgTx) CurrentBundle() (*Bundle, error) {
 	}
 	b.CreatedAt = b.CreatedAt.UTC()
 	return &b, nil
+}
+
+func (t *pgTx) AddDeployment(d Deployment) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_deployments (environment, policy_id, version, at) VALUES ($1, $2, $3, $4)`, d.Environment, d.PolicyID, d.Version, d.At)
+	return err
+}
+
+func (t *pgTx) Active(environment string) (map[string]int, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT ON (policy_id) policy_id, version FROM pm_deployments
+		WHERE environment = $1 ORDER BY policy_id, seq DESC`, environment)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var id string
+		var v int
+		if err := rows.Scan(&id, &v); err != nil {
+			return nil, err
+		}
+		out[id] = v
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) Deployed(environment, id string, version int) (bool, error) {
+	var found bool
+	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments WHERE environment = $1 AND policy_id = $2 AND version = $3)`, environment, id, version).Scan(&found)
+	return found, err
+}
+
+func (t *pgTx) AnyDeployment() (bool, error) {
+	var found bool
+	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments)`).Scan(&found)
+	return found, err
+}
+
+func (t *pgTx) Profiles() (map[string]json.RawMessage, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT profile_id, document FROM pm_profiles`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]json.RawMessage{}
+	for rows.Next() {
+		var id, doc string
+		if err := rows.Scan(&id, &doc); err != nil {
+			return nil, err
+		}
+		out[id] = json.RawMessage(doc)
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) PutProfile(id string, doc json.RawMessage) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_profiles (profile_id, document, updated_at) VALUES ($1, $2, now())
+		ON CONFLICT (profile_id) DO UPDATE SET document = EXCLUDED.document, updated_at = EXCLUDED.updated_at`, id, string(doc))
+	return err
+}
+
+func (t *pgTx) DeleteProfile(id string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_profiles WHERE profile_id = $1`, id)
+	return err
 }

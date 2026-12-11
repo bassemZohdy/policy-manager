@@ -38,13 +38,14 @@ func stores(t *testing.T) map[string]Store {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit"} {
+		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit", "pm_profiles"} {
 			if _, err := pg.db.Exec("TRUNCATE " + table); err != nil {
 				t.Fatal(err)
 			}
 		}
-		// Versions are immutable by trigger; tests start clean by disabling it for the truncate only.
-		if _, err := pg.db.Exec("TRUNCATE pm_versions"); err != nil {
+		// Versions and deployments are immutable by trigger for rows;
+		// TRUNCATE is not a row change, and tests start clean with it.
+		if _, err := pg.db.Exec("TRUNCATE pm_deployments, pm_versions"); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { pg.Close() })
@@ -493,7 +494,9 @@ func TestStoreContract(t *testing.T) {
 		err := s.Update(ctx, func(tx Tx) error {
 			tx.PutDraft(Draft{PolicyID: "p", Revision: 1, Document: []byte(`{"id":"p"}`), UpdatedAt: now})
 			tx.AddVersion(Version{PolicyID: "p", Version: 1, Document: []byte(`{"id":"p","version":1}`), PublishedAt: now, BundleHash: "sha256:x"})
-			tx.PutBundle(Bundle{Hash: "sha256:x", Raw: []byte("x"), CreatedAt: now})
+			tx.PutBundle(Bundle{Environment: "dev", Hash: "sha256:x", Raw: []byte("x"), CreatedAt: now})
+			tx.AddDeployment(Deployment{Environment: "dev", PolicyID: "p", Version: 1, At: now})
+			tx.PutProfile("custom", []byte(`{}`))
 			return boom
 		})
 		if !errors.Is(err, boom) {
@@ -501,9 +504,11 @@ func TestStoreContract(t *testing.T) {
 		}
 		s.View(ctx, func(tx Tx) error {
 			ids, _ := tx.PolicyIDs()
-			b, _ := tx.CurrentBundle()
-			if len(ids) != 0 || b != nil {
-				t.Errorf("a failed update must leave nothing behind: %v %v", ids, b)
+			b, _ := tx.CurrentBundle("dev")
+			any, _ := tx.AnyDeployment()
+			profiles, _ := tx.Profiles()
+			if len(ids) != 0 || b != nil || any || len(profiles) != 0 {
+				t.Errorf("a failed update must leave nothing behind: %v %v %v %v", ids, b, any, profiles)
 			}
 			return nil
 		})
@@ -519,9 +524,41 @@ func TestStoreContract(t *testing.T) {
 			if err := tx.AddVersion(Version{PolicyID: "q", Version: 1, Document: []byte(`{"id":"q"}`), PublishedAt: now, BundleHash: "sha256:x"}); err != nil {
 				return err
 			}
-			return tx.PutBundle(Bundle{Hash: "sha256:x", Raw: []byte{0, 1, 2, 255}, CreatedAt: now})
+			for _, d := range []Deployment{{"dev", "p", 1, now}, {"dev", "q", 1, now}, {"dev", "p", 2, now}, {"prod", "p", 1, now}} {
+				if err := tx.AddDeployment(d); err != nil {
+					return err
+				}
+			}
+			if err := tx.PutProfile("custom", []byte(`{"id":"custom"}`)); err != nil {
+				return err
+			}
+			if err := tx.PutProfile("gone", []byte(`{}`)); err != nil {
+				return err
+			}
+			if err := tx.DeleteProfile("gone"); err != nil {
+				return err
+			}
+			if err := tx.PutBundle(Bundle{Environment: "prod", Hash: "sha256:prod", Raw: []byte("prod"), CreatedAt: now}); err != nil {
+				return err
+			}
+			if err := tx.PutBundle(Bundle{Environment: "dev", Hash: "sha256:old", Raw: []byte("old"), CreatedAt: now}); err != nil {
+				return err
+			}
+			return tx.PutBundle(Bundle{Environment: "dev", Hash: "sha256:x", Raw: []byte{0, 1, 2, 255}, CreatedAt: now})
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if pg, ok := s.(*PostgresStore); ok {
+			for _, q := range []string{`UPDATE pm_deployments SET version = 9`, `DELETE FROM pm_deployments`} {
+				if _, err := pg.db.Exec(q); err == nil || !strings.Contains(err.Error(), "immutable") {
+					t.Errorf("%s must be refused by the database, got %v", q, err)
+				}
+			}
+			if err := s.Update(ctx, func(tx Tx) error {
+				return tx.AddDeployment(Deployment{Environment: "dev", PolicyID: "p", Version: 7, At: now})
+			}); err == nil {
+				t.Error("a deployment of a version that does not exist must be refused by the database")
+			}
 		}
 		if pg, ok := s.(*PostgresStore); ok {
 			// The database itself refuses to change or delete a version.
@@ -555,9 +592,30 @@ func TestStoreContract(t *testing.T) {
 			if v, _ := tx.Version("p", 9); v != nil {
 				t.Error("unknown version")
 			}
-			b, _ := tx.CurrentBundle()
-			if b == nil || !bytes.Equal(b.Raw, []byte{0, 1, 2, 255}) {
-				t.Errorf("bundle bytes: %+v", b)
+			b, _ := tx.CurrentBundle("dev")
+			if b == nil || !bytes.Equal(b.Raw, []byte{0, 1, 2, 255}) || b.Hash != "sha256:x" || b.Environment != "dev" {
+				t.Errorf("the newest bundle of dev: %+v", b)
+			}
+			if b, _ := tx.CurrentBundle("prod"); b == nil || string(b.Raw) != "prod" {
+				t.Errorf("each environment has its own bundle: %+v", b)
+			}
+			if b, _ := tx.CurrentBundle("staging"); b != nil {
+				t.Errorf("an environment without a bundle: %+v", b)
+			}
+			dev, _ := tx.Active("dev")
+			prod, _ := tx.Active("prod")
+			if len(dev) != 2 || dev["p"] != 2 || dev["q"] != 1 || len(prod) != 1 || prod["p"] != 1 {
+				t.Errorf("the newest deployment is the active version: dev %v, prod %v", dev, prod)
+			}
+			was, _ := tx.Deployed("dev", "p", 1)
+			never, _ := tx.Deployed("prod", "p", 2)
+			any, _ := tx.AnyDeployment()
+			if !was || never || !any {
+				t.Errorf("deployment history: %v %v %v", was, never, any)
+			}
+			profiles, _ := tx.Profiles()
+			if len(profiles) != 1 || string(profiles["custom"]) != `{"id":"custom"}` {
+				t.Errorf("profiles: %v", profiles)
 			}
 			ids, _ := tx.PolicyIDs()
 			if strings.Join(ids, ",") != "p,q" {

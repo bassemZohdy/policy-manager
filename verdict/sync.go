@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,14 +42,26 @@ var ErrNoBundle = errors.New("no bundle has been published yet")
 
 // HTTPSource pulls from the Studio bundle endpoint (spec/studio-api.openapi.yaml).
 type HTTPSource struct {
-	URL      string
-	APIKey   string
-	MaxBytes int64
-	Client   *http.Client
+	URL         string
+	Environment string // asked for with the query parameter "environment"; empty asks for none
+	APIKey      string
+	MaxBytes    int64
+	Client      *http.Client
 }
 
 func (s *HTTPSource) Fetch(ctx context.Context, etag string) (Fetched, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
+	target := s.URL
+	if s.Environment != "" {
+		u, err := url.Parse(s.URL)
+		if err != nil {
+			return Fetched{}, err
+		}
+		q := u.Query()
+		q.Set("environment", s.Environment)
+		u.RawQuery = q.Encode()
+		target = u.String()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return Fetched{}, err
 	}
@@ -231,6 +244,13 @@ func (r *Runtime) activate(raw []byte, signature, etag, origin string) error {
 	loaded, err := bundle.Load(raw, r.engines, r.loadOptions)
 	if err != nil {
 		return err
+	}
+	// A bundle says which environment it was built for, and the signature
+	// covers that. A Verdict that knows its environment takes no other
+	// (ADR-020): a bundle of dev must not start deciding in prod because
+	// a URL or a file was mixed up.
+	if r.environment != "" && loaded.Environment != r.environment {
+		return fmt.Errorf("the bundle was built for environment %q, this Verdict belongs to %q (sync.environment)", loaded.Environment, r.environment)
 	}
 	prev := r.svc.Swap(loaded)
 	r.sync.mu.Lock()

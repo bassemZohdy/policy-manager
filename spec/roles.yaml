@@ -14,9 +14,11 @@ permissions:
   - id: write
     description: Create a policy, save or discard its draft, replace its saved test cases, restore an earlier version as the draft
   - id: publish
-    description: Publish a draft as the next version, which changes what every runtime decides
+    description: Publish a draft as the next version, which makes it active in the first environment, and promote a version to a later environment
   - id: audit
     description: Read the audit log
+  - id: configure
+    description: Add, replace and remove custom profiles
 roles:
   - id: viewer
     description: Reads everything except the audit log
@@ -32,4 +34,4 @@ roles:
     permissions: [read, publish]
   - id: admin
     description: Everything
-    permissions: [read, write, publish, audit]
+    permissions: [read, write, publish, audit, configure]

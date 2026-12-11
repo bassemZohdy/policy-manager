@@ -536,3 +536,102 @@ func TestSignedBundles(t *testing.T) {
 		}
 	}
 }
+
+// FR-2.11, ADR-020: a version promoted from dev to prod reaches only the
+// Verdicts of that environment, and it is the version that was tried in
+// dev; a Verdict takes no bundle of another environment.
+func TestEnvironments(t *testing.T) {
+	st := startStudio(t, nil, "PM_STUDIO_ENVIRONMENTS=dev,prod")
+	studioURL := "http://" + st.Addr()
+	bundles := studioURL + "/v1/bundles/latest"
+	dev := startVerdict(t, bundles, "PM_VERDICT_SYNC_ENVIRONMENT=dev")
+	prod := startVerdict(t, bundles, "PM_VERDICT_SYNC_ENVIRONMENT=prod")
+	// A prod Verdict whose address was mixed up: whatever it asks for, it
+	// is handed the bundle of dev.
+	mixup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, _ := http.NewRequest("GET", bundles+"?environment=dev", nil)
+		req.Header.Set("Authorization", r.Header.Get("Authorization"))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			w.WriteHeader(502)
+			return
+		}
+		defer resp.Body.Close()
+		for k, v := range resp.Header {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(resp.StatusCode)
+		io.Copy(w, resp.Body)
+	}))
+	defer mixup.Close()
+	misrouted := startVerdict(t, mixup.URL, "PM_VERDICT_SYNC_ENVIRONMENT=prod")
+
+	doc := example(t, "guardrail-agent-tool.yaml")
+	delete(doc, "version")
+	req := map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "send_email", "recipientDomain": "external.com"}}
+	decide := func(rt *verdict.Runtime) (int, map[string]any) {
+		return call(t, "POST", "http://"+rt.Addr(verdict.InterfaceHTTP)+"/v1/decide", "", req)
+	}
+	version := func(rt *verdict.Runtime) int {
+		s, out := decide(rt)
+		if s != 200 {
+			return 0
+		}
+		v, _ := out["trace"].(map[string]any)["version"].(float64)
+		return int(v)
+	}
+	promote := func(v int, env string) {
+		t.Helper()
+		if s, m := call(t, "POST", studioURL+"/v1/policies/agent-tool-guardrail/promote", token, map[string]any{"version": v, "environment": env}); s != 200 {
+			t.Fatalf("promote %d to %s: %d %v", v, env, s, m)
+		}
+	}
+	// settle waits long enough for every Verdict to have polled several times.
+	settle := func() { time.Sleep(400 * time.Millisecond) }
+
+	publish(t, studioURL, doc)
+	eventually(t, "dev to take version 1", func() bool { return version(dev) == 1 })
+	_, inDev := decide(dev)
+	settle()
+	if s, m := decide(prod); s != 503 {
+		t.Fatalf("a publish must not reach prod: %d %v", s, m)
+	}
+
+	promote(1, "prod")
+	eventually(t, "prod to take version 1", func() bool { return version(prod) == 1 })
+	_, inProd := decide(prod)
+	// The same version gives the same answer; only the bundle differs.
+	for _, k := range []string{"status", "outcome", "reason"} {
+		if fmt.Sprint(inDev[k]) != fmt.Sprint(inProd[k]) {
+			t.Errorf("%s differs between dev and prod: %v, %v", k, inDev[k], inProd[k])
+		}
+	}
+	if inDev["trace"].(map[string]any)["bundle"] == inProd["trace"].(map[string]any)["bundle"] {
+		t.Error("dev and prod must run different bundles")
+	}
+
+	doc["description"] = "second version"
+	publish(t, studioURL, doc)
+	eventually(t, "dev to take version 2", func() bool { return version(dev) == 2 })
+	settle()
+	if v := version(prod); v != 1 {
+		t.Fatalf("prod must stay on version 1 until a promotion, it runs %d", v)
+	}
+	promote(2, "prod")
+	eventually(t, "prod to take version 2", func() bool { return version(prod) == 2 })
+	// Back to version 1 in prod only.
+	promote(1, "prod")
+	eventually(t, "prod to go back to version 1", func() bool { return version(prod) == 1 })
+	if v := version(dev); v != 2 {
+		t.Errorf("dev must stay on version 2, it runs %d", v)
+	}
+
+	// The misrouted Verdict never took the bundle of dev.
+	if s, m := decide(misrouted); s != 503 {
+		t.Errorf("a Verdict of prod must refuse the bundle of dev: %d %v", s, m)
+	}
+	_, ready := call(t, "GET", "http://"+misrouted.Addr(verdict.InterfaceManagement)+"/readyz", "", nil)
+	if ready["status"] == "ready" || !strings.Contains(fmt.Sprint(ready), "built for environment") {
+		t.Errorf("the misrouted Verdict must not be ready, and must say why: %v", ready)
+	}
+}

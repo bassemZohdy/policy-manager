@@ -58,7 +58,16 @@ Snapshot: 2026-12-11.
   (Keycloak, Entra ID, Okta); the UI keeps the ID token in session storage
   and there is no token refresh, so a session ends when the token expires;
   the shared token and mode `none` still exist and act as `admin`; mTLS
-  accepts every certificate of the configured CA.
+  accepts every certificate of the configured CA. FEAT-005.8, environments:
+  `studio.environments` lists them in order, a publish reaches the first,
+  `POST /v1/policies/{id}/promote` (History tab, `pm promote`) moves a
+  version on, each environment has its own bundle and a Verdict with
+  `sync.environment` takes no other. Custom profiles are stored in the
+  Registry through `PUT` and `DELETE /v1/profiles/{id}`. To know:
+  `studio.environment` was replaced by `studio.environments`, which stops a
+  Studio that still sets the old name; custom profiles have an API and no
+  editor in the UI; one bundle key opens every environment's bundle; and
+  the Compose quickstart still has one environment.
 
 ## Not verified
 
@@ -75,6 +84,11 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-020 (D16), environments and promotion**, is Proposed. Choices in it:
+  promotion is per policy version, not per bundle; a version may go to an
+  environment if it was ever active in the one before; saved tests are not
+  run again at promotion; the environment list is configuration; whoever
+  may publish may promote to the last environment.
 - **ADR-019 (D15), authentication and roles**, is Proposed. The role table
   is a choice: writing and publishing are separate roles, `reviewer` reads
   policies and the audit log and nothing more until Phase 3, and only
@@ -137,7 +151,8 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.8 (environments and promotion, bundles per environment, custom
-profiles in the Registry) is the next task. It changes the Registry schema
-(append a migration, never edit a shipped one) and the bundle endpoint, and
-how environments relate to bundles deserves a decision record first.
+FEAT-005.9 (bundle notification over SSE with polling fallback, fleet view,
+Unix domain sockets) is the next task. `verdict.sync.push.enabled` is a
+reserved Phase 2 setting waiting for it. The fleet view needs Verdicts to
+report to Studio, which is a new direction of traffic and deserves a
+decision record.

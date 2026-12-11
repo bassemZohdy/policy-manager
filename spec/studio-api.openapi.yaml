@@ -13,8 +13,10 @@ info:
 
     **Lifecycle.** A policy is edited as a *draft*. A draft may be incomplete
     or invalid; it is saved with its validation findings. Publishing a valid
-    draft creates the next immutable *version*, rebuilds the *bundle* from
-    the latest version of every policy, and removes the draft. Publishing an
+    draft creates the next immutable *version*, makes it active in the first
+    *environment*, rebuilds that environment's *bundle*, and removes the
+    draft. A *promotion* makes a version active in a later environment
+    (ADR-020). Publishing an
     invalid draft is refused. Versions are never changed or deleted.
 
     **Who may do what.** The management API has three authentication modes
@@ -150,7 +152,7 @@ paths:
               schema: { $ref: '#/components/schemas/Session' }
               examples:
                 author: { value: { actor: dana, roles: [author], permissions: [read, write] } }
-                sharedToken: { value: { actor: api-token, roles: [admin], permissions: [audit, publish, read, write] } }
+                sharedToken: { value: { actor: api-token, roles: [admin], permissions: [audit, configure, publish, read, write] } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
   /v1/policies:
     get:
@@ -653,7 +655,11 @@ paths:
         authentication.
 
         Actions: `policy.create`, `draft.save`, `draft.discard`,
-        `policy.publish`, `policy.rollback`, `tests.replace`.
+        `policy.publish`, `policy.promote`, `policy.rollback`,
+        `tests.replace`, `profile.save`, `profile.delete`, and
+        `environment.initialize`, which Studio itself records once when it
+        first starts on a Registry from before environments existed.
+        `policy` is empty for the entries that are about no single policy.
       parameters:
         - { name: policy, in: query, required: false, schema: { type: string }, description: Only the entries of this policy. }
         - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 }, description: Only entries with a lower seq. Pass the seq of the last entry to read the next page. }
@@ -824,6 +830,141 @@ paths:
                           - { field: default, hint: The value to return when no rule matches., example: { outcome: 0 } }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/profiles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+    put:
+      tags: [profiles]
+      operationId: putProfile
+      x-permission: configure
+      summary: Add or replace a custom profile
+      description: |
+        Stores a profile in the Registry (FR-7.7), so every Studio instance
+        on that Registry offers it for new policies. The body is the
+        profile as in `config/profile.schema.json`; its template, filled
+        with the examples of the fields the author must set, has to be a
+        valid policy. A built-in profile, or one from the profiles
+        directory, cannot be replaced this way (`CONFLICT`). A profile only
+        pre-fills a new policy: changing or removing it changes no policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 'A profile document (`config/profile.schema.json`).' }
+            examples:
+              routing:
+                value:
+                  id: routing
+                  name: Routing rule
+                  description: Chooses a queue for a request.
+                  template: { scope: { kind: business-rule }, language: cel@1, inputSchema: { type: object, properties: {} }, outcomeType: { kind: value, schema: { type: string } }, body: { kind: ruleSet, combinator: first-match, rules: [{ id: example-rule, when: 'false', then: { outcome: general } }] }, onIndeterminate: error, mode: enforce }
+                  authorMustSet:
+                    - { field: default, hint: The queue when no rule matches., example: { outcome: general } }
+      responses:
+        '200':
+          description: The stored profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [profiles]
+      operationId: deleteProfile
+      x-permission: configure
+      summary: Remove a custom profile
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/environments:
+    get:
+      tags: [versions]
+      operationId: listEnvironments
+      x-permission: read
+      summary: The environments, in promotion order
+      description: |
+        The environments of `studio.environments` (FR-2.11, ADR-020). A
+        publish makes the new version active in the first one. `bundle` is
+        absent while nothing was deployed to an environment.
+      responses:
+        '200':
+          description: The environments.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [environments]
+                properties:
+                  environments:
+                    type: array
+                    items: { $ref: '#/components/schemas/Environment' }
+              examples:
+                two:
+                  value:
+                    environments:
+                      - { name: dev, policies: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', updatedAt: '2026-12-11T10:32:00Z' }
+                      - { name: prod, policies: 0 }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/policies/{id}/promote:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: promoteVersion
+      x-permission: publish
+      summary: Make a version active in an environment
+      description: |
+        Rebuilds the bundle of `environment` with this version of the
+        policy; the other policies there keep their versions. The version
+        is the stored, immutable one: nothing is compiled anew from a
+        draft. Into the first environment any published version may go,
+        which is how an environment is put back to an earlier version
+        without a new one. Into a later environment only a version that
+        was active in the environment before it (`CONFLICT` otherwise).
+        Promoting the version that is already active changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, environment]
+              properties:
+                version: { type: integer, minimum: 1 }
+                environment: { type: string }
+            examples:
+              toProd: { value: { version: 3, environment: prod } }
+      responses:
+        '200':
+          description: The version is active in the environment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Promotion' }
+              examples:
+                promoted: { value: { id: maintenance-window, version: 3, environment: prod, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The version was never active in the environment before this one (`CONFLICT`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+              examples:
+                skipped: { value: { error: { code: CONFLICT, message: "version 3 of 'maintenance-window' was never active in staging; promote it there first" } } }
   /v1/bundles/latest:
     get:
       tags: [bundles]
@@ -842,6 +983,11 @@ paths:
         - {}
         - bundleKey: []
       parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment whose bundle is asked for (`verdict.sync.environment`). Required when Studio has more than one environment.
+          schema: { type: string }
         - name: If-None-Match
           in: header
           description: The ETag of the bundle the caller already has.
@@ -1005,7 +1151,7 @@ components:
           items: { enum: [viewer, author, reviewer, publisher, admin] }
         permissions:
           type: array
-          items: { enum: [read, write, publish, audit] }
+          items: { enum: [read, write, publish, audit, configure] }
     Tests:
       type: object
       additionalProperties: false
@@ -1040,7 +1186,7 @@ components:
         seq: { type: integer, minimum: 1, description: Ascending, in the order the changes were made. }
         time: { type: string, format: date-time }
         actor: { type: string }
-        action: { enum: [policy.create, draft.save, draft.discard, policy.publish, policy.rollback, tests.replace] }
+        action: { enum: [policy.create, draft.save, draft.discard, policy.publish, policy.promote, policy.rollback, tests.replace, profile.save, profile.delete, environment.initialize] }
         policy: { type: string }
         details: { type: object, description: 'What changed: the revision, the version, the bundle, the number of test cases.' }
     Diff:
@@ -1116,6 +1262,34 @@ components:
         hasDraft: { type: boolean }
         draftValid: { type: boolean, description: Present when there is a draft. }
         updatedAt: { type: string, format: date-time }
+        deployed:
+          type: array
+          description: The environments the policy is active in, in promotion order. Absent while it is active in none.
+          items:
+            type: object
+            additionalProperties: false
+            required: [environment, version]
+            properties:
+              environment: { type: string }
+              version: { type: integer, minimum: 1 }
+    Environment:
+      type: object
+      additionalProperties: false
+      required: [name, policies]
+      properties:
+        name: { type: string }
+        policies: { type: integer, minimum: 0, description: How many policies are active in the environment. }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        updatedAt: { type: string, format: date-time }
+    Promotion:
+      type: object
+      additionalProperties: false
+      required: [id, version, environment, bundle]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        environment: { type: string }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle of the environment after the promotion. }
     VersionSummary:
       type: object
       additionalProperties: false
@@ -1124,7 +1298,7 @@ components:
         id: { type: string }
         version: { type: integer, minimum: 1 }
         publishedAt: { type: string, format: date-time }
-        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle that this publish produced. }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle of the first environment that this publish produced. }
     Version:
       type: object
       additionalProperties: false

@@ -8,6 +8,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
@@ -56,24 +57,66 @@ func LoadProfiles(dir string) ([]Profile, error) {
 	return out, nil
 }
 
-func loadProfileDir(fsys fs.FS, builtIn bool, into map[string]Profile) error {
+// profileSchemas compiles the profile schema and the policy schema once.
+var profileSchemas = sync.OnceValues(func() (schemas [2]*jsonschema.Schema, err error) {
 	doc, err := spec.Decode("profile.schema.json", profileSchemaJSON)
 	if err != nil {
-		return err
+		return schemas, err
 	}
 	c := jsonschema.NewCompiler()
 	const url = "https://github.com/bassemZohdy/policy-manager/config/profile.schema.json"
 	if err := c.AddResource(url, doc); err != nil {
-		return err
+		return schemas, err
 	}
-	profileSchema, err := c.Compile(url)
+	if schemas[0], err = c.Compile(url); err != nil {
+		return schemas, err
+	}
+	schemas[1], err = spec.Schema(spec.PolicySchema)
+	return schemas, err
+})
+
+// ParseProfile checks one profile document (YAML or JSON) and returns it.
+// name is used in messages. The template, with an id and the examples of
+// the open fields, must be a valid policy, and must not pre-fill an open
+// field.
+func ParseProfile(name string, raw []byte) (Profile, error) {
+	schemas, err := profileSchemas()
 	if err != nil {
-		return err
+		return Profile{}, err
 	}
-	policySchema, err := spec.Schema(spec.PolicySchema)
+	v, err := spec.Decode(name, raw)
 	if err != nil {
-		return err
+		return Profile{}, err
 	}
+	if err := schemas[0].Validate(v); err != nil {
+		return Profile{}, fmt.Errorf("profile %s: %s", name, strings.ReplaceAll(err.Error(), "\n", " "))
+	}
+	m := v.(map[string]any)
+	p := Profile{ID: m["id"].(string), Name: m["name"].(string), Description: m["description"].(string)}
+	p.Template = m["template"].(map[string]any)
+	if list, ok := m["authorMustSet"].([]any); ok {
+		for _, item := range list {
+			p.AuthorMustSet = append(p.AuthorMustSet, item.(map[string]any))
+		}
+	}
+	filled := map[string]any{"id": "example"}
+	for k, val := range p.Template {
+		filled[k] = val
+	}
+	for _, f := range p.AuthorMustSet {
+		field := f["field"].(string)
+		if _, set := p.Template[field]; set {
+			return Profile{}, fmt.Errorf("profile %s: %s is in authorMustSet and in the template", name, field)
+		}
+		filled[field] = f["example"]
+	}
+	if err := schemas[1].Validate(filled); err != nil {
+		return Profile{}, fmt.Errorf("profile %s: the template is not a valid policy: %s", name, strings.ReplaceAll(err.Error(), "\n", " "))
+	}
+	return p, nil
+}
+
+func loadProfileDir(fsys fs.FS, builtIn bool, into map[string]Profile) error {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return err
@@ -88,41 +131,15 @@ func loadProfileDir(fsys fs.FS, builtIn bool, into map[string]Profile) error {
 		if err != nil {
 			return err
 		}
-		v, err := spec.Decode(e.Name(), raw)
+		p, err := ParseProfile(e.Name(), raw)
 		if err != nil {
 			return err
 		}
-		if err := profileSchema.Validate(v); err != nil {
-			return fmt.Errorf("profile %s: %w", e.Name(), err)
-		}
-		m := v.(map[string]any)
-		p := Profile{ID: m["id"].(string), Name: m["name"].(string), Description: m["description"].(string), BuiltIn: builtIn}
-		p.Template = m["template"].(map[string]any)
-		if list, ok := m["authorMustSet"].([]any); ok {
-			for _, item := range list {
-				p.AuthorMustSet = append(p.AuthorMustSet, item.(map[string]any))
-			}
-		}
+		p.BuiltIn = builtIn
 		if other, dup := seen[p.ID]; dup {
 			return fmt.Errorf("profiles %s and %s both have the id %q", other, e.Name(), p.ID)
 		}
 		seen[p.ID] = e.Name()
-		// The template, with an id and the examples of the open fields,
-		// must be a valid policy, and must not pre-fill an open field.
-		filled := map[string]any{"id": "example"}
-		for k, val := range p.Template {
-			filled[k] = val
-		}
-		for _, f := range p.AuthorMustSet {
-			field := f["field"].(string)
-			if _, set := p.Template[field]; set {
-				return fmt.Errorf("profile %s: %s is in authorMustSet and in the template", e.Name(), field)
-			}
-			filled[field] = f["example"]
-		}
-		if err := policySchema.Validate(filled); err != nil {
-			return fmt.Errorf("profile %s: the template is not a valid policy: %s", e.Name(), strings.ReplaceAll(err.Error(), "\n", " "))
-		}
 		into[p.ID] = p
 	}
 	return nil
