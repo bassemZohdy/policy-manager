@@ -4,11 +4,10 @@ Snapshot: 2026-12-11.
 
 ## Status
 
-- **Phases 0, 1 and 2 are complete** and recorded in `CHANGELOG.md`
-  (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). **Phase 3
-  (FEAT-006) is in progress** in `TODO.md`: its first two tasks, shadow and
-  advisory modes and namespaces, are done. Phases 4 and 5 (FEAT-007, FEAT-008) wait to be
-  decomposed from their plans in `docs/plans/`.
+- **Phases 0 to 3 are complete** and recorded in `CHANGELOG.md`
+  (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005, FEAT-006).
+  **Phase 4 (FEAT-007) is next** in `TODO.md`. Phase 5 (FEAT-008) waits
+  to be decomposed from its plan in `docs/plans/`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
   web UI (`studio-ui/`, built into the Studio binary), the Compose quickstart
@@ -315,4 +314,11 @@ that differs that it changes only at a restart. An invalid configuration
 changes nothing. To make another option reloadable: mark it in the
 schema and add a case in `Config.Reload`.
 
-Next in the backlog: FEAT-006.10 (Phase 3 exit scenario).
+FEAT-006.10 is done and closes Phase 3: `e2e/phase3_test.go` runs the
+exit scenario with three people (author, publisher, reviewer), a staging
+runtime and two production runtimes, and checks the audit log entry by
+entry. An approval performs the change, so the audit log has the change
+first and the approval right after it.
+
+Next in the backlog: FEAT-007 (Phase 4), to be decomposed from
+`docs/plans/FEAT-007-phase-4-pluggable-evaluators.md`.
