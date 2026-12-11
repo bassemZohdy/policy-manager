@@ -133,6 +133,67 @@ func (s *Service) Decide(req Request) (core.Output, *Error) {
 	if b == nil {
 		return core.Output{}, &Error{Code: NoBundle, Message: "no bundle is loaded"}
 	}
+	return decideIn(b, req)
+}
+
+// BatchResult is the answer to one entry of a batch: an output, or the
+// error a single decide would have returned for that entry.
+type BatchResult struct {
+	Request Request
+	Output  core.Output
+	Err     *Error
+}
+
+// BatchFromValue checks the batch envelope (spec/decide-batch-request.schema.json)
+// and returns its entries undecoded. maxItems bounds the number of entries.
+func BatchFromValue(v any, maxItems int) ([]any, *Error) {
+	schema, err := spec.Schema(spec.BatchRequestSchema)
+	if err != nil {
+		return nil, &Error{Code: Internal, Message: "internal error"}
+	}
+	if err := schema.Validate(v); err != nil {
+		return nil, &Error{Code: MalformedRequest, Message: `a batch is an object with one property, "requests", holding at least one request`}
+	}
+	items := v.(map[string]any)["requests"].([]any)
+	if maxItems > 0 && len(items) > maxItems {
+		return nil, &Error{Code: MalformedRequest, Message: fmt.Sprintf("the batch has %d requests, more than the limit of %d", len(items), maxItems)}
+	}
+	return items, nil
+}
+
+// ParseBatch decodes a JSON batch body.
+func ParseBatch(body []byte, maxItems int) ([]any, *Error) {
+	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(body))
+	if err != nil {
+		return nil, &Error{Code: MalformedRequest, Message: "the request body is not valid JSON"}
+	}
+	return BatchFromValue(v, maxItems)
+}
+
+// DecideBatch answers every entry exactly as Decide would, in order, and
+// against one bundle: the one active when the batch arrives, even if another
+// is activated meanwhile (FR-4.6, NFR-5). An entry that cannot be answered
+// gets its error in its own result; without a bundle that is NO_BUNDLE for
+// every well-formed entry.
+func (s *Service) DecideBatch(items []any) []BatchResult {
+	b := s.current.Load()
+	results := make([]BatchResult, len(items))
+	for i, item := range items {
+		req, perr := RequestFromValue(item)
+		switch {
+		case perr != nil:
+			results[i].Err = perr
+		case b == nil:
+			results[i].Err = &Error{Code: NoBundle, Message: "no bundle is loaded"}
+		default:
+			results[i].Request = req
+			results[i].Output, results[i].Err = decideIn(b, req)
+		}
+	}
+	return results
+}
+
+func decideIn(b *bundle.Loaded, req Request) (core.Output, *Error) {
 	p, found := b.Policy(req.Policy, req.Version)
 	if !found {
 		return core.Output{}, &Error{Code: PolicyNotFound, Message: fmt.Sprintf("policy %q is not in the loaded bundle", req.Policy)}

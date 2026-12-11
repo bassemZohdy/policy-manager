@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/bassemZohdy/policy-manager/config"
@@ -159,7 +161,9 @@ type grpcTarget struct {
 	client pb.DecisionServiceClient
 }
 
-func (g *grpcTarget) Decide(request any) (map[string]any, string, error) {
+// typed converts a vector request to the protobuf request, or reports that
+// the typed envelope cannot carry it.
+func typed(request any) (*pb.DecideRequest, error) {
 	j, _ := json.Marshal(request)
 	var req pb.DecideRequest
 	if m, ok := request.(map[string]any); ok {
@@ -169,7 +173,7 @@ func (g *grpcTarget) Decide(request any) (map[string]any, string, error) {
 			switch v.(type) {
 			case int, int64, float64, json.Number:
 			default:
-				return nil, "", conformance.ErrNotExpressible
+				return nil, conformance.ErrNotExpressible
 			}
 		}
 	}
@@ -177,13 +181,24 @@ func (g *grpcTarget) Decide(request any) (map[string]any, string, error) {
 		// The typed envelope cannot carry this request at all (a policy
 		// that is a number, an input that is a list): the caller's own
 		// library refuses it before anything is sent.
-		return nil, "", conformance.ErrNotExpressible
+		return nil, conformance.ErrNotExpressible
 	}
-	ctx := context.Background()
+	return &req, nil
+}
+
+func (g *grpcTarget) ctx() context.Context {
 	if g.key != "" {
-		ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+g.key)
+		return metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+g.key)
 	}
-	resp, err := g.client.Decide(ctx, &req)
+	return context.Background()
+}
+
+func (g *grpcTarget) Decide(request any) (map[string]any, string, error) {
+	req, err := typed(request)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := g.client.Decide(g.ctx(), req)
 	if err != nil {
 		code := ErrorCode(err)
 		if code == "" {
@@ -192,6 +207,53 @@ func (g *grpcTarget) Decide(request any) (map[string]any, string, error) {
 		return nil, code, nil
 	}
 	return OutputFromProto(resp), "", nil
+}
+
+// httpBatchTarget and grpcBatchTarget send every vector as a batch of one,
+// so the batch path must answer exactly as the single path does.
+type httpBatchTarget struct{ httpTarget }
+
+func (h *httpBatchTarget) Decide(request any) (map[string]any, string, error) {
+	status, m, _ := httpDo(h.t, "POST", "http://"+h.rt.Addr(InterfaceHTTP)+"/v1/decide/batch", h.key, map[string]any{"requests": []any{request}})
+	if status != 200 {
+		if c := errCode(m); c != "" {
+			return nil, c, nil
+		}
+		return nil, "", fmt.Errorf("batch answered %d: %v", status, m)
+	}
+	results, _ := m["results"].([]any)
+	if len(results) != 1 {
+		return nil, "", fmt.Errorf("a batch of one must have one result: %v", m)
+	}
+	r := results[0].(map[string]any)
+	if e, ok := r["error"].(map[string]any); ok {
+		return nil, e["code"].(string), nil
+	}
+	return r["output"].(map[string]any), "", nil
+}
+
+type grpcBatchTarget struct{ grpcTarget }
+
+func (g *grpcBatchTarget) Decide(request any) (map[string]any, string, error) {
+	req, err := typed(request)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := g.client.DecideBatch(g.ctx(), &pb.DecideBatchRequest{Requests: []*pb.DecideRequest{req}})
+	if err != nil {
+		code := ErrorCode(err)
+		if code == "" {
+			return nil, "", err
+		}
+		return nil, code, nil
+	}
+	if len(resp.GetResults()) != 1 {
+		return nil, "", fmt.Errorf("a batch of one must have one result: %v", resp)
+	}
+	if e := resp.Results[0].GetError(); e != nil {
+		return nil, e.GetCode(), nil
+	}
+	return OutputFromProto(resp.Results[0].GetOutput()), "", nil
 }
 
 func dial(t *testing.T, rt *Runtime) pb.DecisionServiceClient {
@@ -283,7 +345,7 @@ func TestStartupRules(t *testing.T) {
 	base := "PM_VERDICT_SYNC_URL=http://s/v1/bundles/latest"
 	for want, env := range map[string][]string{
 		"unknown environment variable PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED": {base, "PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED=true"},
-		"not available in this build":                                          {base, "PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH=true"},
+		"not available in this build":                                          {base, "PM_VERDICT_SYNC_PUSH_ENABLED=true"},
 		"no decision interface is enabled":                                     {base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"},
 	} {
 		if _, err := config.Load(config.Verdict, config.Source{Env: env}); err == nil || !strings.Contains(err.Error(), want) {
@@ -652,4 +714,347 @@ func TestEngineImplementationIsSelectedThroughTheRegistry(t *testing.T) {
 		t.Error("Verdict must use the registry's selected implementation")
 	}
 	_ = filepath.Join
+}
+
+// FR-3.5: Verdict can start from a local bundle file, with no bundle
+// endpoint at all or while the endpoint is unreachable, and can keep the
+// file up to date for the next start.
+func TestStartFromBundleFile(t *testing.T) {
+	v1 := buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 1))
+	v2 := buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 2))
+	dir := t.TempDir()
+	file := filepath.Join(dir, "bundle.tar.gz")
+	listen := []string{"PM_VERDICT_INTERFACES_HTTP_LISTEN=127.0.0.1:0", "PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN=127.0.0.1:0", "PM_VERDICT_SYNC_INTERVAL=1h"}
+	build := func(src BundleSource, env ...string) (*Runtime, error) {
+		cfg, err := config.Load(config.Verdict, config.Source{Env: append(append([]string{}, listen...), env...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, err := New(cfg, Options{Source: src, Decisions: Discard{}, Log: io.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.Start(context.Background()); err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rt.Shutdown(ctx)
+		})
+		return rt, nil
+	}
+	version := func(rt *Runtime) any {
+		s, out, _ := httpDo(t, "POST", "http://"+rt.Addr(InterfaceHTTP)+"/v1/decide", "", map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "search"}})
+		if s != 200 {
+			return fmt.Sprintf("status %d %s", s, errCode(out))
+		}
+		return out["trace"].(map[string]any)["version"]
+	}
+
+	// No endpoint and no file: nothing to serve, so startup stops.
+	if _, err := build(nil, "PM_VERDICT_SYNC_BUNDLE_FILE="+file); err == nil || !strings.Contains(err.Error(), "sync.bundleFile") {
+		t.Errorf("file only and the file is missing: %v", err)
+	}
+	// No endpoint and a damaged file: the same.
+	os.WriteFile(file, v1[:len(v1)/2], 0o600)
+	if _, err := build(nil, "PM_VERDICT_SYNC_BUNDLE_FILE="+file); err == nil {
+		t.Error("file only and the file is damaged: startup must stop")
+	}
+
+	// File only: ready at once, answers, and never polls.
+	os.WriteFile(file, v1, 0o600)
+	airgapped, err := build(nil, "PM_VERDICT_SYNC_BUNDLE_FILE="+file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, b := mgmt(t, airgapped, "/readyz"); s != 200 || b["policies"] != float64(1) {
+		t.Errorf("a Verdict started from a file is ready: %d %v", s, b)
+	}
+	if v := version(airgapped); v != float64(1) {
+		t.Errorf("decision from the bundle file: %v", v)
+	}
+	if r, err := airgapped.SyncOnce(context.Background()); r != "none" || err != nil {
+		t.Errorf("without an endpoint there is nothing to poll: %s %v", r, err)
+	}
+
+	// Endpoint down at boot: the file answers, and the failure is visible.
+	src := &MemorySource{}
+	src.Fail(errors.New("connection refused"))
+	rt, err := build(src, "PM_VERDICT_SYNC_URL=http://unused.invalid/b", "PM_VERDICT_SYNC_BUNDLE_FILE="+file, "PM_VERDICT_SYNC_SAVE_BUNDLE=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.SyncOnce(context.Background())
+	if s, b := mgmt(t, rt, "/readyz"); s != 200 || b["lastSyncError"] == nil {
+		t.Errorf("ready from the file while the endpoint is down: %d %v", s, b)
+	}
+	if v := version(rt); v != float64(1) {
+		t.Errorf("decision while the endpoint is down: %v", v)
+	}
+	// The endpoint comes back with a newer bundle: it replaces the file's,
+	// and the file is rewritten for the next start.
+	src.Set(v2)
+	if r, err := rt.SyncOnce(context.Background()); r != "updated" || err != nil {
+		t.Fatalf("sync after the endpoint is back: %s %v", r, err)
+	}
+	if v := version(rt); v != float64(2) {
+		t.Errorf("decision after the sync: %v", v)
+	}
+	if saved, err := os.ReadFile(file); err != nil || !bytes.Equal(saved, v2) {
+		t.Errorf("the saved file must be the active bundle, byte for byte: %v", err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".bundle-*")); len(left) != 0 {
+		t.Errorf("temporary files left behind: %v", left)
+	}
+	// A rejected bundle never reaches the file.
+	src.Set(v1[:len(v1)/2])
+	if r, _ := rt.SyncOnce(context.Background()); r != "rejected" {
+		t.Errorf("damaged bundle: %s", r)
+	}
+	if saved, _ := os.ReadFile(file); !bytes.Equal(saved, v2) {
+		t.Error("a rejected bundle must not replace the saved file")
+	}
+
+	// With an endpoint, a damaged file does not stop startup: Verdict is
+	// not ready until the endpoint provides a bundle.
+	bad := filepath.Join(dir, "bad.tar.gz")
+	os.WriteFile(bad, []byte("not a bundle"), 0o600)
+	waiting, err := build(&MemorySource{}, "PM_VERDICT_SYNC_URL=http://unused.invalid/b", "PM_VERDICT_SYNC_BUNDLE_FILE="+bad)
+	if err != nil {
+		t.Fatalf("a damaged file with an endpoint configured must not stop startup: %v", err)
+	}
+	if s, _ := mgmt(t, waiting, "/readyz"); s != 503 {
+		t.Errorf("not ready without a good bundle: %d", s)
+	}
+}
+
+// FR-4.6, FR-8.11: a batch answers every entry exactly as a single decide
+// does. The conformance vectors pass through the batch path of both
+// interfaces, and the batch-only rules hold: order, one error per failing
+// entry, one bundle for the whole batch, the size limit, and the switches.
+func TestBatchDecide(t *testing.T) {
+	on := []string{"PM_VERDICT_INTERFACES_GRPC_ENABLED=true", "PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH=true", "PM_VERDICT_INTERFACES_GRPC_ENDPOINTS_BATCH=true", "PM_VERDICT_LIMITS_MAX_BATCH_ITEMS=5"}
+	rt, src, sink := start(t, on...)
+	base := httpTarget{t: t, rt: rt, src: src}
+	client := dial(t, rt)
+	t.Run("vectors/http", func(t *testing.T) {
+		rep := conformance.RunPolicyVectors(&httpBatchTarget{base}, "cel@1")
+		if err := rep.Error(); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Skipped != 0 {
+			t.Errorf("%d vectors skipped", rep.Skipped)
+		}
+	})
+	t.Run("vectors/grpc", func(t *testing.T) {
+		rep := conformance.RunPolicyVectors(&grpcBatchTarget{grpcTarget{httpTarget: base, client: client}}, "cel@1")
+		if err := rep.Error(); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Skipped > 8 {
+			t.Errorf("%d vectors skipped", rep.Skipped)
+		}
+	})
+
+	src.Set(buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 1), examplePolicy(t, "business-rule-transfer-fee.yaml", 1)))
+	if r, err := rt.SyncOnce(context.Background()); r != "updated" {
+		t.Fatal(r, err)
+	}
+	batchURL := "http://" + rt.Addr(InterfaceHTTP) + "/v1/decide/batch"
+	requests := []any{
+		map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "send_email", "recipientDomain": "external.com"}},
+		map[string]any{"policy": "no-such-policy", "input": map[string]any{}},
+		map[string]any{"policy": "transfer-fee", "input": map[string]any{"amount": 200, "tier": "standard"}},
+		map[string]any{"policy": "agent-tool-guardrail"}, // malformed: no input
+		map[string]any{"policy": "agent-tool-guardrail", "version": 9, "input": map[string]any{"tool": "search"}},
+	}
+	before := len(sink.Records())
+	status, m, _ := httpDo(t, "POST", batchURL, "", map[string]any{"requests": requests})
+	if status != 200 {
+		t.Fatalf("batch: %d %v", status, m)
+	}
+	raw, _ := json.Marshal(m)
+	schema, err := spec.Schema(spec.BatchResponseSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := spec.Decode("response.json", raw); schema.Validate(v) != nil {
+		t.Errorf("the response does not match the batch response schema: %v\n%s", schema.Validate(v), raw)
+	}
+	results := m["results"].([]any)
+	want := []string{"DENY", "POLICY_NOT_FOUND", "2.5", "MALFORMED_REQUEST", "VERSION_NOT_FOUND"}
+	if len(results) != len(want) {
+		t.Fatalf("%d results for %d requests", len(results), len(want))
+	}
+	hashes := map[any]bool{}
+	for i, r := range results {
+		r := r.(map[string]any)
+		got := ""
+		if e, ok := r["error"].(map[string]any); ok {
+			got = e["code"].(string)
+		} else {
+			out := r["output"].(map[string]any)
+			got = fmt.Sprint(out["outcome"])
+			hashes[out["trace"].(map[string]any)["bundle"]] = true
+		}
+		if got != want[i] {
+			t.Errorf("result %d: got %s, want %s", i, got, want[i])
+		}
+	}
+	if len(hashes) != 1 {
+		t.Errorf("every result of a batch comes from one bundle: %v", hashes)
+	}
+	// Each entry is the same as the single decide for that request.
+	for i, req := range requests {
+		_, single, _ := httpDo(t, "POST", "http://"+rt.Addr(InterfaceHTTP)+"/v1/decide", "", req)
+		r := results[i].(map[string]any)
+		var batched any = r["output"]
+		if r["error"] != nil {
+			batched = map[string]any{"error": r["error"]}
+		}
+		a, _ := json.Marshal(single)
+		b, _ := json.Marshal(batched)
+		if string(a) != string(b) {
+			t.Errorf("request %d: single and batch differ:\n%s\n%s", i, a, b)
+		}
+	}
+	// Every decided entry is logged and counted as a decision of its own.
+	eventually := time.Now().Add(2 * time.Second)
+	for len(sink.Records()) < before+2+2 && time.Now().Before(eventually) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := len(sink.Records()) - before; n != 4 { // 2 from the batch, 2 from the single decides above
+		t.Errorf("decision records: %d, want 4", n)
+	}
+	_, metrics := mgmtRaw(t, rt, "/metrics")
+	for _, line := range []string{`verdict_batches_total{interface="http"} `, `verdict_request_errors_total{interface="http",code="POLICY_NOT_FOUND"} `} {
+		if !strings.Contains(metrics, line) {
+			t.Errorf("metrics lack %s", line)
+		}
+	}
+
+	// The same batch through gRPC.
+	var typedReqs []*pb.DecideRequest
+	for i, r := range requests {
+		if i == 3 {
+			typedReqs = append(typedReqs, &pb.DecideRequest{Policy: "agent-tool-guardrail"})
+			continue
+		}
+		req, err := typed(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		typedReqs = append(typedReqs, req)
+	}
+	resp, err := client.DecideBatch(context.Background(), &pb.DecideBatchRequest{Requests: typedReqs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range resp.GetResults() {
+		got := r.GetError().GetCode()
+		if out := r.GetOutput(); out != nil {
+			got = fmt.Sprint(out.GetOutcome().AsInterface())
+		}
+		if got != want[i] {
+			t.Errorf("gRPC result %d: got %s, want %s", i, got, want[i])
+		}
+	}
+
+	// Whole-call failures.
+	for name, body := range map[string]any{
+		"no requests":         map[string]any{"requests": []any{}},
+		"over the limit":      map[string]any{"requests": []any{1, 2, 3, 4, 5, 6}},
+		"not the envelope":    []any{requests[0]},
+		"an unknown field":    map[string]any{"requests": requests[:1], "atomic": true},
+		"requests not a list": map[string]any{"requests": requests[0]},
+	} {
+		if s, m, _ := httpDo(t, "POST", batchURL, "", body); s != 400 || errCode(m) != "MALFORMED_REQUEST" {
+			t.Errorf("%s: %d %v", name, s, m)
+		}
+	}
+	if _, err := client.DecideBatch(context.Background(), &pb.DecideBatchRequest{}); ErrorCode(err) != "MALFORMED_REQUEST" {
+		t.Errorf("an empty gRPC batch: %v", err)
+	}
+	if _, err := client.DecideBatch(context.Background(), &pb.DecideBatchRequest{Requests: append(typedReqs, typedReqs[0])}); ErrorCode(err) != "MALFORMED_REQUEST" {
+		t.Errorf("a gRPC batch over the limit: %v", err)
+	}
+
+	// Off by default on both interfaces, while single decide stays on.
+	off, offSrc, _ := start(t, "PM_VERDICT_INTERFACES_GRPC_ENABLED=true")
+	offSrc.Set(buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 1)))
+	off.SyncOnce(context.Background())
+	if s, m, _ := httpDo(t, "POST", "http://"+off.Addr(InterfaceHTTP)+"/v1/decide/batch", "", map[string]any{"requests": requests[:1]}); s != 404 || errCode(m) != "ENDPOINT_DISABLED" {
+		t.Errorf("HTTP batch is off by default: %d %v", s, m)
+	}
+	if _, err := dial(t, off).DecideBatch(context.Background(), &pb.DecideBatchRequest{Requests: typedReqs[:1]}); ErrorCode(err) != "ENDPOINT_DISABLED" || status2(err) != "Unimplemented" {
+		t.Errorf("gRPC batch is off by default: %v", err)
+	}
+	if s, _, _ := httpDo(t, "POST", "http://"+off.Addr(InterfaceHTTP)+"/v1/decide", "", requests[0]); s != 200 {
+		t.Errorf("single decide stays on: %d", s)
+	}
+}
+
+func status2(err error) string { return status.Code(err).String() }
+
+func mgmtRaw(t *testing.T, rt *Runtime, path string) (int, string) {
+	t.Helper()
+	resp, err := http.Get("http://" + rt.Addr(InterfaceManagement) + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b)
+}
+
+// NFR-5 for batches: while bundles are being swapped, every result of one
+// batch still comes from one bundle.
+func TestBatchUsesOneBundleDuringSwaps(t *testing.T) {
+	rt, src, _ := start(t, "PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH=true", "PM_VERDICT_DECISION_LOG_SINK=discard")
+	bundles := [][]byte{
+		buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 1)),
+		buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 2)),
+	}
+	src.Set(bundles[0])
+	rt.SyncOnce(context.Background())
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 1; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+				src.Set(bundles[i%2])
+				rt.SyncOnce(context.Background())
+			}
+		}
+	}()
+	req := map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "search"}}
+	body := map[string]any{"requests": []any{req, req, req, req, req, req, req, req}}
+	seen := map[any]bool{}
+	for i := 0; i < 150; i++ {
+		s, m, _ := httpDo(t, "POST", "http://"+rt.Addr(InterfaceHTTP)+"/v1/decide/batch", "", body)
+		if s != 200 {
+			t.Fatalf("batch during swaps: %d %v", s, m)
+		}
+		versions := map[any]bool{}
+		for _, r := range m["results"].([]any) {
+			versions[r.(map[string]any)["output"].(map[string]any)["trace"].(map[string]any)["version"]] = true
+		}
+		if len(versions) != 1 {
+			t.Fatalf("one batch mixed bundle versions: %v", versions)
+		}
+		for v := range versions {
+			seen[v] = true
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if len(seen) != 2 {
+		t.Logf("only %d of the 2 versions were observed; the swap raced too rarely to prove much", len(seen))
+	}
 }

@@ -22,7 +22,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v5.29.3
-// source: spec/decision-api.proto
+// source: decision-api.proto
 
 package decisionpb
 
@@ -56,7 +56,7 @@ type DecideRequest struct {
 
 func (x *DecideRequest) Reset() {
 	*x = DecideRequest{}
-	mi := &file_spec_decision_api_proto_msgTypes[0]
+	mi := &file_decision_api_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -68,7 +68,7 @@ func (x *DecideRequest) String() string {
 func (*DecideRequest) ProtoMessage() {}
 
 func (x *DecideRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_spec_decision_api_proto_msgTypes[0]
+	mi := &file_decision_api_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81,7 +81,7 @@ func (x *DecideRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideRequest.ProtoReflect.Descriptor instead.
 func (*DecideRequest) Descriptor() ([]byte, []int) {
-	return file_spec_decision_api_proto_rawDescGZIP(), []int{0}
+	return file_decision_api_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *DecideRequest) GetPolicy() string {
@@ -120,7 +120,7 @@ type DecideResponse struct {
 
 func (x *DecideResponse) Reset() {
 	*x = DecideResponse{}
-	mi := &file_spec_decision_api_proto_msgTypes[1]
+	mi := &file_decision_api_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -132,7 +132,7 @@ func (x *DecideResponse) String() string {
 func (*DecideResponse) ProtoMessage() {}
 
 func (x *DecideResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_spec_decision_api_proto_msgTypes[1]
+	mi := &file_decision_api_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -145,7 +145,7 @@ func (x *DecideResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideResponse.ProtoReflect.Descriptor instead.
 func (*DecideResponse) Descriptor() ([]byte, []int) {
-	return file_spec_decision_api_proto_rawDescGZIP(), []int{1}
+	return file_decision_api_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *DecideResponse) GetStatus() string {
@@ -202,7 +202,7 @@ type Trace struct {
 
 func (x *Trace) Reset() {
 	*x = Trace{}
-	mi := &file_spec_decision_api_proto_msgTypes[2]
+	mi := &file_decision_api_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -214,7 +214,7 @@ func (x *Trace) String() string {
 func (*Trace) ProtoMessage() {}
 
 func (x *Trace) ProtoReflect() protoreflect.Message {
-	mi := &file_spec_decision_api_proto_msgTypes[2]
+	mi := &file_decision_api_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -227,7 +227,7 @@ func (x *Trace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Trace.ProtoReflect.Descriptor instead.
 func (*Trace) Descriptor() ([]byte, []int) {
-	return file_spec_decision_api_proto_rawDescGZIP(), []int{2}
+	return file_decision_api_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Trace) GetPolicy() string {
@@ -299,7 +299,7 @@ type TraceNode struct {
 
 func (x *TraceNode) Reset() {
 	*x = TraceNode{}
-	mi := &file_spec_decision_api_proto_msgTypes[3]
+	mi := &file_decision_api_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -311,7 +311,7 @@ func (x *TraceNode) String() string {
 func (*TraceNode) ProtoMessage() {}
 
 func (x *TraceNode) ProtoReflect() protoreflect.Message {
-	mi := &file_spec_decision_api_proto_msgTypes[3]
+	mi := &file_decision_api_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -324,7 +324,7 @@ func (x *TraceNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TraceNode.ProtoReflect.Descriptor instead.
 func (*TraceNode) Descriptor() ([]byte, []int) {
-	return file_spec_decision_api_proto_rawDescGZIP(), []int{3}
+	return file_decision_api_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *TraceNode) GetRule() string {
@@ -367,7 +367,7 @@ type Indeterminate struct {
 
 func (x *Indeterminate) Reset() {
 	*x = Indeterminate{}
-	mi := &file_spec_decision_api_proto_msgTypes[4]
+	mi := &file_decision_api_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -379,7 +379,7 @@ func (x *Indeterminate) String() string {
 func (*Indeterminate) ProtoMessage() {}
 
 func (x *Indeterminate) ProtoReflect() protoreflect.Message {
-	mi := &file_spec_decision_api_proto_msgTypes[4]
+	mi := &file_decision_api_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -392,7 +392,7 @@ func (x *Indeterminate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Indeterminate.ProtoReflect.Descriptor instead.
 func (*Indeterminate) Descriptor() ([]byte, []int) {
-	return file_spec_decision_api_proto_rawDescGZIP(), []int{4}
+	return file_decision_api_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Indeterminate) GetCause() string {
@@ -416,11 +416,236 @@ func (x *Indeterminate) GetMessage() string {
 	return ""
 }
 
-var File_spec_decision_api_proto protoreflect.FileDescriptor
+type DecideBatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Requests      []*DecideRequest       `protobuf:"bytes,1,rep,name=requests,proto3" json:"requests,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
 
-const file_spec_decision_api_proto_rawDesc = "" +
+func (x *DecideBatchRequest) Reset() {
+	*x = DecideBatchRequest{}
+	mi := &file_decision_api_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideBatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideBatchRequest) ProtoMessage() {}
+
+func (x *DecideBatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_decision_api_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideBatchRequest.ProtoReflect.Descriptor instead.
+func (*DecideBatchRequest) Descriptor() ([]byte, []int) {
+	return file_decision_api_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *DecideBatchRequest) GetRequests() []*DecideRequest {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
+}
+
+type DecideBatchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One result per request, in the order of the requests.
+	Results       []*DecideResult `protobuf:"bytes,1,rep,name=results,proto3" json:"results,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecideBatchResponse) Reset() {
+	*x = DecideBatchResponse{}
+	mi := &file_decision_api_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideBatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideBatchResponse) ProtoMessage() {}
+
+func (x *DecideBatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_decision_api_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideBatchResponse.ProtoReflect.Descriptor instead.
+func (*DecideBatchResponse) Descriptor() ([]byte, []int) {
+	return file_decision_api_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *DecideBatchResponse) GetResults() []*DecideResult {
+	if x != nil {
+		return x.Results
+	}
+	return nil
+}
+
+type DecideResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Result:
+	//
+	//	*DecideResult_Output
+	//	*DecideResult_Error
+	Result        isDecideResult_Result `protobuf_oneof:"result"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecideResult) Reset() {
+	*x = DecideResult{}
+	mi := &file_decision_api_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideResult) ProtoMessage() {}
+
+func (x *DecideResult) ProtoReflect() protoreflect.Message {
+	mi := &file_decision_api_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideResult.ProtoReflect.Descriptor instead.
+func (*DecideResult) Descriptor() ([]byte, []int) {
+	return file_decision_api_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *DecideResult) GetResult() isDecideResult_Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *DecideResult) GetOutput() *DecideResponse {
+	if x != nil {
+		if x, ok := x.Result.(*DecideResult_Output); ok {
+			return x.Output
+		}
+	}
+	return nil
+}
+
+func (x *DecideResult) GetError() *DecideError {
+	if x != nil {
+		if x, ok := x.Result.(*DecideResult_Error); ok {
+			return x.Error
+		}
+	}
+	return nil
+}
+
+type isDecideResult_Result interface {
+	isDecideResult_Result()
+}
+
+type DecideResult_Output struct {
+	Output *DecideResponse `protobuf:"bytes,1,opt,name=output,proto3,oneof"`
+}
+
+type DecideResult_Error struct {
+	Error *DecideError `protobuf:"bytes,2,opt,name=error,proto3,oneof"`
+}
+
+func (*DecideResult_Output) isDecideResult_Result() {}
+
+func (*DecideResult_Error) isDecideResult_Result() {}
+
+// DecideError is the error a single Decide would have returned for this
+// request: a code of spec/error-model.yaml and a message for people.
+type DecideError struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecideError) Reset() {
+	*x = DecideError{}
+	mi := &file_decision_api_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideError) ProtoMessage() {}
+
+func (x *DecideError) ProtoReflect() protoreflect.Message {
+	mi := &file_decision_api_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideError.ProtoReflect.Descriptor instead.
+func (*DecideError) Descriptor() ([]byte, []int) {
+	return file_decision_api_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *DecideError) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *DecideError) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+var File_decision_api_proto protoreflect.FileDescriptor
+
+const file_decision_api_proto_rawDesc = "" +
 	"\n" +
-	"\x17spec/decision-api.proto\x12\x19policymanager.decision.v1\x1a\x1cgoogle/protobuf/struct.proto\"\x81\x01\n" +
+	"\x12decision-api.proto\x12\x19policymanager.decision.v1\x1a\x1cgoogle/protobuf/struct.proto\"\x81\x01\n" +
 	"\rDecideRequest\x12\x16\n" +
 	"\x06policy\x18\x01 \x01(\tR\x06policy\x12\x1d\n" +
 	"\aversion\x18\x02 \x01(\x03H\x00R\aversion\x88\x01\x01\x12-\n" +
@@ -455,72 +680,98 @@ const file_spec_decision_api_proto_rawDesc = "" +
 	"\amessage\x18\x03 \x01(\tH\x01R\amessage\x88\x01\x01B\a\n" +
 	"\x05_ruleB\n" +
 	"\n" +
-	"\b_message2p\n" +
+	"\b_message\"Z\n" +
+	"\x12DecideBatchRequest\x12D\n" +
+	"\brequests\x18\x01 \x03(\v2(.policymanager.decision.v1.DecideRequestR\brequests\"X\n" +
+	"\x13DecideBatchResponse\x12A\n" +
+	"\aresults\x18\x01 \x03(\v2'.policymanager.decision.v1.DecideResultR\aresults\"\x9d\x01\n" +
+	"\fDecideResult\x12C\n" +
+	"\x06output\x18\x01 \x01(\v2).policymanager.decision.v1.DecideResponseH\x00R\x06output\x12>\n" +
+	"\x05error\x18\x02 \x01(\v2&.policymanager.decision.v1.DecideErrorH\x00R\x05errorB\b\n" +
+	"\x06result\";\n" +
+	"\vDecideError\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage2\xde\x01\n" +
 	"\x0fDecisionService\x12]\n" +
-	"\x06Decide\x12(.policymanager.decision.v1.DecideRequest\x1a).policymanager.decision.v1.DecideResponseBBZ@github.com/bassemZohdy/policy-manager/spec/decisionpb;decisionpbb\x06proto3"
+	"\x06Decide\x12(.policymanager.decision.v1.DecideRequest\x1a).policymanager.decision.v1.DecideResponse\x12l\n" +
+	"\vDecideBatch\x12-.policymanager.decision.v1.DecideBatchRequest\x1a..policymanager.decision.v1.DecideBatchResponseBBZ@github.com/bassemZohdy/policy-manager/spec/decisionpb;decisionpbb\x06proto3"
 
 var (
-	file_spec_decision_api_proto_rawDescOnce sync.Once
-	file_spec_decision_api_proto_rawDescData []byte
+	file_decision_api_proto_rawDescOnce sync.Once
+	file_decision_api_proto_rawDescData []byte
 )
 
-func file_spec_decision_api_proto_rawDescGZIP() []byte {
-	file_spec_decision_api_proto_rawDescOnce.Do(func() {
-		file_spec_decision_api_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_spec_decision_api_proto_rawDesc), len(file_spec_decision_api_proto_rawDesc)))
+func file_decision_api_proto_rawDescGZIP() []byte {
+	file_decision_api_proto_rawDescOnce.Do(func() {
+		file_decision_api_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_decision_api_proto_rawDesc), len(file_decision_api_proto_rawDesc)))
 	})
-	return file_spec_decision_api_proto_rawDescData
+	return file_decision_api_proto_rawDescData
 }
 
-var file_spec_decision_api_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
-var file_spec_decision_api_proto_goTypes = []any{
-	(*DecideRequest)(nil),   // 0: policymanager.decision.v1.DecideRequest
-	(*DecideResponse)(nil),  // 1: policymanager.decision.v1.DecideResponse
-	(*Trace)(nil),           // 2: policymanager.decision.v1.Trace
-	(*TraceNode)(nil),       // 3: policymanager.decision.v1.TraceNode
-	(*Indeterminate)(nil),   // 4: policymanager.decision.v1.Indeterminate
-	(*structpb.Struct)(nil), // 5: google.protobuf.Struct
-	(*structpb.Value)(nil),  // 6: google.protobuf.Value
+var file_decision_api_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_decision_api_proto_goTypes = []any{
+	(*DecideRequest)(nil),       // 0: policymanager.decision.v1.DecideRequest
+	(*DecideResponse)(nil),      // 1: policymanager.decision.v1.DecideResponse
+	(*Trace)(nil),               // 2: policymanager.decision.v1.Trace
+	(*TraceNode)(nil),           // 3: policymanager.decision.v1.TraceNode
+	(*Indeterminate)(nil),       // 4: policymanager.decision.v1.Indeterminate
+	(*DecideBatchRequest)(nil),  // 5: policymanager.decision.v1.DecideBatchRequest
+	(*DecideBatchResponse)(nil), // 6: policymanager.decision.v1.DecideBatchResponse
+	(*DecideResult)(nil),        // 7: policymanager.decision.v1.DecideResult
+	(*DecideError)(nil),         // 8: policymanager.decision.v1.DecideError
+	(*structpb.Struct)(nil),     // 9: google.protobuf.Struct
+	(*structpb.Value)(nil),      // 10: google.protobuf.Value
 }
-var file_spec_decision_api_proto_depIdxs = []int32{
-	5, // 0: policymanager.decision.v1.DecideRequest.input:type_name -> google.protobuf.Struct
-	6, // 1: policymanager.decision.v1.DecideResponse.outcome:type_name -> google.protobuf.Value
-	5, // 2: policymanager.decision.v1.DecideResponse.obligations:type_name -> google.protobuf.Struct
-	2, // 3: policymanager.decision.v1.DecideResponse.trace:type_name -> policymanager.decision.v1.Trace
-	3, // 4: policymanager.decision.v1.Trace.evaluated:type_name -> policymanager.decision.v1.TraceNode
-	4, // 5: policymanager.decision.v1.Trace.indeterminate:type_name -> policymanager.decision.v1.Indeterminate
-	0, // 6: policymanager.decision.v1.DecisionService.Decide:input_type -> policymanager.decision.v1.DecideRequest
-	1, // 7: policymanager.decision.v1.DecisionService.Decide:output_type -> policymanager.decision.v1.DecideResponse
-	7, // [7:8] is the sub-list for method output_type
-	6, // [6:7] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+var file_decision_api_proto_depIdxs = []int32{
+	9,  // 0: policymanager.decision.v1.DecideRequest.input:type_name -> google.protobuf.Struct
+	10, // 1: policymanager.decision.v1.DecideResponse.outcome:type_name -> google.protobuf.Value
+	9,  // 2: policymanager.decision.v1.DecideResponse.obligations:type_name -> google.protobuf.Struct
+	2,  // 3: policymanager.decision.v1.DecideResponse.trace:type_name -> policymanager.decision.v1.Trace
+	3,  // 4: policymanager.decision.v1.Trace.evaluated:type_name -> policymanager.decision.v1.TraceNode
+	4,  // 5: policymanager.decision.v1.Trace.indeterminate:type_name -> policymanager.decision.v1.Indeterminate
+	0,  // 6: policymanager.decision.v1.DecideBatchRequest.requests:type_name -> policymanager.decision.v1.DecideRequest
+	7,  // 7: policymanager.decision.v1.DecideBatchResponse.results:type_name -> policymanager.decision.v1.DecideResult
+	1,  // 8: policymanager.decision.v1.DecideResult.output:type_name -> policymanager.decision.v1.DecideResponse
+	8,  // 9: policymanager.decision.v1.DecideResult.error:type_name -> policymanager.decision.v1.DecideError
+	0,  // 10: policymanager.decision.v1.DecisionService.Decide:input_type -> policymanager.decision.v1.DecideRequest
+	5,  // 11: policymanager.decision.v1.DecisionService.DecideBatch:input_type -> policymanager.decision.v1.DecideBatchRequest
+	1,  // 12: policymanager.decision.v1.DecisionService.Decide:output_type -> policymanager.decision.v1.DecideResponse
+	6,  // 13: policymanager.decision.v1.DecisionService.DecideBatch:output_type -> policymanager.decision.v1.DecideBatchResponse
+	12, // [12:14] is the sub-list for method output_type
+	10, // [10:12] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
-func init() { file_spec_decision_api_proto_init() }
-func file_spec_decision_api_proto_init() {
-	if File_spec_decision_api_proto != nil {
+func init() { file_decision_api_proto_init() }
+func file_decision_api_proto_init() {
+	if File_decision_api_proto != nil {
 		return
 	}
-	file_spec_decision_api_proto_msgTypes[0].OneofWrappers = []any{}
-	file_spec_decision_api_proto_msgTypes[1].OneofWrappers = []any{}
-	file_spec_decision_api_proto_msgTypes[3].OneofWrappers = []any{}
-	file_spec_decision_api_proto_msgTypes[4].OneofWrappers = []any{}
+	file_decision_api_proto_msgTypes[0].OneofWrappers = []any{}
+	file_decision_api_proto_msgTypes[1].OneofWrappers = []any{}
+	file_decision_api_proto_msgTypes[3].OneofWrappers = []any{}
+	file_decision_api_proto_msgTypes[4].OneofWrappers = []any{}
+	file_decision_api_proto_msgTypes[7].OneofWrappers = []any{
+		(*DecideResult_Output)(nil),
+		(*DecideResult_Error)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_spec_decision_api_proto_rawDesc), len(file_spec_decision_api_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_decision_api_proto_rawDesc), len(file_decision_api_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   5,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_spec_decision_api_proto_goTypes,
-		DependencyIndexes: file_spec_decision_api_proto_depIdxs,
-		MessageInfos:      file_spec_decision_api_proto_msgTypes,
+		GoTypes:           file_decision_api_proto_goTypes,
+		DependencyIndexes: file_decision_api_proto_depIdxs,
+		MessageInfos:      file_decision_api_proto_msgTypes,
 	}.Build()
-	File_spec_decision_api_proto = out.File
-	file_spec_decision_api_proto_goTypes = nil
-	file_spec_decision_api_proto_depIdxs = nil
+	File_decision_api_proto = out.File
+	file_decision_api_proto_goTypes = nil
+	file_decision_api_proto_depIdxs = nil
 }

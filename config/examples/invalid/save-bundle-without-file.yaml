@@ -1,0 +1,5 @@
+# INVALID: saveBundle needs a file to write to
+verdict:
+  sync:
+    url: "http://studio-api:8081/v1/bundles/latest"
+    saveBundle: true

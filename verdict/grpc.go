@@ -44,7 +44,9 @@ func grpcError(e *service.Error) error {
 
 type grpcAdapter struct {
 	pb.UnimplementedDecisionServiceServer
-	r *Runtime
+	r        *Runtime
+	batchOn  bool
+	maxItems int
 }
 
 func (r *Runtime) newGRPCServer(tc *tls.Config) *grpc.Server {
@@ -90,7 +92,7 @@ func (r *Runtime) newGRPCServer(tc *tls.Config) *grpc.Server {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(tc)))
 	}
 	srv := grpc.NewServer(opts...)
-	pb.RegisterDecisionServiceServer(srv, &grpcAdapter{r: r})
+	pb.RegisterDecisionServiceServer(srv, &grpcAdapter{r: r, batchOn: r.cfg.Bool(prefix + ".endpoints.batch"), maxItems: int(r.cfg.Int("limits.maxBatchItems"))})
 	return srv
 }
 
@@ -108,14 +110,7 @@ func callerOf(ctx context.Context) string {
 // validates, exactly as a JSON body would.
 func (a *grpcAdapter) Decide(ctx context.Context, in *pb.DecideRequest) (*pb.DecideResponse, error) {
 	out, perr := a.r.decide(InterfaceGRPC, callerOf(ctx), func() (service.Request, *service.Error) {
-		v := map[string]any{"policy": in.GetPolicy()}
-		if in.Version != nil {
-			v["version"] = float64(in.GetVersion())
-		}
-		if in.Input != nil {
-			v["input"] = in.Input.AsMap()
-		}
-		return service.RequestFromValue(v)
+		return service.RequestFromValue(requestValue(in))
 	})
 	if perr != nil {
 		return nil, grpcError(perr)
@@ -124,6 +119,52 @@ func (a *grpcAdapter) Decide(ctx context.Context, in *pb.DecideRequest) (*pb.Dec
 	if err != nil {
 		a.r.requestError(InterfaceGRPC, service.Internal)
 		return nil, grpcError(&service.Error{Code: service.Internal, Message: "internal error"})
+	}
+	return resp, nil
+}
+
+// requestValue turns the typed request into the plain value the service
+// validates.
+func requestValue(in *pb.DecideRequest) map[string]any {
+	v := map[string]any{"policy": in.GetPolicy()}
+	if in.Version != nil {
+		v["version"] = float64(in.GetVersion())
+	}
+	if in.Input != nil {
+		v["input"] = in.Input.AsMap()
+	}
+	return v
+}
+
+// DecideBatch adapts the batch envelope. Like Decide it holds no decision
+// logic: the entries go to the same service a JSON batch goes to.
+func (a *grpcAdapter) DecideBatch(ctx context.Context, in *pb.DecideBatchRequest) (*pb.DecideBatchResponse, error) {
+	if !a.batchOn {
+		a.r.requestError(InterfaceGRPC, codeEndpointDisabled)
+		return nil, grpcError(&service.Error{Code: codeEndpointDisabled, Message: "the batch method is switched off on this interface"})
+	}
+	results, perr := a.r.decideBatch(InterfaceGRPC, callerOf(ctx), func() ([]any, *service.Error) {
+		items := make([]any, len(in.GetRequests()))
+		for i, req := range in.GetRequests() {
+			items[i] = requestValue(req)
+		}
+		return service.BatchFromValue(map[string]any{"requests": items}, a.maxItems)
+	})
+	if perr != nil {
+		return nil, grpcError(perr)
+	}
+	resp := &pb.DecideBatchResponse{Results: make([]*pb.DecideResult, len(results))}
+	for i, br := range results {
+		if br.Err == nil {
+			out, err := toProto(br.Output)
+			if err == nil {
+				resp.Results[i] = &pb.DecideResult{Result: &pb.DecideResult_Output{Output: out}}
+				continue
+			}
+			a.r.requestError(InterfaceGRPC, service.Internal)
+			br.Err = &service.Error{Code: service.Internal, Message: "internal error"}
+		}
+		resp.Results[i] = &pb.DecideResult{Result: &pb.DecideResult_Error{Error: &pb.DecideError{Code: br.Err.Code, Message: br.Err.Message}}}
 	}
 	return resp, nil
 }

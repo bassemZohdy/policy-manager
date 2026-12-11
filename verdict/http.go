@@ -114,6 +114,8 @@ func (r *Runtime) decideHandler() http.Handler {
 		apiKey = r.cfg.String(prefix + ".auth.apiKey")
 	}
 	decideOn := r.cfg.Bool(prefix + ".endpoints.decide")
+	batchOn := r.cfg.Bool(prefix + ".endpoints.batch")
+	maxItems := int(r.cfg.Int("limits.maxBatchItems"))
 	maxBytes := r.cfg.Int(prefix + ".maxRequestBytes")
 	timeout := r.cfg.Duration(prefix + ".requestTimeout")
 	fail := func(w http.ResponseWriter, code, msg string) {
@@ -122,12 +124,21 @@ func (r *Runtime) decideHandler() http.Handler {
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/v1/decide" {
+		batch := false
+		switch req.URL.Path {
+		case "/v1/decide":
+			if !decideOn {
+				fail(w, codeEndpointDisabled, "the decide endpoint is switched off on this interface")
+				return
+			}
+		case "/v1/decide/batch":
+			if !batchOn {
+				fail(w, codeEndpointDisabled, "the batch endpoint is switched off on this interface")
+				return
+			}
+			batch = true
+		default:
 			fail(w, codeNotFound, "no such route")
-			return
-		}
-		if !decideOn {
-			fail(w, codeEndpointDisabled, "the decide endpoint is switched off on this interface")
 			return
 		}
 		if req.Method != http.MethodPost {
@@ -152,6 +163,33 @@ func (r *Runtime) decideHandler() http.Handler {
 				return
 			}
 			fail(w, service.MalformedRequest, "the request body could not be read")
+			return
+		}
+		if batch {
+			type result struct {
+				results []service.BatchResult
+				err     *service.Error
+			}
+			res, ok := withTimeout(req.Context(), timeout, func() result {
+				results, perr := r.decideBatch(InterfaceHTTP, caller, func() ([]any, *service.Error) { return service.ParseBatch(body, maxItems) })
+				return result{results, perr}
+			})
+			switch {
+			case !ok:
+				fail(w, codeTimeout, "the batch did not finish within the request timeout")
+			case res.err != nil:
+				writeError(w, res.err)
+			default:
+				out := make([]map[string]any, len(res.results))
+				for i, br := range res.results {
+					if br.Err != nil {
+						out[i] = map[string]any{"error": br.Err}
+					} else {
+						out[i] = map[string]any{"output": br.Output}
+					}
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"results": out})
+			}
 			return
 		}
 		type result struct {

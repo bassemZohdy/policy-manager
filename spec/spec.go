@@ -31,6 +31,9 @@ const (
 	OutputSchema   = "output.schema.json"
 	RequestSchema  = "decide-request.schema.json"
 	ErrorSchema    = "error.schema.json"
+	// The batch envelope (FR-4.6).
+	BatchRequestSchema  = "decide-batch-request.schema.json"
+	BatchResponseSchema = "decide-batch-response.schema.json"
 	VectorSchema   = "conformance/vector.schema.json"
 	LanguageSchema = "conformance/language-vector.schema.json"
 )

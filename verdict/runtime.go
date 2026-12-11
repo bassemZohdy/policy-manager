@@ -57,6 +57,8 @@ type Runtime struct {
 	now     func() time.Time
 
 	loadOptions  bundle.LoadOptions
+	bundleFile   string // sync.bundleFile: the bundle to start from, "" for none
+	saveBundle   bool   // sync.saveBundle: keep bundleFile up to date
 	syncInterval time.Duration
 	syncTimeout  time.Duration
 	sync         syncState
@@ -111,8 +113,9 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		}
 		r.engines = reg
 	}
+	r.bundleFile, r.saveBundle = cfg.String("sync.bundleFile"), cfg.Bool("sync.saveBundle")
 	r.source = opts.Source
-	if r.source == nil {
+	if r.source == nil && cfg.String("sync.url") != "" {
 		r.source = &HTTPSource{
 			URL: cfg.String("sync.url"), APIKey: cfg.String("sync.apiKey"), MaxBytes: cfg.Int("limits.maxBundleBytes"),
 			Client: &http.Client{Timeout: r.syncTimeout},
@@ -169,6 +172,10 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 	r.log.Info("effective configuration", "config", r.cfg.Masked())
 	for _, w := range r.cfg.Warnings() {
 		r.log.Warn(w)
+	}
+	// The local bundle, if any, is active before the first port opens.
+	if err := r.loadBundleFile(); err != nil {
+		return err
 	}
 	bind := func(name, prefix string) (net.Listener, error) {
 		l, err := net.Listen("tcp", r.cfg.String(prefix+".listen"))
@@ -297,6 +304,34 @@ func (r *Runtime) decide(iface, caller string, request func() (service.Request, 
 	r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", out.Trace.Policy, "status", out.Status))
 	r.dlog.log(iface, caller, req.Input, out, took, r.now())
 	return out, nil
+}
+
+// decideBatch is the path every batch takes. Each entry is counted and
+// logged as the decision or the error it is, exactly as a single request
+// would be, so a batch never hides what was decided.
+func (r *Runtime) decideBatch(iface, caller string, parse func() ([]any, *service.Error)) ([]service.BatchResult, *service.Error) {
+	start := time.Now()
+	items, perr := parse()
+	var results []service.BatchResult
+	if perr != nil {
+		r.requestError(iface, perr.Code)
+		return nil, perr
+	}
+	results = r.svc.DecideBatch(items)
+	took := time.Since(start)
+	r.metrics.inc("verdict_batches_total", labels("interface", iface))
+	each := took / time.Duration(len(results))
+	now := r.now()
+	for _, br := range results {
+		r.metrics.observe("verdict_decision_duration_seconds", labels("interface", iface), each.Seconds())
+		if br.Err != nil {
+			r.requestError(iface, br.Err.Code)
+			continue
+		}
+		r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", br.Output.Trace.Policy, "status", br.Output.Status))
+		r.dlog.log(iface, caller, br.Request.Input, br.Output, each, now)
+	}
+	return results, nil
 }
 
 func (r *Runtime) requestError(iface, code string) {

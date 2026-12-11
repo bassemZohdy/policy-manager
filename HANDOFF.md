@@ -16,6 +16,11 @@ Snapshot: 2026-12-11.
 - The nine Phase 1 exit criteria are each covered by an automated test or, for
   the benchmark, by `bench/BASELINE.md`.
 
+- Phase 2 (FEAT-005) is decomposed into eleven tasks in `TODO.md`. Done so
+  far: FEAT-005.1, Verdict starting from a local bundle file
+  (`verdict.sync.bundleFile`, `verdict.sync.saveBundle`) and batch decide over
+  HTTP and gRPC (off by default, `...endpoints.batch`).
+
 ## Not verified
 
 - **Container images and the Compose quickstart have never been built or
@@ -84,5 +89,6 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005 (Phase 2) is the next item: decompose it from
-`docs/plans/FEAT-005-phase-2-production-core.md` into tasks in `TODO.md`.
+FEAT-005.2 (the remaining combinators) is the next task in `TODO.md`. FEAT-005.6
+(signed bundles) and FEAT-005.7 (OIDC, mTLS, JWT) each start with a decision
+the owner should see: the signing scheme needs its own ADR.

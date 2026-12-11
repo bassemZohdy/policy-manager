@@ -18,15 +18,22 @@
           "description": "Where Verdict pulls bundles from (FR-3.2).",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "url"
-          ],
           "properties": {
             "url": {
-              "description": "URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest.",
+              "description": "URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest. Required unless bundleFile is set; empty means Verdict never contacts a bundle endpoint and serves only the bundle file.",
               "type": "string",
-              "pattern": "^https?://[^\\s]+$",
-              "x-required": true
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "bundleFile": {
+              "description": "Path of a bundle file to start from (FR-3.5). Verdict loads it at startup, before the first poll, so it can answer while the bundle endpoint is unreachable or when there is none. The file goes through the same checks as a downloaded bundle. With a url, a missing or invalid file is logged and Verdict waits for the first poll; without a url it stops startup.",
+              "type": "string",
+              "default": ""
+            },
+            "saveBundle": {
+              "description": "Write every bundle activated from the bundle endpoint to bundleFile, so the next start has the last good bundle even if the endpoint is down. Needs bundleFile and url, and a location Verdict can write to.",
+              "type": "boolean",
+              "default": false
             },
             "interval": {
               "description": "Time between two polls.",
@@ -95,6 +102,13 @@
               "type": "integer",
               "minimum": 1024,
               "default": 67108864
+            },
+            "maxBatchItems": {
+              "description": "Largest number of requests in one batch. A larger batch is refused as a malformed request.",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 100
             }
           }
         },
@@ -165,11 +179,9 @@
                       "default": true
                     },
                     "batch": {
-                      "description": "Batch decide (FR-4.6).",
+                      "description": "Serve POST /v1/decide/batch: several requests in one call, each answered as a single decide would (FR-4.6).",
                       "type": "boolean",
-                      "const": false,
-                      "default": false,
-                      "x-phase": 2
+                      "default": false
                     }
                   }
                 },
@@ -235,6 +247,17 @@
                       "const": false,
                       "default": false,
                       "x-phase": 4
+                    }
+                  }
+                },
+                "endpoints": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "batch": {
+                      "description": "Serve the DecideBatch method (FR-4.6, FR-8.11). Unary Decide is always served when the gRPC interface is enabled.",
+                      "type": "boolean",
+                      "default": false
                     }
                   }
                 }

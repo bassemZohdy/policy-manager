@@ -36,6 +36,7 @@ func newMetrics() *metrics {
 			"verdict_decisions_total":                       "Decisions returned, by interface, policy and status.",
 			"verdict_decision_duration_seconds":             "Time to answer a decide request, by interface.",
 			"verdict_request_errors_total":                  "Requests that could not be answered, by interface and error code.",
+			"verdict_batches_total":                         "Batch calls answered, by interface. Their entries are counted as decisions or request errors.",
 			"verdict_bundle_sync_total":                     "Bundle polls, by result: updated, unchanged, none, failed or rejected.",
 			"verdict_bundle_info":                           "The active bundle; the value is always 1.",
 			"verdict_bundle_policies":                       "Policy versions in the active bundle.",

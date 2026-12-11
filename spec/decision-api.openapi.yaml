@@ -182,6 +182,87 @@ paths:
                   value: { error: { code: NO_BUNDLE, message: "no bundle is loaded" } }
         '504':
           $ref: '#/components/responses/Timeout'
+  /v1/decide/batch:
+    post:
+      tags: [decision]
+      operationId: decideBatch
+      summary: Evaluate several requests in one call
+      description: |
+        Answers every entry of `requests` exactly as `POST /v1/decide` would,
+        in the same order, against one bundle: the bundle active when the
+        batch arrives (FR-4.6, NFR-5). An entry that cannot be answered gets
+        an `error` in its own result and does not affect the others.
+
+        The call itself fails only for what concerns the whole call: a body
+        that is not the envelope below, more entries than the runtime allows
+        (`MALFORMED_REQUEST`), a body over the size limit, or missing
+        authentication. Without a bundle the call still answers, and every
+        well-formed entry gets `NO_BUNDLE`. The endpoint is off by default
+        (`verdict.interfaces.http.endpoints.batch`).
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: 'decide-batch-request.schema.json'
+            examples:
+              two:
+                summary: Two requests, the second for a policy that is not loaded
+                value:
+                  requests:
+                    - policy: agent-tool-guardrail
+                      input: { tool: send_email, recipientDomain: external.com }
+                    - policy: no-such-policy
+                      input: {}
+      responses:
+        '200':
+          description: One result per request, in order.
+          content:
+            application/json:
+              schema:
+                $ref: 'decide-batch-response.schema.json'
+              examples:
+                two:
+                  value:
+                    results:
+                      - output:
+                          status: FIRED
+                          outcome: DENY
+                          reason: External email is not allowed
+                          obligations: [{ type: log }]
+                          trace:
+                            policy: agent-tool-guardrail
+                            version: 7
+                            bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                            mode: enforce
+                            defaultApplied: false
+                            onIndeterminateApplied: false
+                            evaluated:
+                              - { rule: block-external-email, status: FIRED }
+                      - error: { code: POLICY_NOT_FOUND, message: "policy 'no-such-policy' is not in the loaded bundle" }
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: The batch endpoint is switched off on this listener (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '504':
+          description: The batch did not finish within the request timeout (`TIMEOUT`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
   /healthz:
     servers:
       - url: http://127.0.0.1:9090

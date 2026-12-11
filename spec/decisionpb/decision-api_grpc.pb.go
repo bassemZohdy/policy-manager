@@ -22,7 +22,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.5.1
 // - protoc             v5.29.3
-// source: spec/decision-api.proto
+// source: decision-api.proto
 
 package decisionpb
 
@@ -39,7 +39,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	DecisionService_Decide_FullMethodName = "/policymanager.decision.v1.DecisionService/Decide"
+	DecisionService_Decide_FullMethodName      = "/policymanager.decision.v1.DecisionService/Decide"
+	DecisionService_DecideBatch_FullMethodName = "/policymanager.decision.v1.DecisionService/DecideBatch"
 )
 
 // DecisionServiceClient is the client API for DecisionService service.
@@ -48,6 +49,14 @@ const (
 type DecisionServiceClient interface {
 	// Decide evaluates one policy against one input.
 	Decide(ctx context.Context, in *DecideRequest, opts ...grpc.CallOption) (*DecideResponse, error)
+	// DecideBatch answers every request exactly as Decide would, in order,
+	// against one bundle (FR-4.6, NFR-5). A request that cannot be answered
+	// gets an error in its own result; without a bundle that is NO_BUNDLE for
+	// every well-formed request. The call fails only for what concerns the
+	// whole call: no requests, more than the runtime allows, or missing
+	// authentication. Off by default
+	// (verdict.interfaces.grpc.endpoints.batch); UNIMPLEMENTED when off.
+	DecideBatch(ctx context.Context, in *DecideBatchRequest, opts ...grpc.CallOption) (*DecideBatchResponse, error)
 }
 
 type decisionServiceClient struct {
@@ -68,12 +77,30 @@ func (c *decisionServiceClient) Decide(ctx context.Context, in *DecideRequest, o
 	return out, nil
 }
 
+func (c *decisionServiceClient) DecideBatch(ctx context.Context, in *DecideBatchRequest, opts ...grpc.CallOption) (*DecideBatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DecideBatchResponse)
+	err := c.cc.Invoke(ctx, DecisionService_DecideBatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DecisionServiceServer is the server API for DecisionService service.
 // All implementations must embed UnimplementedDecisionServiceServer
 // for forward compatibility.
 type DecisionServiceServer interface {
 	// Decide evaluates one policy against one input.
 	Decide(context.Context, *DecideRequest) (*DecideResponse, error)
+	// DecideBatch answers every request exactly as Decide would, in order,
+	// against one bundle (FR-4.6, NFR-5). A request that cannot be answered
+	// gets an error in its own result; without a bundle that is NO_BUNDLE for
+	// every well-formed request. The call fails only for what concerns the
+	// whole call: no requests, more than the runtime allows, or missing
+	// authentication. Off by default
+	// (verdict.interfaces.grpc.endpoints.batch); UNIMPLEMENTED when off.
+	DecideBatch(context.Context, *DecideBatchRequest) (*DecideBatchResponse, error)
 	mustEmbedUnimplementedDecisionServiceServer()
 }
 
@@ -86,6 +113,9 @@ type UnimplementedDecisionServiceServer struct{}
 
 func (UnimplementedDecisionServiceServer) Decide(context.Context, *DecideRequest) (*DecideResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Decide not implemented")
+}
+func (UnimplementedDecisionServiceServer) DecideBatch(context.Context, *DecideBatchRequest) (*DecideBatchResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DecideBatch not implemented")
 }
 func (UnimplementedDecisionServiceServer) mustEmbedUnimplementedDecisionServiceServer() {}
 func (UnimplementedDecisionServiceServer) testEmbeddedByValue()                         {}
@@ -126,6 +156,24 @@ func _DecisionService_Decide_Handler(srv interface{}, ctx context.Context, dec f
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DecisionService_DecideBatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DecideBatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DecisionServiceServer).DecideBatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DecisionService_DecideBatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DecisionServiceServer).DecideBatch(ctx, req.(*DecideBatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DecisionService_ServiceDesc is the grpc.ServiceDesc for DecisionService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -137,7 +185,11 @@ var DecisionService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "Decide",
 			Handler:    _DecisionService_Decide_Handler,
 		},
+		{
+			MethodName: "DecideBatch",
+			Handler:    _DecisionService_DecideBatch_Handler,
+		},
 	},
 	Streams:  []grpc.StreamDesc{},
-	Metadata: "spec/decision-api.proto",
+	Metadata: "decision-api.proto",
 }

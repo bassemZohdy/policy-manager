@@ -48,6 +48,7 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `verdict.interfaces.grpc.auth.apiKey` | `PM_VERDICT_INTERFACES_GRPC_AUTH_API_KEY` | string | empty | yes | The static API key. Required when mode is apiKey. |
 | `verdict.interfaces.grpc.auth.mode` | `PM_VERDICT_INTERFACES_GRPC_AUTH_MODE` | `none`, `apiKey` | `none` | no | Authentication mode of this interface. apiKey expects Authorization: Bearer <key>. mtls and jwt arrive in Phase 2. |
 | `verdict.interfaces.grpc.enabled` | `PM_VERDICT_INTERFACES_GRPC_ENABLED` | boolean | `false` | no | Serve the gRPC decision interface. |
+| `verdict.interfaces.grpc.endpoints.batch` | `PM_VERDICT_INTERFACES_GRPC_ENDPOINTS_BATCH` | boolean | `false` | no | Serve the DecideBatch method (FR-4.6, FR-8.11). Unary Decide is always served when the gRPC interface is enabled. |
 | `verdict.interfaces.grpc.listen` | `PM_VERDICT_INTERFACES_GRPC_LISTEN` | string | `127.0.0.1:9000` | no | Listen address as host:port. |
 | `verdict.interfaces.grpc.maxRequestBytes` | `PM_VERDICT_INTERFACES_GRPC_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request message accepted. |
 | `verdict.interfaces.grpc.requestTimeout` | `PM_VERDICT_INTERFACES_GRPC_REQUEST_TIMEOUT` | duration | `2s` | no | Time limit for one request. |
@@ -59,7 +60,7 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `verdict.interfaces.http.auth.apiKey` | `PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY` | string | empty | yes | The static API key. Required when mode is apiKey. |
 | `verdict.interfaces.http.auth.mode` | `PM_VERDICT_INTERFACES_HTTP_AUTH_MODE` | `none`, `apiKey` | `none` | no | Authentication mode of this interface. apiKey expects Authorization: Bearer <key>. mtls and jwt arrive in Phase 2. |
 | `verdict.interfaces.http.enabled` | `PM_VERDICT_INTERFACES_HTTP_ENABLED` | boolean | `true` | no | Serve the HTTP decision interface. |
-| `verdict.interfaces.http.endpoints.batch` | `PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH` | boolean | `false` | no | Batch decide (FR-4.6). Phase 2: the option is reserved and must keep its default. |
+| `verdict.interfaces.http.endpoints.batch` | `PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH` | boolean | `false` | no | Serve POST /v1/decide/batch: several requests in one call, each answered as a single decide would (FR-4.6). |
 | `verdict.interfaces.http.endpoints.decide` | `PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_DECIDE` | boolean | `true` | no | POST /v1/decide. When false the route answers ENDPOINT_DISABLED. |
 | `verdict.interfaces.http.listen` | `PM_VERDICT_INTERFACES_HTTP_LISTEN` | string | `127.0.0.1:8080` | no | Listen address as host:port. |
 | `verdict.interfaces.http.maxRequestBytes` | `PM_VERDICT_INTERFACES_HTTP_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request body accepted. |
@@ -69,15 +70,18 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `verdict.interfaces.http.tls.keyFile` | `PM_VERDICT_INTERFACES_HTTP_TLS_KEY_FILE` | string | empty | no | PEM private key. Required when TLS is enabled. |
 | `verdict.interfaces.management.enabled` | `PM_VERDICT_INTERFACES_MANAGEMENT_ENABLED` | boolean | `true` | no | Serve the operations interface. |
 | `verdict.interfaces.management.listen` | `PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN` | string | `127.0.0.1:9090` | no | Listen address as host:port. |
+| `verdict.limits.maxBatchItems` | `PM_VERDICT_LIMITS_MAX_BATCH_ITEMS` | integer | `100` | no | Largest number of requests in one batch. A larger batch is refused as a malformed request. |
 | `verdict.limits.maxBundleBytes` | `PM_VERDICT_LIMITS_MAX_BUNDLE_BYTES` | integer | `67108864` | no | Largest bundle Verdict downloads. |
 | `verdict.limits.maxRulesPerPolicy` | `PM_VERDICT_LIMITS_MAX_RULES_PER_POLICY` | integer | `1000` | no | A bundle with a larger policy is rejected and the bundle in use stays active. |
 | `verdict.log.format` | `PM_VERDICT_LOG_FORMAT` | `json`, `text` | `json` | no | Log line format. |
 | `verdict.log.level` | `PM_VERDICT_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` | no | Lowest level that is logged. |
 | `verdict.sync.apiKey` | `PM_VERDICT_SYNC_API_KEY` | string | empty | yes | API key sent to the bundle endpoint as a bearer token. Empty sends none. |
+| `verdict.sync.bundleFile` | `PM_VERDICT_SYNC_BUNDLE_FILE` | string | empty | no | Path of a bundle file to start from (FR-3.5). Verdict loads it at startup, before the first poll, so it can answer while the bundle endpoint is unreachable or when there is none. The file goes through the same checks as a downloaded bundle. With a url, a missing or invalid file is logged and Verdict waits for the first poll; without a url it stops startup. |
 | `verdict.sync.interval` | `PM_VERDICT_SYNC_INTERVAL` | duration | `10s` | no | Time between two polls. |
 | `verdict.sync.push.enabled` | `PM_VERDICT_SYNC_PUSH_ENABLED` | boolean | `false` | no | Bundle-change notification over SSE (FR-8.13). Phase 2: the option is reserved and must keep its default. |
+| `verdict.sync.saveBundle` | `PM_VERDICT_SYNC_SAVE_BUNDLE` | boolean | `false` | no | Write every bundle activated from the bundle endpoint to bundleFile, so the next start has the last good bundle even if the endpoint is down. Needs bundleFile and url, and a location Verdict can write to. |
 | `verdict.sync.timeout` | `PM_VERDICT_SYNC_TIMEOUT` | duration | `5s` | no | Timeout of one poll. |
-| `verdict.sync.url` | `PM_VERDICT_SYNC_URL` | string | required | no | URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest. |
+| `verdict.sync.url` | `PM_VERDICT_SYNC_URL` | string | empty | no | URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest. Required unless bundleFile is set; empty means Verdict never contacts a bundle endpoint and serves only the bundle file. |
 
 ## Studio
 

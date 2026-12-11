@@ -82,6 +82,7 @@ func TestValidExamples(t *testing.T) {
 	}{
 		{"examples/verdict.yaml", Verdict, []string{"PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY_FILE=" + keyFile}},
 		{"examples/verdict-sidecar.json", Verdict, nil},
+		{"examples/verdict-offline.yaml", Verdict, nil},
 		{"examples/studio.yaml", Studio, []string{"PM_STUDIO_REGISTRY_DATABASE_URL=postgres://u:p@db:5432/pm", "PM_STUDIO_AUTH_TOKEN_FILE=" + keyFile, "PM_STUDIO_INTERFACES_BUNDLES_API_KEY_FILE=" + keyFile}},
 	}
 	for _, c := range cases {
@@ -105,6 +106,7 @@ func TestInvalidExamples(t *testing.T) {
 		"unknown-flag":                 {Verdict, "unknown option verdict.interfaces.websocket.enabled"},
 		"no-decision-interface":        {Verdict, "no decision interface is enabled"},
 		"missing-sync-url":             {Verdict, "verdict.sync.url is required"},
+		"save-bundle-without-file":     {Verdict, "verdict.sync.saveBundle needs both"},
 		"wrong-type":                   {Verdict, "verdict.interfaces.http.maxRequestBytes: expected an integer"},
 		"bad-duration":                 {Verdict, "verdict.sync.interval"},
 		"later-phase-feature":          {Verdict, "not available in this build (planned for Phase 2)"},

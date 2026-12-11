@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -135,6 +137,9 @@ type syncState struct {
 // use untouched (last-known-good, NFR-3, NFR-5). It returns the result
 // label used in metrics: updated, unchanged, none, failed or rejected.
 func (r *Runtime) SyncOnce(ctx context.Context) (string, error) {
+	if r.source == nil {
+		return "none", nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, r.syncTimeout)
 	defer cancel()
 	r.sync.mu.Lock()
@@ -180,15 +185,32 @@ func (r *Runtime) syncOnce(ctx context.Context, etag string) (string, error) {
 	if f.Hash != "" && f.Hash != hash {
 		return "rejected", fmt.Errorf("the bundle does not match its announced hash: announced %s, received %s", f.Hash, hash)
 	}
-	loaded, err := bundle.Load(f.Raw, r.engines, r.loadOptions)
-	if err != nil {
+	if err := r.activate(f.Raw, f.ETag, "endpoint"); err != nil {
 		return "rejected", err
+	}
+	if r.saveBundle {
+		// The bundle is already active; failing to keep a copy only
+		// affects the next start, so it is reported and not fatal.
+		if err := writeFileAtomic(r.bundleFile, f.Raw); err != nil {
+			r.log.Warn("the active bundle could not be saved for the next start", "file", r.bundleFile, "error", err.Error())
+		}
+	}
+	return "updated", nil
+}
+
+// activate checks a bundle completely and, only if everything is right,
+// makes it the active bundle in one step. origin says where it came from
+// (endpoint or file) for the log.
+func (r *Runtime) activate(raw []byte, etag, origin string) error {
+	loaded, err := bundle.Load(raw, r.engines, r.loadOptions)
+	if err != nil {
+		return err
 	}
 	prev := r.svc.Swap(loaded)
 	r.sync.mu.Lock()
-	r.sync.etag = f.ETag
+	r.sync.etag = etag
 	if r.sync.etag == "" {
-		r.sync.etag = `"` + hash + `"`
+		r.sync.etag = `"` + bundle.Hash(raw) + `"`
 	}
 	r.sync.mu.Unlock()
 	r.metrics.setOnly("verdict_bundle_info", labels("hash", loaded.Hash, "environment", loaded.Environment), 1)
@@ -199,12 +221,80 @@ func (r *Runtime) syncOnce(ctx context.Context, etag string) (string, error) {
 	if prev != nil {
 		from = prev.Hash
 	}
-	r.log.Info("bundle activated", "bundle", loaded.Hash, "previous", from, "policies", loaded.Count(), "environment", loaded.Environment)
-	return "updated", nil
+	r.log.Info("bundle activated", "bundle", loaded.Hash, "previous", from, "policies", loaded.Count(), "environment", loaded.Environment, "origin", origin)
+	return nil
+}
+
+// loadBundleFile starts from the local bundle file (FR-3.5). The file goes
+// through the same checks as a downloaded bundle. It returns an error only
+// when Verdict has no bundle endpoint to fall back on; otherwise a missing
+// or invalid file is logged and the first poll decides.
+func (r *Runtime) loadBundleFile() error {
+	if r.bundleFile == "" {
+		return nil
+	}
+	raw, err := readFileLimited(r.bundleFile, r.loadOptions.MaxBytes)
+	if err == nil {
+		err = r.activate(raw, "", "file")
+	}
+	if err == nil {
+		return nil
+	}
+	if r.source == nil {
+		return fmt.Errorf("sync.bundleFile: %w (and no sync.url is set to get a bundle from)", err)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		r.log.Info("no bundle file yet; waiting for the bundle endpoint", "file", r.bundleFile)
+	} else {
+		r.log.Warn("the bundle file was not loaded; waiting for the bundle endpoint", "file", r.bundleFile, "error", err.Error())
+	}
+	return nil
+}
+
+func readFileLimited(name string, max int64) ([]byte, error) {
+	f, err := os.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if max <= 0 {
+		max = 64 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > max {
+		return nil, fmt.Errorf("%s is larger than the limit of %d bytes", name, max)
+	}
+	return raw, nil
+}
+
+// writeFileAtomic replaces name with data so that a reader, or a crash,
+// never sees a partly written bundle.
+func writeFileAtomic(name string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(name), ".bundle-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Sync()
+	}
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), name)
 }
 
 func (r *Runtime) syncLoop(ctx context.Context) {
 	defer close(r.syncDone)
+	if r.source == nil {
+		return // file only: there is no endpoint to poll
+	}
 	t := time.NewTicker(r.syncInterval)
 	defer t.Stop()
 	for {

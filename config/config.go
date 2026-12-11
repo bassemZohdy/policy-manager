@@ -690,8 +690,16 @@ func (c *Config) crossChecks() []string {
 				listen("interfaces." + i + ".listen")
 			}
 		}
-		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") {
-			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide is false and verdict.interfaces.grpc is off")
+		url, file := c.String("sync.url"), c.String("sync.bundleFile")
+		if url == "" && file == "" {
+			o := c.options[Verdict+".sync.url"]
+			problems = append(problems, fmt.Sprintf("verdict.sync.url is required unless verdict.sync.bundleFile names a bundle to start from: set it in the config file, with %s or with %s", o.Env(), o.Flag()))
+		}
+		if c.Bool("sync.saveBundle") && (url == "" || file == "") {
+			problems = append(problems, "verdict.sync.saveBundle needs both verdict.sync.url (where bundles come from) and verdict.sync.bundleFile (where to write them)")
+		}
+		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") && !c.Bool("interfaces.http.endpoints.batch") {
+			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide and .batch are false and verdict.interfaces.grpc is off")
 		}
 	case Studio:
 		listen("interfaces.listen")
