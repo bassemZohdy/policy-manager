@@ -31,6 +31,8 @@ Decomposed 2026-12-11 into FEAT-007.1 to FEAT-007.7 in `TODO.md`:
 
 DMN is reached as a decision service over HTTP, like OPA. No DMN engine is built in.
 
+Done 2026-12-11. The exit scenario is `e2e/phase4_test.go`.
+
 ## Out of scope
 
 New condition languages (ADR-009 decided CEL; alternatives stay behind the engine registry). Promotion workflows (Phase 3).

@@ -4,10 +4,9 @@ Snapshot: 2026-12-11.
 
 ## Status
 
-- **Phases 0 to 3 are complete** and recorded in `CHANGELOG.md`
-  (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005, FEAT-006).
-  **Phase 4 (FEAT-007) is next** in `TODO.md`. Phase 5 (FEAT-008) waits
-  to be decomposed from its plan in `docs/plans/`.
+- **Phases 0 to 4 are complete** and recorded in `CHANGELOG.md`
+  (TASK-001 to TASK-003, TASK-009, FEAT-004 to FEAT-007).
+  **Phase 5 (FEAT-008) is next** in `TODO.md`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
   web UI (`studio-ui/`, built into the Studio binary), the Compose quickstart
@@ -395,4 +394,8 @@ both. `service.Permits` and `service.Verdict` are the yes/no rule, moved
 from `verdict` so both use it. `embedded/embedded_test.go` runs the
 policy vectors through the public API; `docs/embedding.md` is the guide.
 
-Next in the backlog: FEAT-007.7 (Phase 4 exit scenario).
+FEAT-007.7 is done and closes Phase 4: `e2e/phase4_test.go` runs the exit
+scenario with an agent that is an HTTP service of the test, named in an
+evaluators file that Studio and Verdict both read. Reading stored
+decisions needs the permission `audit`, which the reviewer role has and
+the author role does not.
