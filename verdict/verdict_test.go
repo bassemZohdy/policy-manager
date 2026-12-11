@@ -27,6 +27,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/conformance"
 	"github.com/bassemZohdy/policy-manager/core/registry"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 	"github.com/bassemZohdy/policy-manager/spec"
 	pb "github.com/bassemZohdy/policy-manager/spec/decisionpb"
 )
@@ -1162,5 +1163,99 @@ func TestRedactedFieldsNeverReachASink(t *testing.T) {
 				t.Errorf("free-text detail of the trace is hidden when a policy redacts: %s", line)
 			}
 		}
+	}
+}
+
+// ADR-018 for the bundle file: a saved bundle keeps its signature, a start
+// from the file verifies it, and a file nobody signed, or changed after it
+// was signed, is refused.
+func TestSignedBundleFile(t *testing.T) {
+	private, public, err := sign.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, _ := sign.ParsePrivateKey(private)
+	v1 := buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 1))
+	v2 := buildBundle(t, examplePolicy(t, "guardrail-agent-tool.yaml", 2))
+	file := filepath.Join(t.TempDir(), "bundle.tar.gz")
+	trust := "PM_VERDICT_SYNC_TRUSTED_KEYS=" + public
+	build := func(src BundleSource, env ...string) (*Runtime, error) {
+		base := []string{"PM_VERDICT_INTERFACES_HTTP_LISTEN=127.0.0.1:0", "PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN=127.0.0.1:0", "PM_VERDICT_SYNC_INTERVAL=1h", "PM_VERDICT_SYNC_BUNDLE_FILE=" + file}
+		cfg, err := config.Load(config.Verdict, config.Source{Env: append(base, env...)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rt, err := New(cfg, Options{Source: src, Decisions: Discard{}, Log: io.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rt.Start(context.Background()); err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			rt.Shutdown(ctx)
+		})
+		return rt, nil
+	}
+	version := func(rt *Runtime) any {
+		s, out, _ := httpDo(t, "POST", "http://"+rt.Addr(InterfaceHTTP)+"/v1/decide", "", map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "search"}})
+		if s != 200 {
+			return fmt.Sprintf("status %d %s", s, errCode(out))
+		}
+		return out["trace"].(map[string]any)["version"]
+	}
+	write := func(name string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(name, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A file without a signature is an unsigned bundle.
+	write(file, v1)
+	if _, err := build(nil, trust); err == nil || !strings.Contains(err.Error(), "not signed") {
+		t.Errorf("an unsigned file: %v", err)
+	}
+	// The same file is fine for a runtime that checks no signatures.
+	if rt, err := build(nil); err != nil || version(rt) != float64(1) {
+		t.Errorf("no trusted keys: %v", err)
+	}
+	// With its signature it starts.
+	write(file+sign.FileSuffix, []byte(signer.Sign(v1)+"\n"))
+	if rt, err := build(nil, trust); err != nil || version(rt) != float64(1) {
+		t.Errorf("a signed file: %v", err)
+	}
+	// A file changed after it was signed is refused.
+	write(file, v2)
+	if _, err := build(nil, trust); err == nil || !strings.Contains(err.Error(), "does not match") {
+		t.Errorf("a file that is not the one that was signed: %v", err)
+	}
+	write(file, v1)
+
+	// From the endpoint: an unsigned bundle is rejected and the bundle from the file stays.
+	src := &MemorySource{}
+	src.Set(v2)
+	rt, err := build(src, trust, "PM_VERDICT_SYNC_SAVE_BUNDLE=true", "PM_VERDICT_SYNC_URL=http://unused.invalid/v1/bundles/latest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := rt.SyncOnce(context.Background()); result != "rejected" || err == nil || version(rt) != float64(1) {
+		t.Errorf("an unsigned bundle from the endpoint: %s %v, serving version %v", result, err, version(rt))
+	}
+	if _, body := mgmtRaw(t, rt, "/metrics"); !strings.Contains(body, `verdict_bundle_sync_total{result="rejected"}`) {
+		t.Error("the rejection must be counted")
+	}
+	if saved, _ := os.ReadFile(file); !bytes.Equal(saved, v1) {
+		t.Error("a rejected bundle must not be saved")
+	}
+	// Signed, it is taken, and saved with its signature for the next start.
+	src.SetSigned(v2, signer.Sign(v2))
+	if result, err := rt.SyncOnce(context.Background()); result != "updated" || err != nil || version(rt) != float64(2) {
+		t.Fatalf("a signed bundle from the endpoint: %s %v", result, err)
+	}
+	if again, err := build(nil, trust); err != nil || version(again) != float64(2) {
+		t.Errorf("the next start verifies the saved bundle with the saved signature: %v", err)
 	}
 }

@@ -42,7 +42,15 @@ Snapshot: 2026-12-11.
   FEAT-005.7 brings named identities, the actor of every audit entry is
   `api-token` (or `anonymous` without authentication), so the log says what
   and when but cannot tell two people apart. Redaction is part of the policy
-  document, not of Verdict's configuration; that is a choice to confirm.
+  document, not of Verdict's configuration; that is a choice to confirm. FEAT-005.6,
+  signed bundles: Studio signs each bundle it serves with an Ed25519 key
+  (`studio.signing.privateKey`), Verdict accepts only bundles signed by a key
+  in `verdict.sync.trustedKeys`, and `pm keygen` makes the pair
+  (`deploy/README.md`, "Signed bundles"). To know: verification is opt-in, an
+  empty key list accepts unsigned bundles and the startup log says so; a
+  signature covers the bundle hash only, so an attacker who can answer for
+  Studio can replay an older signed bundle (no rollback protection); and the
+  Compose quickstart stays unsigned.
 
 ## Not verified
 
@@ -59,6 +67,9 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-018 (D14), bundle signing**, is Proposed. Open in it: whether
+  verification should become mandatory outside development (FEAT-005.11
+  revisits this), and whether rollback protection is needed.
 - **ADR-017 (D13)** is reviewed and still Proposed. The review corrected two
   things: Cedar is an evaluator leaf for Phase 4, not a condition language;
   and the two conditions for a second runtime are alternatives. Accepting the
@@ -112,6 +123,7 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.6 (signed bundles) is the next task and starts with an ADR in `TODO.md`. FEAT-005.6
-(signed bundles) and FEAT-005.7 (OIDC, mTLS, JWT) each start with a decision
-the owner should see: the signing scheme needs its own ADR.
+FEAT-005.7 (authentication) is the next task. It starts with a decision the
+owner should see: how roles map to endpoints for Studio under OIDC, and which
+claims the decision interfaces require of a JWT. It also gives audit entries a
+named actor in place of `api-token`.

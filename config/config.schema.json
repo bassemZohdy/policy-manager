@@ -51,6 +51,11 @@
               "default": "",
               "x-secret": true
             },
+            "trustedKeys": {
+              "description": "Public keys whose bundle signatures Verdict accepts (FR-3.3, ADR-018), separated by commas or white space, each as ed25519:<base64 of the 32-byte key>. When the list is not empty, a bundle from the endpoint or from bundleFile is accepted only with a valid signature by one of these keys; anything else is rejected and the active bundle stays. Empty accepts unsigned bundles, and the startup log says so. List two keys while rotating.",
+              "type": "string",
+              "default": ""
+            },
             "push": {
               "type": "object",
               "additionalProperties": false,
@@ -325,6 +330,19 @@
       "properties": {
         "log": {
           "$ref": "#/$defs/log"
+        },
+        "signing": {
+          "description": "Bundle signing (FR-3.3, ADR-018).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "privateKey": {
+              "description": "Ed25519 private key in PKCS#8 PEM. When set, the bundle endpoint signs every bundle it serves and sends the signature in the X-Bundle-Signature header. Normally given as a file through PM_STUDIO_SIGNING_PRIVATE_KEY_FILE. Empty serves unsigned bundles. The startup log shows the matching public key, which is what verdict.sync.trustedKeys takes.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            }
+          }
         },
         "registry": {
           "description": "The Registry store port (ADR-012, ADR-015).",

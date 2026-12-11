@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bassemZohdy/policy-manager/core/bundle"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 )
 
 // BundleSource is the port bundles arrive through (ADR-005, ADR-015). The
@@ -32,6 +33,7 @@ type Fetched struct {
 	Raw       []byte
 	ETag      string
 	Hash      string // the hash the source announces, or empty
+	Signature string // the detached signature of Raw (ADR-018), or empty
 }
 
 // ErrNoBundle means the source has no bundle yet.
@@ -76,7 +78,7 @@ func (s *HTTPSource) Fetch(ctx context.Context, etag string) (Fetched, error) {
 		if int64(len(raw)) > s.MaxBytes {
 			return Fetched{}, &rejected{fmt.Errorf("the bundle is larger than the limit of %d bytes", s.MaxBytes)}
 		}
-		return Fetched{Raw: raw, ETag: resp.Header.Get("ETag"), Hash: resp.Header.Get("X-Bundle-Hash")}, nil
+		return Fetched{Raw: raw, ETag: resp.Header.Get("ETag"), Hash: resp.Header.Get("X-Bundle-Hash"), Signature: resp.Header.Get(sign.Header)}, nil
 	case http.StatusNotFound:
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if strings.Contains(string(body), "ENDPOINT_DISABLED") {
@@ -94,11 +96,19 @@ func (s *HTTPSource) Fetch(ctx context.Context, etag string) (Fetched, error) {
 type MemorySource struct {
 	mu  sync.Mutex
 	raw []byte
+	sig string
 	err error
 }
 
+// SetSigned makes raw the current bundle, served with a signature.
+func (m *MemorySource) SetSigned(raw []byte, signature string) {
+	m.mu.Lock()
+	m.raw, m.sig, m.err = raw, signature, nil
+	m.mu.Unlock()
+}
+
 // Set makes raw the current bundle. nil means nothing is published.
-func (m *MemorySource) Set(raw []byte) { m.mu.Lock(); m.raw, m.err = raw, nil; m.mu.Unlock() }
+func (m *MemorySource) Set(raw []byte) { m.SetSigned(raw, "") }
 
 // Fail makes every Fetch return err until the next Set or Fail(nil).
 func (m *MemorySource) Fail(err error) { m.mu.Lock(); m.err = err; m.mu.Unlock() }
@@ -116,7 +126,7 @@ func (m *MemorySource) Fetch(_ context.Context, etag string) (Fetched, error) {
 	if tag == etag {
 		return Fetched{Unchanged: true}, nil
 	}
-	return Fetched{Raw: m.raw, ETag: tag}, nil
+	return Fetched{Raw: m.raw, ETag: tag, Signature: m.sig}, nil
 }
 
 // rejected marks a bundle that arrived but was refused.
@@ -185,13 +195,22 @@ func (r *Runtime) syncOnce(ctx context.Context, etag string) (string, error) {
 	if f.Hash != "" && f.Hash != hash {
 		return "rejected", fmt.Errorf("the bundle does not match its announced hash: announced %s, received %s", f.Hash, hash)
 	}
-	if err := r.activate(f.Raw, f.ETag, "endpoint"); err != nil {
+	if err := r.activate(f.Raw, f.Signature, f.ETag, "endpoint"); err != nil {
 		return "rejected", err
 	}
 	if r.saveBundle {
 		// The bundle is already active; failing to keep a copy only
 		// affects the next start, so it is reported and not fatal.
-		if err := writeFileAtomic(r.bundleFile, f.Raw); err != nil {
+		// The signature is written first: a bundle file without its
+		// signature would be refused at the next start.
+		err := error(nil)
+		if f.Signature != "" {
+			err = writeFileAtomic(r.bundleFile+sign.FileSuffix, []byte(f.Signature+"\n"))
+		}
+		if err == nil {
+			err = writeFileAtomic(r.bundleFile, f.Raw)
+		}
+		if err != nil {
 			r.log.Warn("the active bundle could not be saved for the next start", "file", r.bundleFile, "error", err.Error())
 		}
 	}
@@ -201,7 +220,14 @@ func (r *Runtime) syncOnce(ctx context.Context, etag string) (string, error) {
 // activate checks a bundle completely and, only if everything is right,
 // makes it the active bundle in one step. origin says where it came from
 // (endpoint or file) for the log.
-func (r *Runtime) activate(raw []byte, etag, origin string) error {
+func (r *Runtime) activate(raw []byte, signature, etag, origin string) error {
+	// The signature is checked before the archive is opened, so bytes that
+	// nobody vouched for are never parsed (ADR-018).
+	if r.verifier != nil {
+		if err := r.verifier.Verify(raw, signature); err != nil {
+			return err
+		}
+	}
 	loaded, err := bundle.Load(raw, r.engines, r.loadOptions)
 	if err != nil {
 		return err
@@ -235,7 +261,19 @@ func (r *Runtime) loadBundleFile() error {
 	}
 	raw, err := readFileLimited(r.bundleFile, r.loadOptions.MaxBytes)
 	if err == nil {
-		err = r.activate(raw, "", "file")
+		signature := ""
+		if r.verifier != nil {
+			// A missing signature file is an unsigned bundle, which the
+			// verifier refuses with a message that says so.
+			if sig, serr := readFileLimited(r.bundleFile+sign.FileSuffix, 4096); serr == nil {
+				signature = string(sig)
+			} else if !errors.Is(serr, os.ErrNotExist) {
+				err = serr
+			}
+		}
+		if err == nil {
+			err = r.activate(raw, signature, "", "file")
+		}
 	}
 	if err == nil {
 		return nil

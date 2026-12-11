@@ -735,6 +735,15 @@ paths:
               description: The bundle hash without quotes.
               required: true
               schema: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+            X-Bundle-Signature:
+              description: |
+                Present when Studio has a signing key (ADR-018). A detached
+                Ed25519 signature over the bytes `pm-bundle-v1:` followed by
+                the bundle hash, as `ed25519:<key id>:<base64 signature>`.
+                The key id is the first 16 hex characters of the SHA-256 of
+                the public key.
+              required: false
+              schema: { type: string, pattern: '^ed25519:[0-9a-f]{16}:[A-Za-z0-9+/]{86}==$' }
           content:
             application/vnd.policy-manager.bundle+gzip:
               schema: { type: string, contentEncoding: binary }

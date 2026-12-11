@@ -128,6 +128,33 @@ change `PM_DEV_BIND_ADDRESS` or run this anywhere other people can reach, set
 your own password, token and keys, and note that this file serves plain HTTP
 and that Verdict's health and metrics port has no authentication.
 
+## Signed bundles
+
+The quickstart serves unsigned bundles. To have Verdict accept only bundles
+your Studio signed ([ADR-018](../docs/adr/018-bundle-signing.md)):
+
+1. Make a key pair. The private key goes to the file; the public key is
+   printed.
+
+   ```bash
+   go run ./cli/cmd/pm keygen --out studio-signing.pem
+   ```
+
+2. Give Studio the private key as a file:
+   `PM_STUDIO_SIGNING_PRIVATE_KEY_FILE=/path/to/studio-signing.pem`.
+3. Give every Verdict the printed public key:
+   `PM_VERDICT_SYNC_TRUSTED_KEYS=ed25519:...`.
+
+Both components say in their startup log whether signing and verification are
+on. With a trusted key set, Verdict rejects an unsigned or wrongly signed
+bundle and keeps deciding with the one it has; the rejection is logged and
+counted as a `rejected` sync in the metrics. A bundle loaded from a file needs its
+signature next to it, in `<bundle file>.sig`.
+
+To rotate, list the old and the new public key in
+`PM_VERDICT_SYNC_TRUSTED_KEYS`, switch Studio to the new private key, then
+remove the old public key.
+
 ## Without Docker
 
 The same demo runs from source with Go installed. Start Studio

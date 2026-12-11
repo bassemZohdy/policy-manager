@@ -16,6 +16,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core/engine"
 	"github.com/bassemZohdy/policy-manager/core/registry"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 )
 
 // Options are the ports of Studio (ADR-015). Zero values select the real
@@ -30,14 +31,15 @@ type Options struct {
 
 // Runtime is one Studio instance.
 type Runtime struct {
-	cfg      *config.Config
-	svc      *Service
-	log      *slog.Logger
-	handler  http.Handler
-	srv      *http.Server
-	listener net.Listener
-	serveErr chan error
-	ownStore bool
+	signingKey string // the public key bundles are signed with, or empty
+	cfg        *config.Config
+	svc        *Service
+	log        *slog.Logger
+	handler    http.Handler
+	srv        *http.Server
+	listener   net.Listener
+	serveErr   chan error
+	ownStore   bool
 }
 
 // New builds Studio from a validated configuration: it opens the Registry
@@ -95,8 +97,17 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if cfg.String("auth.mode") == "token" {
 		token = cfg.String("auth.token")
 	}
+	var signer *sign.Signer
+	if key := cfg.String("signing.privateKey"); key != "" {
+		var err error
+		if signer, err = sign.ParsePrivateKey(key); err != nil {
+			return nil, fmt.Errorf("signing.privateKey: %w", err)
+		}
+		r.signingKey = sign.PublicKeyText(signer.Public())
+	}
 	r.handler = Handler(r.svc, HandlerOptions{
-		API: cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
+		Signer: signer,
+		API:    cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
 		Token: token, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
 	})
 	return r, nil
@@ -119,6 +130,11 @@ func (r *Runtime) Addr() string {
 // Start binds the listener and serves.
 func (r *Runtime) Start() error {
 	r.log.Info("effective configuration", "config", r.cfg.Masked())
+	if r.signingKey != "" {
+		r.log.Info("bundles are signed; give this public key to verdict.sync.trustedKeys", "publicKey", r.signingKey)
+	} else {
+		r.log.Warn("bundles are served unsigned; set signing.privateKey so runtimes can verify them (FR-3.3)")
+	}
 	for _, w := range r.cfg.Warnings() {
 		r.log.Warn(w)
 	}

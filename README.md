@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -296,7 +296,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 |---|---|---|
 | FR-3.1 | Publishing compiles the active policies of an environment into an immutable, content-addressed bundle. | 1 |
 | FR-3.2 | Verdict polls for the latest bundle with conditional requests, validates it, swaps it atomically and keeps the last-known-good bundle. | 1 |
-| FR-3.3 | Bundles are signed and Verdict verifies signatures. | 2 |
+| FR-3.3 | Bundles are signed and Verdict verifies signatures. An unsigned or wrongly signed bundle is rejected and the active bundle stays ([ADR-018](docs/adr/018-bundle-signing.md)). | 2 |
 | FR-3.4 | Notification of new bundles over SSE (FR-8.13), with polling as fallback. | 2 |
 | FR-3.5 | Verdict can start from a local bundle file (Studio down at boot, air-gapped). | 2 |
 | FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle. | 3 |
@@ -499,6 +499,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
 | D12 | Interfaces and interface feature flags | Accepted 2026-12-09 and amended: HTTP/JSON reference and optional gRPC unary in Phase 1, gRPC batch and Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE notification Phase 2; externally configured flags and minimal defaults ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
 | D13 | Runtime flavors and performance budget | Proposed, reviewed 2026-12-11 and awaiting the owner's acceptance: one Verdict runtime; Cedar as an evaluator leaf served by cedar-go inside it (Phase 4), for authorization-shaped policies; a second runtime only if the profile of a missed p99 target points at the runtime itself, or a decision-path capability cannot be met inside it. Neither holds as of the first baseline ([ADR-017](docs/adr/017-runtime-flavors-and-performance-budget.md)). |
+| D14 | Bundle signing | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a detached Ed25519 signature over the bundle hash, sent beside the bundle; Studio signs when it serves, Verdict verifies against the public keys it is configured to trust; no rollback protection yet ([ADR-018](docs/adr/018-bundle-signing.md)). |
 
 Where each decision is recorded:
 
@@ -514,6 +515,7 @@ Where each decision is recorded:
 | D11 | ADR-015 |
 | D12 | ADR-016 |
 | D13 | ADR-017 |
+| D14 | ADR-018 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

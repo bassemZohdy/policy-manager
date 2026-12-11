@@ -21,6 +21,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/engine"
 	"github.com/bassemZohdy/policy-manager/core/registry"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 )
 
 // Exit codes. They are part of the interface: CI scripts branch on them.
@@ -44,6 +45,7 @@ Usage:
   pm test     [--json] [--tests FILE] POLICY
   pm diff     [--json] OLD NEW
   pm publish  [--tests FILE] [--studio URL] POLICY
+  pm keygen   --out FILE
   pm version
 
 A policy file is YAML or JSON. The test cases of policy.yaml are read from
@@ -51,6 +53,9 @@ policy.tests.yaml beside it unless --tests names another file.
 
 In diff, OLD and NEW are files, or studio:ID@VERSION and studio:ID@draft to
 read a published version or the draft from Studio.
+
+keygen makes a key pair for signing bundles: the private key is written to
+FILE for Studio, and the public key is printed for Verdict.
 
 Studio is found through --studio or ` + EnvStudioURL + `, and the token is read
 from ` + EnvStudioToken + `.
@@ -85,7 +90,7 @@ func Run(args []string, stdout, stderr io.Writer, env func(string) string) int {
 	}
 	a := &app{out: stdout, err: stderr, env: env, http: &http.Client{Timeout: 30 * time.Second}}
 	commands := map[string]func([]string) error{
-		"validate": a.validate, "test": a.test, "diff": a.diff, "publish": a.publish,
+		"validate": a.validate, "test": a.test, "diff": a.diff, "publish": a.publish, "keygen": a.keygen,
 		"version": func([]string) error { fmt.Fprintln(stdout, "pm", Version); return nil },
 	}
 	cmd, ok := commands[args[0]]
@@ -93,7 +98,7 @@ func Run(args []string, stdout, stderr io.Writer, env func(string) string) int {
 		fmt.Fprintf(stderr, "pm: unknown command %q\n\n%s", args[0], usage)
 		return ExitError
 	}
-	if args[0] != "version" {
+	if args[0] != "version" && args[0] != "keygen" {
 		reg, err := registry.Default()
 		if err != nil {
 			fmt.Fprintf(stderr, "pm: %v\n", err)
@@ -450,6 +455,37 @@ func (a *app) publish(args []string) error {
 		return err
 	}
 	fmt.Fprintf(a.out, "%s: published %s version %d in bundle %s\n", c.file, id, version.Version, version.Bundle)
+	return nil
+}
+
+// keygen makes the key pair of ADR-018. The private key goes to a file
+// that only its owner can read and is never printed.
+func (a *app) keygen(args []string) error {
+	fs := a.flags("keygen")
+	out := fs.String("out", "", "the `file` to write the private key to; it must not exist")
+	if err := fs.Parse(args); err != nil {
+		return usageError{err.Error()}
+	}
+	if *out == "" || fs.NArg() != 0 {
+		return usageError{"name the file for the private key with --out"}
+	}
+	private, public, err := sign.GenerateKey()
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(private); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "Private key written to %s. Give it to Studio: PM_STUDIO_SIGNING_PRIVATE_KEY_FILE=%s\n", *out, *out)
+	fmt.Fprintf(a.out, "Public key, for every Verdict: PM_VERDICT_SYNC_TRUSTED_KEYS=%s\n", public)
 	return nil
 }
 

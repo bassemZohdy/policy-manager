@@ -16,9 +16,9 @@
     - Done when: a failing saved test case blocks a publish, and the CLI validates, tests and diffs a policy file with exit codes usable in CI; `bash .todo/check.sh`
   - [x] **FEAT-005.5** · mid · Auditability: audit log of every Studio change, per-policy redaction in the decision log (FR-2.13, FR-5.3)
     - Done when: every change in the authoring loop has an audit entry with who, what and when, and a redacted field never reaches a decision sink; `bash .todo/check.sh`
-  - [/] **FEAT-005.6** · high · Signed bundles: ADR for the signing scheme, signing in Studio, verification in Verdict (FR-3.3)
+  - [x] **FEAT-005.6** · high · Signed bundles: ADR for the signing scheme, signing in Studio, verification in Verdict (FR-3.3)
     - Done when: Verdict refuses an unsigned or wrongly signed bundle and keeps the one it has; `bash .todo/check.sh`
-  - [ ] **FEAT-005.7** · high · Authentication: OIDC and roles for Studio, mTLS and JWT for the decision interfaces (FR-2.14, FR-8.6)
+  - [/] **FEAT-005.7** · high · Authentication: OIDC and roles for Studio, mTLS and JWT for the decision interfaces (FR-2.14, FR-8.6)
     - Done when: each role can do exactly what its row in the role table allows, verified per endpoint, and both new decision modes pass the interface conformance run; `bash .todo/check.sh`
   - [ ] **FEAT-005.8** · mid · Environments and promotion, bundles per environment, custom profiles in the Registry (FR-2.11, FR-7.7)
     - Done when: a version promoted from dev to prod reaches only Verdicts of that environment, byte for byte the version that was tested; `bash .todo/check.sh`

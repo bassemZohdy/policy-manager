@@ -26,6 +26,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core/engine"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/service"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 )
 
 // Interface names, as they appear in metrics and decision records (FR-8.9).
@@ -47,14 +48,15 @@ type Options struct {
 
 // Runtime is one Verdict instance.
 type Runtime struct {
-	cfg     *config.Config
-	svc     *service.Service
-	engines engine.Resolver
-	source  BundleSource
-	log     *slog.Logger
-	metrics *metrics
-	dlog    *decisionLog
-	now     func() time.Time
+	cfg      *config.Config
+	svc      *service.Service
+	engines  engine.Resolver
+	source   BundleSource
+	log      *slog.Logger
+	metrics  *metrics
+	dlog     *decisionLog
+	verifier *sign.Verifier // nil: bundle signatures are not checked
+	now      func() time.Time
 
 	loadOptions  bundle.LoadOptions
 	bundleFile   string // sync.bundleFile: the bundle to start from, "" for none
@@ -114,6 +116,11 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		r.engines = reg
 	}
 	r.bundleFile, r.saveBundle = cfg.String("sync.bundleFile"), cfg.Bool("sync.saveBundle")
+	verifier, err := sign.ParseTrustedKeys(cfg.String("sync.trustedKeys"))
+	if err != nil {
+		return nil, fmt.Errorf("sync.trustedKeys: %w", err)
+	}
+	r.verifier = verifier
 	r.source = opts.Source
 	if r.source == nil && cfg.String("sync.url") != "" {
 		r.source = &HTTPSource{
@@ -170,6 +177,11 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		}
 	}()
 	r.log.Info("effective configuration", "config", r.cfg.Masked())
+	if r.verifier != nil {
+		r.log.Info("only signed bundles are accepted", "trustedKeyIds", strings.Join(r.verifier.KeyIDs(), ","))
+	} else {
+		r.log.Warn("bundle signatures are not checked; set sync.trustedKeys to accept only signed bundles (FR-3.3)")
+	}
 	for _, w := range r.cfg.Warnings() {
 		r.log.Warn(w)
 	}

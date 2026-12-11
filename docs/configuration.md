@@ -81,6 +81,7 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `verdict.sync.push.enabled` | `PM_VERDICT_SYNC_PUSH_ENABLED` | boolean | `false` | no | Bundle-change notification over SSE (FR-8.13). Phase 2: the option is reserved and must keep its default. |
 | `verdict.sync.saveBundle` | `PM_VERDICT_SYNC_SAVE_BUNDLE` | boolean | `false` | no | Write every bundle activated from the bundle endpoint to bundleFile, so the next start has the last good bundle even if the endpoint is down. Needs bundleFile and url, and a location Verdict can write to. |
 | `verdict.sync.timeout` | `PM_VERDICT_SYNC_TIMEOUT` | duration | `5s` | no | Timeout of one poll. |
+| `verdict.sync.trustedKeys` | `PM_VERDICT_SYNC_TRUSTED_KEYS` | string | empty | no | Public keys whose bundle signatures Verdict accepts (FR-3.3, ADR-018), separated by commas or white space, each as ed25519:<base64 of the 32-byte key>. When the list is not empty, a bundle from the endpoint or from bundleFile is accepted only with a valid signature by one of these keys; anything else is rejected and the active bundle stays. Empty accepts unsigned bundles, and the startup log says so. List two keys while rotating. |
 | `verdict.sync.url` | `PM_VERDICT_SYNC_URL` | string | empty | no | URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest. Required unless bundleFile is set; empty means Verdict never contacts a bundle endpoint and serves only the bundle file. |
 
 ## Studio
@@ -112,6 +113,7 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `studio.registry.databaseUrl` | `PM_STUDIO_REGISTRY_DATABASE_URL` | string | empty | yes | PostgreSQL connection URL. Required when store is postgres. |
 | `studio.registry.maxConnections` | `PM_STUDIO_REGISTRY_MAX_CONNECTIONS` | integer | `10` | no | Size of the database connection pool. |
 | `studio.registry.store` | `PM_STUDIO_REGISTRY_STORE` | `postgres`, `memory` | `postgres` | no | Adapter of the Registry repository. memory keeps nothing across restarts and is for tests and demos. |
+| `studio.signing.privateKey` | `PM_STUDIO_SIGNING_PRIVATE_KEY` | string | empty | yes | Ed25519 private key in PKCS#8 PEM. When set, the bundle endpoint signs every bundle it serves and sends the signature in the X-Bundle-Signature header. Normally given as a file through PM_STUDIO_SIGNING_PRIVATE_KEY_FILE. Empty serves unsigned bundles. The startup log shows the matching public key, which is what verdict.sync.trustedKeys takes. |
 
 ## Purpose profiles
 

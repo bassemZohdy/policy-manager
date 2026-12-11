@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/bassemZohdy/policy-manager/core/sign"
 	"github.com/bassemZohdy/policy-manager/spec"
 )
 
@@ -42,8 +43,9 @@ var httpStatus = func() map[string]int {
 // HandlerOptions are the interface switches and credentials (FR-8.10).
 type HandlerOptions struct {
 	API, UI, Bundles bool
-	Token            string // empty: the management API needs no credentials
-	BundleKey        string // empty: the bundle endpoint is open
+	Token            string       // empty: the management API needs no credentials
+	BundleKey        string       // empty: the bundle endpoint is open
+	Signer           *sign.Signer // nil: bundles are served unsigned
 	MaxRequestBytes  int64
 	UIFiles          fs.FS // the built UI; nil serves a notice instead
 }
@@ -151,6 +153,11 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 				w.WriteHeader(http.StatusNotModified)
 				return
 			}
+		}
+		if o.Signer != nil {
+			// Signed when served (ADR-018): the current key always applies,
+			// also to a bundle published before the key was configured.
+			w.Header().Set(sign.Header, o.Signer.Sign(b.Raw))
 		}
 		w.Header().Set("X-Bundle-Hash", b.Hash)
 		w.Header().Set("Content-Type", "application/vnd.policy-manager.bundle+gzip")

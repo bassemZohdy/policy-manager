@@ -13,6 +13,7 @@ import (
 
 	"github.com/bassemZohdy/policy-manager/cli"
 	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 	"github.com/bassemZohdy/policy-manager/spec"
 	studio "github.com/bassemZohdy/policy-manager/studio-api"
 )
@@ -235,5 +236,45 @@ func TestPublish(t *testing.T) {
 	bad := write(t, dir, "bad.yaml", example(t, "invalid/duplicate-rule-ids.yaml"))
 	if code, out, _ := run(t, env, "publish", bad); code != cli.ExitFailed || !strings.Contains(out, "invalid") {
 		t.Errorf("invalid policy: %d %s", code, out)
+	}
+}
+
+func TestKeygen(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "signing.pem")
+	code, out, errOut := run(t, nil, "keygen", "--out", file)
+	if code != cli.ExitOK || !strings.Contains(out, "PM_VERDICT_SYNC_TRUSTED_KEYS=ed25519:") {
+		t.Fatalf("keygen: %d %s %s", code, out, errOut)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(file)
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("the private key must be readable by its owner only: %v", info.Mode().Perm())
+	}
+	if strings.Contains(out, strings.Split(string(raw), "\n")[1]) {
+		t.Error("the private key must not be printed")
+	}
+	// The pair works: what the private key signs, the printed public key verifies.
+	signer, err := sign.ParsePrivateKey(string(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := strings.TrimSpace(out[strings.Index(out, "PM_VERDICT_SYNC_TRUSTED_KEYS=")+len("PM_VERDICT_SYNC_TRUSTED_KEYS="):])
+	verifier, err := sign.ParseTrustedKeys(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifier.Verify([]byte("bundle"), signer.Sign([]byte("bundle"))); err != nil {
+		t.Error(err)
+	}
+	// An existing key is never overwritten.
+	if code, _, _ := run(t, nil, "keygen", "--out", file); code != cli.ExitError {
+		t.Errorf("an existing file: %d", code)
+	}
+	if code, _, _ := run(t, nil, "keygen"); code != cli.ExitError {
+		t.Errorf("no file: %d", code)
 	}
 }

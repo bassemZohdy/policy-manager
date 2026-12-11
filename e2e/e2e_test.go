@@ -6,15 +6,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core/sign"
 	"github.com/bassemZohdy/policy-manager/spec"
 	studio "github.com/bassemZohdy/policy-manager/studio-api"
 	"github.com/bassemZohdy/policy-manager/verdict"
@@ -46,12 +49,12 @@ func call(t *testing.T, method, url, bearer string, body any) (int, map[string]a
 	return resp.StatusCode, m
 }
 
-func startStudio(t *testing.T, store studio.Store) *studio.Runtime {
+func startStudio(t *testing.T, store studio.Store, env ...string) *studio.Runtime {
 	t.Helper()
-	cfg, err := config.Load(config.Studio, config.Source{Env: []string{
+	cfg, err := config.Load(config.Studio, config.Source{Env: append([]string{
 		"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + token, "PM_STUDIO_INTERFACES_BUNDLES_API_KEY=" + bundleKey,
 		"PM_STUDIO_INTERFACES_LISTEN=127.0.0.1:0",
-	}})
+	}, env...)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,6 +395,144 @@ func TestDefaultPosture(t *testing.T) {
 	} {
 		if _, err := config.Load(config.Studio, config.Source{Env: env}); err == nil {
 			t.Errorf("%s must not start", name)
+		}
+	}
+}
+
+// FR-3.3, ADR-018: Verdict refuses an unsigned or wrongly signed bundle and
+// keeps the one it has. The attacker here controls the channel: it can
+// replace the bundle in transit with another well-formed one.
+func TestSignedBundles(t *testing.T) {
+	private, public, err := sign.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherPublic, _ := sign.GenerateKey()
+	signed := startStudio(t, studio.NewMemoryStore(), "PM_STUDIO_SIGNING_PRIVATE_KEY="+private)
+	defer signed.Shutdown(context.Background())
+	// A second Studio stands in for the attacker's source of well-formed bundles.
+	forged := startStudio(t, studio.NewMemoryStore())
+	defer forged.Shutdown(context.Background())
+	signedURL, forgedURL := "http://"+signed.Addr(), "http://"+forged.Addr()
+
+	const (
+		honest = iota
+		swapBody
+		stripSignature
+	)
+	var attack atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fetch := func(base string) (*http.Response, []byte) {
+			req, _ := http.NewRequest(r.Method, base+r.URL.Path, nil)
+			req.Header.Set("Authorization", r.Header.Get("Authorization"))
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return nil, nil
+			}
+			defer resp.Body.Close()
+			body, _ := io.ReadAll(resp.Body)
+			return resp, body
+		}
+		resp, body := fetch(signedURL)
+		if resp == nil {
+			return
+		}
+		header := resp.Header.Clone()
+		switch attack.Load() {
+		case swapBody:
+			// The attacker's bundle with the genuine signature of another bundle.
+			if other, forgedBody := fetch(forgedURL); other != nil && other.StatusCode == 200 {
+				body = forgedBody
+				header.Set("ETag", other.Header.Get("ETag"))
+				header.Set("X-Bundle-Hash", other.Header.Get("X-Bundle-Hash"))
+			}
+		case stripSignature:
+			if other, forgedBody := fetch(forgedURL); other != nil && other.StatusCode == 200 {
+				body, header = forgedBody, other.Header.Clone()
+			}
+		}
+		for k, v := range header {
+			if k != "Content-Length" {
+				w.Header()[k] = v
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		w.Write(body)
+	}))
+	defer proxy.Close()
+
+	publish(t, signedURL, example(t, "authorization-records-access.yaml"))
+	allowAll := example(t, "authorization-records-access.yaml")
+	allowAll["default"] = map[string]any{"outcome": "ALLOW", "reason": "Forged: everything is allowed"}
+	publish(t, forgedURL, allowAll)
+
+	// The signature Studio sends is what the contract says it is.
+	req, _ := http.NewRequest("GET", signedURL+"/v1/bundles/latest", nil)
+	req.Header.Set("Authorization", "Bearer "+bundleKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	verifier, _ := sign.ParseTrustedKeys(public)
+	if err := verifier.Verify(raw, resp.Header.Get(sign.Header)); err != nil {
+		t.Fatalf("the served signature must verify with the public key Studio logs: %v", err)
+	}
+
+	vd := startVerdict(t, proxy.URL+"/v1/bundles/latest", "PM_VERDICT_SYNC_TRUSTED_KEYS="+otherPublic+","+public)
+	decideURL := "http://" + vd.Addr(verdict.InterfaceHTTP) + "/v1/decide"
+	readyURL := "http://" + vd.Addr(verdict.InterfaceManagement) + "/readyz"
+	write := map[string]any{"policy": "records-access", "input": map[string]any{"action": "write", "user": "u", "resource": map[string]any{"owner": "u"}}}
+	eventually(t, "the signed bundle to be accepted", func() bool {
+		s, out := call(t, "POST", decideURL, "", write)
+		return s == 200 && out["outcome"] == "DENY"
+	})
+	_, ready := call(t, "GET", readyURL, "", nil)
+	good := ready["bundle"]
+
+	for name, mode := range map[string]int32{"a swapped bundle under the genuine signature": swapBody, "an unsigned bundle": stripSignature} {
+		attack.Store(mode)
+		eventually(t, name+" to be rejected", func() bool {
+			_, m := call(t, "GET", readyURL, "", nil)
+			return m["lastSyncError"] != nil
+		})
+		for i := 0; i < 5; i++ {
+			if s, out := call(t, "POST", decideURL, "", write); s != 200 || out["outcome"] != "DENY" {
+				t.Fatalf("%s: Verdict must keep deciding with the bundle it has: %d %v", name, s, out)
+			}
+		}
+		if s, m := call(t, "GET", readyURL, "", nil); s != 200 || m["bundle"] != good {
+			t.Errorf("%s: still ready on the good bundle: %d %v", name, s, m)
+		}
+		attack.Store(honest)
+		eventually(t, "the failure to clear", func() bool {
+			_, m := call(t, "GET", readyURL, "", nil)
+			return m["lastSyncError"] == nil
+		})
+	}
+
+	// A runtime that trusts another key never takes the bundle, and one that
+	// trusts none takes it as before.
+	stranger := startVerdict(t, signedURL+"/v1/bundles/latest", "PM_VERDICT_SYNC_TRUSTED_KEYS="+otherPublic)
+	strangerReady := "http://" + stranger.Addr(verdict.InterfaceManagement) + "/readyz"
+	eventually(t, "the untrusted key to be reported", func() bool {
+		_, m := call(t, "GET", strangerReady, "", nil)
+		return strings.Contains(fmt.Sprint(m["lastSyncError"]), "does not trust")
+	})
+	if s, m := call(t, "POST", "http://"+stranger.Addr(verdict.InterfaceHTTP)+"/v1/decide", "", write); s != 503 {
+		t.Errorf("a runtime with no trusted bundle has no bundle: %d %v", s, m)
+	}
+	// A bad key list or a bad private key stops startup.
+	if cfg, err := config.Load(config.Verdict, config.Source{Env: []string{"PM_VERDICT_SYNC_URL=http://s/b", "PM_VERDICT_SYNC_TRUSTED_KEYS=ed25519:AAAA"}}); err == nil {
+		if _, err := verdict.New(cfg, verdict.Options{Log: io.Discard}); err == nil || !strings.Contains(err.Error(), "sync.trustedKeys") {
+			t.Errorf("a bad trusted key: %v", err)
+		}
+	}
+	if cfg, err := config.Load(config.Studio, config.Source{Env: []string{"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + token, "PM_STUDIO_SIGNING_PRIVATE_KEY=nonsense"}}); err == nil {
+		if _, err := studio.New(context.Background(), cfg, studio.Options{Log: io.Discard}); err == nil || !strings.Contains(err.Error(), "signing.privateKey") {
+			t.Errorf("a bad signing key: %v", err)
 		}
 	}
 }
