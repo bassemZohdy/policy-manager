@@ -1,0 +1,108 @@
+# What every file in this directory must fail on. layer schema: rejected by spec/policy.schema.json.
+# layer semantic: passes the schema and is rejected by the Core validator (spec/policy.md, semantic rules).
+cases:
+- file: missing-default.yaml
+  layer: schema
+  reason: default is required and explicit (ADR-006, FR-1.12)
+- file: default-null.yaml
+  layer: schema
+  reason: default must be an outcome or none, never null
+- file: default-without-outcome.yaml
+  layer: schema
+  reason: a default object needs an outcome
+- file: missing-on-indeterminate.yaml
+  layer: schema
+  reason: onIndeterminate is required
+- file: missing-language.yaml
+  layer: schema
+  reason: language is required (ADR-015)
+- file: bad-language-format.yaml
+  layer: schema
+  reason: language must be name@major
+- file: bad-id.yaml
+  layer: schema
+  reason: id must be lowercase kebab-case
+- file: unknown-top-level-field.yaml
+  layer: schema
+  reason: unknown fields are rejected, here a misplaced combinator
+- file: unknown-combinator.yaml
+  layer: schema
+  reason: only deny-overrides and first-match exist in this schema version
+- file: empty-rule-set.yaml
+  layer: schema
+  reason: a rule set needs at least one rule
+- file: rule-without-when.yaml
+  layer: schema
+  reason: a rule needs a condition
+- file: rule-without-outcome.yaml
+  layer: schema
+  reason: then needs outcome or outcomeExpr
+- file: rule-with-outcome-and-expr.yaml
+  layer: schema
+  reason: then takes outcome or outcomeExpr, not both
+- file: bad-mode.yaml
+  layer: schema
+  reason: mode is enforce, shadow or advisory
+- file: input-schema-not-object.yaml
+  layer: schema
+  reason: the input is always an object
+- file: enum-without-values.yaml
+  layer: schema
+  reason: an enum outcome type lists its values
+- file: fail-closed-on-value-type.yaml
+  layer: schema
+  reason: fail-closed is only valid for a decision enum (ADR-011)
+- file: fail-open-without-open-value.yaml
+  layer: schema
+  reason: fail-open needs the outcome type to declare open
+- file: deny-overrides-without-closed.yaml
+  layer: schema
+  reason: deny-overrides needs the outcome type to declare closed
+- file: on-indeterminate-unknown-keyword.yaml
+  layer: schema
+  reason: onIndeterminate is error, escalate, an alias or { outcome }
+- file: duplicate-rule-ids.yaml
+  layer: semantic
+  reason: rule ids must be unique within a policy
+- file: outcome-not-in-enum.yaml
+  layer: semantic
+  reason: a rule outcome must be one of outcomeType.values
+- file: default-outcome-not-in-enum.yaml
+  layer: semantic
+  reason: the default outcome must conform to outcomeType
+- file: on-indeterminate-outcome-not-in-enum.yaml
+  layer: semantic
+  reason: the onIndeterminate outcome must conform to outcomeType
+- file: closed-not-in-values.yaml
+  layer: semantic
+  reason: closed must be one of outcomeType.values
+- file: closed-equals-open.yaml
+  layer: semantic
+  reason: closed and open must differ
+- file: nested-rule-set.yaml
+  layer: semantic
+  reason: Phase 1 accepts one level of combinator over leaf rules (ADR-013)
+- file: mode-shadow-phase-1.yaml
+  layer: semantic
+  reason: only enforce exists in Phase 1 (FR-1.2)
+- file: escalate-phase-1.yaml
+  layer: semantic
+  reason: escalate arrives in Phase 3 (FR-4.8)
+- file: unsupported-language.yaml
+  layer: semantic
+  reason: no engine is registered for this language (FR-6.11)
+- file: condition-syntax-error.yaml
+  layer: semantic
+  reason: conditions must compile
+- file: condition-not-boolean.yaml
+  layer: semantic
+  reason: a condition must be a boolean expression
+- file: condition-unknown-variable.yaml
+  layer: semantic
+  reason: only the input variable is in scope
+- file: input-schema-invalid.yaml
+  layer: semantic
+  reason: inputSchema must itself be a valid JSON Schema
+- file: value-outcome-not-conforming.yaml
+  layer: semantic
+  reason: a literal outcome must validate against outcomeType.schema

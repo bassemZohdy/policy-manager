@@ -1,0 +1,18 @@
+# Body is one rule. default none leaves the decision to the caller (NOT_APPLICABLE).
+id: maintenance-window
+scope: { kind: deployment }
+inputSchema:
+  type: object
+  required: [hourUtc]
+  properties:
+    hourUtc: { type: integer, minimum: 0, maximum: 23 }
+language: cel@1
+outcomeType: { kind: enum, values: [HOLD] }
+body:
+  kind: rule
+  id: night-freeze
+  when: input.hourUtc >= 22 || input.hourUtc < 5
+  then: { outcome: HOLD, reason: Change freeze between 22:00 and 05:00 UTC }
+default: none
+onIndeterminate: { outcome: HOLD, reason: "Cannot tell the time, holding" }
+mode: enforce

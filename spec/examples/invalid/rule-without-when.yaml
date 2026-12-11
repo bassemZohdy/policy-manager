@@ -1,0 +1,34 @@
+# INVALID (schema): a rule needs a condition
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+    recipientDomain:
+      type: string
+language: cel@1
+outcomeType:
+  kind: enum
+  values:
+  - ALLOW
+  - DENY
+  - MODIFY
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+  - id: block-external-email
+    then:
+      outcome: DENY
+      reason: External email is not allowed
+      obligations:
+      - type: log
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

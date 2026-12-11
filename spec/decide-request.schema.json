@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/decide-request.schema.json",
+  "title": "Decide request",
+  "description": "The transport-neutral decision request (FR-4.1). Unknown fields are a malformed request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["policy", "input"],
+  "properties": {
+    "policy": { "description": "Policy id.", "type": "string", "minLength": 1 },
+    "version": { "description": "Optional. Defaults to the active version in the loaded bundle.", "type": "integer", "minimum": 1 },
+    "input": { "description": "The facts, validated against the policy's inputSchema.", "type": "object" }
+  }
+}

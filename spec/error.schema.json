@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/error.schema.json",
+  "title": "Error",
+  "description": "The one error model (ADR-016, decision 2). An error means the request could not be answered; it never reads as an allow (NFR-12). Codes and their transport mappings are in spec/error-model.yaml.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["error"],
+  "properties": {
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": [
+            "MALFORMED_REQUEST",
+            "UNAUTHENTICATED",
+            "POLICY_NOT_FOUND",
+            "VERSION_NOT_FOUND",
+            "REQUEST_TOO_LARGE",
+            "NO_BUNDLE",
+            "ENDPOINT_DISABLED",
+            "TIMEOUT",
+            "INTERNAL",
+            "NOT_FOUND",
+            "METHOD_NOT_ALLOWED",
+            "FORBIDDEN",
+            "CONFLICT",
+            "INVALID_POLICY"
+          ]
+        },
+        "message": { "type": "string" },
+        "details": { "description": "Optional structured detail, for example validation issues.", "type": "object" }
+      }
+    }
+  }
+}

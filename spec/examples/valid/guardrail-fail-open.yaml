@@ -1,0 +1,21 @@
+# fail-open alias, and the explicit skip option for INDETERMINATE children (ADR-011).
+id: content-hints
+scope: { kind: agent-output }
+inputSchema:
+  type: object
+  properties:
+    text: { type: string }
+language: cel@1
+outcomeType: { kind: enum, values: [ALLOW, DENY, MODIFY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  onChildIndeterminate: skip
+  rules:
+    - kind: rule
+      id: too-long
+      when: size(input.text) > 4000
+      then: { outcome: MODIFY, obligations: [{ type: truncate, max: 4000 }] }
+default: { outcome: ALLOW }
+onIndeterminate: fail-open
+mode: enforce

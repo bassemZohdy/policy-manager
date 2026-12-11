@@ -1,0 +1,28 @@
+# INVALID (schema): a rule set needs at least one rule
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+    recipientDomain:
+      type: string
+language: cel@1
+outcomeType:
+  kind: enum
+  values:
+  - ALLOW
+  - DENY
+  - MODIFY
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules: []
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

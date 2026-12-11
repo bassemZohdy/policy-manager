@@ -1,0 +1,43 @@
+{
+  "id": "ticket-routing",
+  "version": 3,
+  "description": "Queue a support ticket is routed to. Published form, with the version Studio assigned.",
+  "owner": "support-ops",
+  "scope": { "kind": "routing" },
+  "inputSchema": {
+    "type": "object",
+    "required": ["priority"],
+    "properties": {
+      "priority": { "type": "integer", "minimum": 1, "maximum": 5 },
+      "language": { "type": "string" }
+    }
+  },
+  "language": "cel@1",
+  "outcomeType": {
+    "kind": "value",
+    "schema": {
+      "type": "object",
+      "required": ["queue"],
+      "properties": { "queue": { "type": "string" }, "slaMinutes": { "type": "integer" } }
+    }
+  },
+  "body": {
+    "kind": "ruleSet",
+    "combinator": "first-match",
+    "rules": [
+      {
+        "id": "urgent",
+        "when": "input.priority == 1",
+        "then": { "outcome": { "queue": "incident", "slaMinutes": 15 } }
+      },
+      {
+        "id": "by-language",
+        "when": "has(input.language) && input.language != \"en\"",
+        "then": { "outcomeExpr": "{\"queue\": \"intl-\" + input.language}" }
+      }
+    ]
+  },
+  "default": { "outcome": { "queue": "general" } },
+  "onIndeterminate": { "outcome": { "queue": "triage" }, "reason": "Could not evaluate, sent to triage" },
+  "mode": "enforce"
+}
