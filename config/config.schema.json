@@ -1,0 +1,787 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/config/config.schema.json",
+  "title": "Policy Manager operational configuration",
+  "description": "Operational configuration of Verdict and Studio (ADR-007, ADR-016). It describes the effective configuration: built-in defaults, then the config file, then environment variables, then command-line flags. Nothing here can change a decision; settings that can live in the policy and travel in the bundle. Extension keywords: x-secret marks a secret (masked in logs, also readable from a file through the _FILE environment variable), x-phase marks an option whose feature arrives in a later phase (it is accepted with its default only), x-required marks an option with no default that must be supplied.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "verdict": {
+      "description": "The decision runtime.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "log": {
+          "$ref": "#/$defs/log"
+        },
+        "sync": {
+          "description": "Where Verdict pulls bundles from (FR-3.2).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url"
+          ],
+          "properties": {
+            "url": {
+              "description": "URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest.",
+              "type": "string",
+              "pattern": "^https?://[^\\s]+$",
+              "x-required": true
+            },
+            "interval": {
+              "description": "Time between two polls.",
+              "$ref": "#/$defs/duration",
+              "default": "10s"
+            },
+            "timeout": {
+              "description": "Timeout of one poll.",
+              "$ref": "#/$defs/duration",
+              "default": "5s"
+            },
+            "apiKey": {
+              "description": "API key sent to the bundle endpoint as a bearer token. Empty sends none.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "push": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Bundle-change notification over SSE (FR-8.13).",
+                  "type": "boolean",
+                  "const": false,
+                  "default": false,
+                  "x-phase": 2
+                }
+              }
+            }
+          }
+        },
+        "engines": {
+          "description": "Which implementation runs each condition language. Only implementations that passed the conformance gate can be named, so the choice cannot change a decision (ADR-015).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cel": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "implementation": {
+                  "description": "Implementation of cel@1.",
+                  "enum": [
+                    "cel-go"
+                  ],
+                  "default": "cel-go"
+                }
+              }
+            }
+          }
+        },
+        "limits": {
+          "description": "Safety limits. Exceeding one is an explicit error, never a different decision (ADR-007).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxRulesPerPolicy": {
+              "description": "A bundle with a larger policy is rejected and the bundle in use stays active.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 1000
+            },
+            "maxBundleBytes": {
+              "description": "Largest bundle Verdict downloads.",
+              "type": "integer",
+              "minimum": 1024,
+              "default": 67108864
+            }
+          }
+        },
+        "decisionLog": {
+          "description": "Decision records (FR-5.1).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sink": {
+              "description": "Where decision records go. stdout writes JSON lines.",
+              "enum": [
+                "stdout",
+                "discard"
+              ],
+              "default": "stdout"
+            },
+            "includeInput": {
+              "description": "Whether a record carries the request input.",
+              "type": "boolean",
+              "default": true
+            }
+          }
+        },
+        "interfaces": {
+          "description": "Interface feature flags (ADR-016). A disabled interface is not bound.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "http": {
+              "description": "The reference decision interface, HTTP and JSON.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the HTTP decision interface.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "listen": {
+                  "description": "Listen address as host:port.",
+                  "$ref": "#/$defs/listen",
+                  "default": "127.0.0.1:8080"
+                },
+                "maxRequestBytes": {
+                  "description": "Largest request body accepted.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 1048576
+                },
+                "requestTimeout": {
+                  "description": "Time limit for one request.",
+                  "$ref": "#/$defs/duration",
+                  "default": "2s"
+                },
+                "auth": {
+                  "$ref": "#/$defs/apiKeyAuth"
+                },
+                "tls": {
+                  "$ref": "#/$defs/tls"
+                },
+                "endpoints": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "decide": {
+                      "description": "POST /v1/decide. When false the route answers ENDPOINT_DISABLED.",
+                      "type": "boolean",
+                      "default": true
+                    },
+                    "batch": {
+                      "description": "Batch decide (FR-4.6).",
+                      "type": "boolean",
+                      "const": false,
+                      "default": false,
+                      "x-phase": 2
+                    }
+                  }
+                },
+                "adapters": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "authzen": {
+                      "description": "OpenID AuthZEN access evaluation adapter (FR-8.14).",
+                      "type": "boolean",
+                      "const": false,
+                      "default": false,
+                      "x-phase": 3
+                    }
+                  }
+                }
+              },
+              "allOf": [
+                {
+                  "$ref": "#/$defs/unauthenticatedNeedsAcknowledgment"
+                }
+              ]
+            },
+            "grpc": {
+              "description": "gRPC decision interface, unary decide, over the same contract (FR-8.11).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the gRPC decision interface.",
+                  "type": "boolean",
+                  "default": false
+                },
+                "listen": {
+                  "description": "Listen address as host:port.",
+                  "$ref": "#/$defs/listen",
+                  "default": "127.0.0.1:9000"
+                },
+                "maxRequestBytes": {
+                  "description": "Largest request message accepted.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 1048576
+                },
+                "requestTimeout": {
+                  "description": "Time limit for one request.",
+                  "$ref": "#/$defs/duration",
+                  "default": "2s"
+                },
+                "auth": {
+                  "$ref": "#/$defs/apiKeyAuth"
+                },
+                "tls": {
+                  "$ref": "#/$defs/tls"
+                },
+                "adapters": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "extAuthz": {
+                      "description": "Envoy ext_authz adapter (FR-8.14).",
+                      "type": "boolean",
+                      "const": false,
+                      "default": false,
+                      "x-phase": 4
+                    }
+                  }
+                }
+              },
+              "allOf": [
+                {
+                  "$ref": "#/$defs/unauthenticatedNeedsAcknowledgment"
+                }
+              ]
+            },
+            "management": {
+              "description": "Operations interface on its own listener - /healthz, /readyz, /metrics (FR-8.7).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the operations interface.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "listen": {
+                  "description": "Listen address as host:port.",
+                  "$ref": "#/$defs/listen",
+                  "default": "127.0.0.1:9090"
+                }
+              }
+            }
+          },
+          "not": {
+            "$comment": "At least one decision interface must be enabled (FR-8.4).",
+            "required": [
+              "http",
+              "grpc"
+            ],
+            "properties": {
+              "http": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  }
+                }
+              },
+              "grpc": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "studio": {
+      "description": "The control plane.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "log": {
+          "$ref": "#/$defs/log"
+        },
+        "registry": {
+          "description": "The Registry store port (ADR-012, ADR-015).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "store": {
+              "description": "Adapter of the Registry repository. memory keeps nothing across restarts and is for tests and demos.",
+              "enum": [
+                "postgres",
+                "memory"
+              ],
+              "default": "postgres"
+            },
+            "databaseUrl": {
+              "description": "PostgreSQL connection URL. Required when store is postgres.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "maxConnections": {
+              "description": "Size of the database connection pool.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 10
+            }
+          },
+          "if": {
+            "properties": {
+              "store": {
+                "const": "postgres"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "databaseUrl"
+            ],
+            "properties": {
+              "databaseUrl": {
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "profiles": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dir": {
+              "description": "Directory with additional purpose profiles (*.yaml). The built-in profiles are always available; a file with the same id replaces a built-in one.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
+        "auth": {
+          "description": "Minimal local authentication of the Studio API, clearly non-production (FR-2.6).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "description": "token expects Authorization: Bearer <token> on every API call.",
+              "enum": [
+                "token",
+                "none"
+              ],
+              "default": "token"
+            },
+            "token": {
+              "description": "The shared token. Required when mode is token.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "allowUnauthenticatedNonLoopback": {
+              "description": "Acknowledges running with mode none on a non-loopback address (FR-8.6).",
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "token"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "minLength": 16
+              }
+            }
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxPolicyBytes": {
+              "description": "Largest policy document accepted.",
+              "type": "integer",
+              "minimum": 1024,
+              "default": 262144
+            },
+            "maxRulesPerPolicy": {
+              "description": "A draft with more rules fails validation.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 1000
+            }
+          }
+        },
+        "interfaces": {
+          "description": "Interface feature flags of Studio (FR-8.10). The API, the UI and the bundle endpoint have separate switches.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "listen": {
+              "description": "Listen address of Studio as host:port.",
+              "$ref": "#/$defs/listen",
+              "default": "127.0.0.1:8081"
+            },
+            "maxRequestBytes": {
+              "description": "Largest request body accepted.",
+              "type": "integer",
+              "minimum": 1,
+              "default": 1048576
+            },
+            "requestTimeout": {
+              "description": "Time limit for one request.",
+              "$ref": "#/$defs/duration",
+              "default": "10s"
+            },
+            "tls": {
+              "$ref": "#/$defs/tls"
+            },
+            "api": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the management REST API.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            },
+            "ui": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the web UI. false runs Studio headless.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "dir": {
+                  "description": "Directory with the built UI files. Empty serves the files built into the binary.",
+                  "type": "string",
+                  "default": ""
+                }
+              }
+            },
+            "bundles": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the bundle endpoint that Verdict pulls from.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "apiKey": {
+                  "description": "API key Verdict must send as a bearer token. Empty leaves the bundle endpoint open.",
+                  "type": "string",
+                  "default": "",
+                  "x-secret": true
+                }
+              }
+            }
+          },
+          "not": {
+            "$comment": "Studio must serve something.",
+            "required": [
+              "api",
+              "ui",
+              "bundles"
+            ],
+            "properties": {
+              "api": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  }
+                }
+              },
+              "ui": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  }
+                }
+              },
+              "bundles": {
+                "required": [
+                  "enabled"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "distribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "push": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sse": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "description": "Bundle-change notification over SSE (FR-8.13).",
+                      "type": "boolean",
+                      "const": false,
+                      "default": false,
+                      "x-phase": 2
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "environment": {
+          "description": "Name of the environment the bundle is built for. Environments and promotion arrive in Phase 2 (FR-2.11).",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$",
+          "default": "default"
+        }
+      },
+      "allOf": [
+        {
+          "$comment": "Mode none on a non-loopback address needs the acknowledgment (FR-8.6).",
+          "if": {
+            "required": [
+              "auth",
+              "interfaces"
+            ],
+            "properties": {
+              "auth": {
+                "required": [
+                  "mode"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "none"
+                  }
+                }
+              },
+              "interfaces": {
+                "required": [
+                  "listen"
+                ],
+                "properties": {
+                  "listen": {
+                    "not": {
+                      "$ref": "#/$defs/loopback"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "auth": {
+                "required": [
+                  "allowUnauthenticatedNonLoopback"
+                ],
+                "properties": {
+                  "allowUnauthenticatedNonLoopback": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "duration": {
+      "type": "string",
+      "pattern": "^[0-9]+(ms|s|m|h)$"
+    },
+    "listen": {
+      "type": "string",
+      "pattern": "^(\\[[0-9a-fA-F:]+\\]|[A-Za-z0-9.-]*):[0-9]{1,5}$"
+    },
+    "loopback": {
+      "type": "string",
+      "pattern": "^(127\\.[0-9]+\\.[0-9]+\\.[0-9]+|localhost|\\[::1\\]):[0-9]{1,5}$"
+    },
+    "log": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "description": "Lowest level that is logged.",
+          "enum": [
+            "debug",
+            "info",
+            "warn",
+            "error"
+          ],
+          "default": "info"
+        },
+        "format": {
+          "description": "Log line format.",
+          "enum": [
+            "json",
+            "text"
+          ],
+          "default": "json"
+        }
+      }
+    },
+    "tls": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Serve TLS on this listener.",
+          "type": "boolean",
+          "default": false
+        },
+        "certFile": {
+          "description": "PEM certificate chain. Required when TLS is enabled.",
+          "type": "string",
+          "default": ""
+        },
+        "keyFile": {
+          "description": "PEM private key. Required when TLS is enabled.",
+          "type": "string",
+          "default": ""
+        }
+      },
+      "if": {
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "certFile",
+          "keyFile"
+        ],
+        "properties": {
+          "certFile": {
+            "minLength": 1
+          },
+          "keyFile": {
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "apiKeyAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "Authentication mode of this interface. apiKey expects Authorization: Bearer <key>. mtls and jwt arrive in Phase 2.",
+          "enum": [
+            "none",
+            "apiKey"
+          ],
+          "default": "none"
+        },
+        "apiKey": {
+          "description": "The static API key. Required when mode is apiKey.",
+          "type": "string",
+          "default": "",
+          "x-secret": true
+        },
+        "allowUnauthenticatedNonLoopback": {
+          "description": "Acknowledges serving with mode none on a non-loopback address (FR-8.6). The effective-configuration log warns about it.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "if": {
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "const": "apiKey"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "apiKey"
+        ],
+        "properties": {
+          "apiKey": {
+            "minLength": 16
+          }
+        }
+      }
+    },
+    "unauthenticatedNeedsAcknowledgment": {
+      "$comment": "An enabled interface with mode none on a non-loopback address needs the acknowledgment (FR-8.6).",
+      "if": {
+        "required": [
+          "enabled",
+          "listen",
+          "auth"
+        ],
+        "properties": {
+          "enabled": {
+            "const": true
+          },
+          "listen": {
+            "not": {
+              "$ref": "#/$defs/loopback"
+            }
+          },
+          "auth": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "none"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "auth": {
+            "required": [
+              "allowUnauthenticatedNonLoopback"
+            ],
+            "properties": {
+              "allowUnauthenticatedNonLoopback": {
+                "const": true
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

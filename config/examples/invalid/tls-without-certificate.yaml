@@ -1,0 +1,5 @@
+# INVALID: TLS needs a certificate and a key
+verdict:
+  sync: { url: "http://studio-api:8081/v1/bundles/latest" }
+  interfaces:
+    http: { tls: { enabled: true } }

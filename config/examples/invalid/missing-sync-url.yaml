@@ -1,0 +1,3 @@
+# INVALID: verdict.sync.url has no default and is required
+verdict:
+  log: { level: debug }

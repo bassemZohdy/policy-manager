@@ -1,0 +1,15 @@
+# Example Studio configuration. The database URL and the token are secrets:
+# supply them through PM_STUDIO_REGISTRY_DATABASE_URL_FILE and
+# PM_STUDIO_AUTH_TOKEN_FILE.
+studio:
+  log: { level: info }
+  registry:
+    store: postgres
+    maxConnections: 10
+  auth:
+    mode: token
+  interfaces:
+    listen: "0.0.0.0:8081"
+    api: { enabled: true }
+    ui: { enabled: true }
+    bundles: { enabled: true }

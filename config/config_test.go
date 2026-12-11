@@ -1,0 +1,283 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testKey = "0123456789abcdef0123"
+
+func TestEnvNameDerivation(t *testing.T) {
+	for path, want := range map[string]string{
+		"verdict.sync.interval":                       "PM_VERDICT_SYNC_INTERVAL", // the ADR-007 example
+		"verdict.interfaces.http.maxRequestBytes":     "PM_VERDICT_INTERFACES_HTTP_MAX_REQUEST_BYTES",
+		"verdict.interfaces.http.auth.apiKey":         "PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY",
+		"verdict.interfaces.grpc.adapters.extAuthz":   "PM_VERDICT_INTERFACES_GRPC_ADAPTERS_EXT_AUTHZ",
+		"studio.registry.databaseUrl":                 "PM_STUDIO_REGISTRY_DATABASE_URL",
+		"studio.auth.allowUnauthenticatedNonLoopback": "PM_STUDIO_AUTH_ALLOW_UNAUTHENTICATED_NON_LOOPBACK",
+	} {
+		if got := EnvName(path); got != want {
+			t.Errorf("EnvName(%s) = %s, want %s", path, got, want)
+		}
+	}
+	opts, err := Options()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(opts) < 40 {
+		t.Fatalf("expected the full option list, found %d options", len(opts))
+	}
+	for _, o := range opts {
+		if o.Description == "" {
+			t.Errorf("%s has no description", o.Path)
+		}
+		if !o.HasDefault && !o.Required {
+			t.Errorf("%s has neither a default nor x-required", o.Path)
+		}
+		if o.Type == "" {
+			t.Errorf("%s has no type", o.Path)
+		}
+	}
+}
+
+func TestInterfaceFlagDefaults(t *testing.T) {
+	// ADR-016: only the reference HTTP interface and the operations
+	// interface are on by default.
+	cfg, err := Load(Verdict, Source{Env: []string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"interfaces.http.enabled": true, "interfaces.http.endpoints.decide": true, "interfaces.http.endpoints.batch": false,
+		"interfaces.http.adapters.authzen": false, "interfaces.grpc.enabled": false, "interfaces.grpc.adapters.extAuthz": false,
+		"interfaces.management.enabled": true, "sync.push.enabled": false,
+	} {
+		if cfg.Bool(path) != want {
+			t.Errorf("default of verdict.%s = %v, want %v", path, cfg.Bool(path), want)
+		}
+	}
+	scfg, err := Load(Studio, Source{Env: []string{"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + testKey}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]bool{
+		"interfaces.api.enabled": true, "interfaces.ui.enabled": true, "interfaces.bundles.enabled": true, "distribution.push.sse.enabled": false,
+	} {
+		if scfg.Bool(path) != want {
+			t.Errorf("default of studio.%s = %v, want %v", path, scfg.Bool(path), want)
+		}
+	}
+}
+
+func TestValidExamples(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(keyFile, []byte(testKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		file, component string
+		env             []string
+	}{
+		{"examples/verdict.yaml", Verdict, []string{"PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY_FILE=" + keyFile}},
+		{"examples/verdict-sidecar.json", Verdict, nil},
+		{"examples/studio.yaml", Studio, []string{"PM_STUDIO_REGISTRY_DATABASE_URL=postgres://u:p@db:5432/pm", "PM_STUDIO_AUTH_TOKEN_FILE=" + keyFile}},
+	}
+	for _, c := range cases {
+		cfg, err := Load(c.component, Source{File: c.file, Env: c.env})
+		if err != nil {
+			t.Errorf("%s should be valid: %v", c.file, err)
+			continue
+		}
+		if strings.Contains(cfg.MaskedJSON(), testKey) || strings.Contains(cfg.MaskedJSON(), "u:p@db") {
+			t.Errorf("%s: a secret appears in the masked configuration: %s", c.file, cfg.MaskedJSON())
+		}
+	}
+	found, _ := filepath.Glob("examples/*.*")
+	if len(found) != len(cases) {
+		t.Errorf("examples/ has %d files, the test covers %d", len(found), len(cases))
+	}
+}
+
+func TestInvalidExamples(t *testing.T) {
+	want := map[string]struct{ component, message string }{
+		"unknown-flag":                 {Verdict, "unknown option verdict.interfaces.websocket.enabled"},
+		"no-decision-interface":        {Verdict, "no decision interface is enabled"},
+		"missing-sync-url":             {Verdict, "verdict.sync.url is required"},
+		"wrong-type":                   {Verdict, "verdict.interfaces.http.maxRequestBytes: expected an integer"},
+		"bad-duration":                 {Verdict, "verdict.sync.interval"},
+		"later-phase-feature":          {Verdict, "not available in this build (planned for Phase 2)"},
+		"unauthenticated-non-loopback": {Verdict, "needs an explicit acknowledgment"},
+		"api-key-missing":              {Verdict, "needs a key of at least 16 characters"},
+		"tls-without-certificate":      {Verdict, "required when TLS is enabled"},
+		"studio-postgres-without-url":  {Studio, "studio.registry.databaseUrl is required when studio.registry.store is postgres"},
+		"studio-token-missing":         {Studio, "needs a token of at least 16 characters"},
+		"studio-nothing-served":        {Studio, "all disabled"},
+		"unknown-top-level-key":        {Verdict, `unknown top-level key "gateway"`},
+	}
+	files, _ := filepath.Glob("examples/invalid/*.yaml")
+	if len(files) != len(want) {
+		t.Errorf("examples/invalid has %d files, the test expects %d", len(files), len(want))
+	}
+	for _, f := range files {
+		name := strings.TrimSuffix(filepath.Base(f), ".yaml")
+		w, ok := want[name]
+		if !ok {
+			t.Errorf("%s has no expectation", f)
+			continue
+		}
+		_, err := Load(w.component, Source{File: f})
+		if err == nil {
+			t.Errorf("%s must stop startup", f)
+			continue
+		}
+		if !strings.Contains(err.Error(), w.message) {
+			t.Errorf("%s: message should contain %q, got:\n%v", f, w.message, err)
+		}
+	}
+}
+
+func TestPrecedence(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(file, []byte("verdict:\n  sync: { url: http://file/b, interval: 20s, timeout: 7s }\n  log: { level: warn }\n"), 0o600)
+	cfg, err := Load(Verdict, Source{
+		Env:  []string{"PM_CONFIG_FILE=" + file, "PM_VERDICT_SYNC_INTERVAL=30s", "PM_VERDICT_LOG_LEVEL=error", "PM_UNRELATED=1", "PM_STUDIO_AUTH_TOKEN=x"},
+		Args: []string{"--verdict.log.level=debug"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		"decisionLog.sink": "stdout", // default
+		"sync.timeout":     "7s",     // file over default
+		"sync.interval":    "30s",    // env over file
+		"log.level":        "debug",  // flag over env
+	} {
+		if got := cfg.String(path); got != want {
+			t.Errorf("verdict.%s = %q, want %q", path, got, want)
+		}
+	}
+	if cfg.Sources["verdict.log.level"] != "flag" || cfg.Sources["verdict.sync.timeout"] != "file" || cfg.Sources["verdict.sync.interval"] != "env" {
+		t.Errorf("sources not recorded: %v", cfg.Sources)
+	}
+	if cfg.Duration("sync.interval").Seconds() != 30 {
+		t.Errorf("duration not parsed")
+	}
+}
+
+func TestNothingIsIgnoredSilently(t *testing.T) {
+	base := "PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest"
+	for name, src := range map[string]Source{
+		"unknown environment variable PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED": {Env: []string{base, "PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED=true"}},
+		"unknown flag --verdict.interfaces.websocket.enabled":                  {Env: []string{base}, Args: []string{"--verdict.interfaces.websocket.enabled=true"}},
+		"expected true or false":                                {Env: []string{base, "PM_VERDICT_INTERFACES_GRPC_ENABLED=yes"}},
+		"not available in this build (planned for Phase 4)":     {Env: []string{base, "PM_VERDICT_INTERFACES_GRPC_ENABLED=true", "PM_VERDICT_INTERFACES_GRPC_ADAPTERS_EXT_AUTHZ=true"}},
+		"no decision interface is enabled":                      {Env: []string{base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"}},
+		"unknown environment variable PM_VERDICT_SYNC_URL_FILE": {Env: []string{base, "PM_VERDICT_SYNC_URL_FILE=/x"}},
+	} {
+		_, err := Load(Verdict, src)
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("want an error containing %q, got %v", name, err)
+		}
+	}
+}
+
+func TestGrpcOnlyIsAllowed(t *testing.T) {
+	_, err := Load(Verdict, Source{Env: []string{"PM_VERDICT_SYNC_URL=http://s/b", "PM_VERDICT_INTERFACES_HTTP_ENABLED=false", "PM_VERDICT_INTERFACES_GRPC_ENABLED=true"}})
+	if err != nil {
+		t.Fatalf("gRPC as the only decision interface is valid: %v", err)
+	}
+}
+
+func TestAcknowledgedUnauthenticatedAccessWarns(t *testing.T) {
+	cfg, err := Load(Verdict, Source{Env: []string{"PM_VERDICT_SYNC_URL=http://s/b", "PM_VERDICT_INTERFACES_HTTP_LISTEN=0.0.0.0:8080", "PM_VERDICT_INTERFACES_HTTP_AUTH_ALLOW_UNAUTHENTICATED_NON_LOOPBACK=true"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Warnings()) != 1 {
+		t.Errorf("expected one warning, got %v", cfg.Warnings())
+	}
+}
+
+func TestReferenceIsCurrent(t *testing.T) {
+	want, err := Reference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile("../docs/configuration.md")
+	if err != nil {
+		t.Fatalf("docs/configuration.md is missing; run `go run ./config/cmd/configdoc`: %v", err)
+	}
+	if string(got) != want {
+		t.Fatal("docs/configuration.md is stale; run `go run ./config/cmd/configdoc` from the repository root")
+	}
+	opts, _ := Options()
+	for _, o := range opts {
+		if !strings.Contains(want, "| `"+o.Path+"` | `"+o.Env()+"` |") {
+			t.Errorf("the reference does not list %s", o.Path)
+		}
+	}
+}
+
+func TestBuiltInProfiles(t *testing.T) {
+	profiles, err := LoadProfiles("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Profile{}
+	for _, p := range profiles {
+		byID[p.ID] = p
+	}
+	if len(profiles) != 3 || byID["guardrail"].ID == "" || byID["authorization"].ID == "" || byID["business-rule"].ID == "" {
+		t.Fatalf("expected the three built-in profiles, got %v", profiles)
+	}
+	outcome := func(id string) any { return byID[id].Template["default"].(map[string]any)["outcome"] }
+	if outcome("guardrail") != "ALLOW" || outcome("authorization") != "DENY" {
+		t.Errorf("defaults: guardrail %v (want ALLOW), authorization %v (want DENY)", outcome("guardrail"), outcome("authorization"))
+	}
+	br := byID["business-rule"]
+	if _, set := br.Template["default"]; set || len(br.AuthorMustSet) != 1 || br.AuthorMustSet[0]["field"] != "default" {
+		t.Errorf("the business-rule profile must leave the default to the author")
+	}
+}
+
+// TestFourthProfileNeedsNoCodeChange drops a new profile file into a
+// directory and expects it to be served next to the built-in ones.
+func TestFourthProfileNeedsNoCodeChange(t *testing.T) {
+	dir := t.TempDir()
+	routing := `id: routing
+name: Routing
+description: Picks a queue or a route.
+template:
+  scope: { kind: routing }
+  inputSchema: { type: object }
+  language: cel@1
+  outcomeType: { kind: value, schema: { type: string } }
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+      - id: example-rule
+        when: 'false'
+        then: { outcome: general }
+  default: { outcome: general }
+  onIndeterminate: error
+  mode: enforce
+`
+	if err := os.WriteFile(filepath.Join(dir, "routing.yaml"), []byte(routing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := LoadProfiles(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(profiles) != 4 || profiles[3].ID != "routing" || profiles[3].BuiltIn {
+		t.Fatalf("expected four profiles with routing last, got %+v", profiles)
+	}
+	// A broken profile is refused, with the file named.
+	os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte(strings.Replace(routing, "id: routing", "id: broken", 1)+"  extra: true\n"), 0o600)
+	if _, err := LoadProfiles(dir); err == nil || !strings.Contains(err.Error(), "broken.yaml") {
+		t.Fatalf("a profile whose template is not a valid policy must be refused, got %v", err)
+	}
+}

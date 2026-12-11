@@ -1,0 +1,4 @@
+# INVALID: mode token needs a token
+studio:
+  registry: { store: memory }
+  auth: { mode: token }

@@ -1,0 +1,27 @@
+# Built-in profile: business rule. The outcome is a typed value, and the author has to choose the default.
+id: business-rule
+name: Business rule
+description: Computes a value such as a fee, a tier or a route. The first matching rule wins; the author defines the value used when none matches.
+template:
+  description: ''
+  scope: { kind: business-rule }
+  inputSchema:
+    type: object
+    properties: {}
+  language: cel@1
+  outcomeType:
+    kind: value
+    schema: { type: number }
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+      - id: example-rule
+        when: 'false'
+        then: { outcome: 0, reason: Replace this rule }
+  onIndeterminate: error
+  mode: enforce
+authorMustSet:
+  - field: default
+    hint: The value to return when no rule matches, or none to leave the decision to the caller.
+    example: { outcome: 0 }

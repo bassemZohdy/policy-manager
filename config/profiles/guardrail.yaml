@@ -1,0 +1,22 @@
+# Built-in profile: guardrail. No match normally means allow (ADR-006).
+id: guardrail
+name: Guardrail
+description: Blocks or modifies an action when a rule matches. Everything else is allowed, and a failure denies.
+template:
+  description: ''
+  scope: { kind: agent-action }
+  inputSchema:
+    type: object
+    properties: {}
+  language: cel@1
+  outcomeType: { kind: enum, values: [ALLOW, DENY, MODIFY], closed: DENY, open: ALLOW }
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+      - id: example-rule
+        when: 'false'
+        then: { outcome: DENY, reason: Replace this rule }
+  default: { outcome: ALLOW }
+  onIndeterminate: { outcome: DENY }
+  mode: enforce

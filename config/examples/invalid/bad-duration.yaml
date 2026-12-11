@@ -1,0 +1,3 @@
+# INVALID: durations are a number and a unit
+verdict:
+  sync: { url: "http://studio-api:8081/v1/bundles/latest", interval: 10 seconds }

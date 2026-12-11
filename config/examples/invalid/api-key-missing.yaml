@@ -1,0 +1,5 @@
+# INVALID: mode apiKey needs a key
+verdict:
+  sync: { url: "http://studio-api:8081/v1/bundles/latest" }
+  interfaces:
+    http: { auth: { mode: apiKey } }

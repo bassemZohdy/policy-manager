@@ -1,0 +1,4 @@
+# INVALID: the postgres store needs a database URL
+studio:
+  registry: { store: postgres }
+  auth: { mode: none }

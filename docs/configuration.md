@@ -1,0 +1,114 @@
+# Configuration reference
+
+<!-- Generated from config/config.schema.json by `go run ./config/cmd/configdoc`. Do not edit. -->
+
+Every operational setting of Verdict and Studio (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
+decision: settings that can (defaults, failure modes, combinators, outcome types, the condition language) live in
+the policy and travel in the bundle.
+
+## Precedence
+
+From lowest to highest. A higher source replaces a lower one, option by option.
+
+1. Built-in defaults, listed below.
+2. A config file in YAML or JSON, named by `--config <path>` or `PM_CONFIG_FILE`. Its top-level keys are `verdict` and
+   `studio`; each component reads its own section.
+3. Environment variables.
+4. Command-line flags, `--<option path>=<value>`, for example `--verdict.sync.interval=30s`.
+
+## Environment variable names
+
+The name is derived from the option path: the prefix `PM_`, dots become underscores, camelCase words are split,
+everything is upper case. `verdict.sync.interval` is `PM_VERDICT_SYNC_INTERVAL` and
+`verdict.interfaces.http.maxRequestBytes` is `PM_VERDICT_INTERFACES_HTTP_MAX_REQUEST_BYTES`.
+
+A secret can also be read from a file: append `_FILE` to its variable and set it to a path, for example
+`PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY_FILE=/run/secrets/verdict-api-key`. Setting both forms is an error.
+
+## Validation
+
+The effective configuration is validated at startup against `config/config.schema.json`. An unknown option, file key,
+`PM_VERDICT_*` or `PM_STUDIO_*` variable or flag, a value of the wrong type, a missing required option, or an option of a
+later phase that is switched on stops the process with a message that names the option. Nothing is ignored
+silently. The effective configuration is logged at startup with secrets masked.
+
+Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `host:port`.
+
+## Verdict
+
+| Option | Environment variable | Type | Default | Secret | Description |
+|---|---|---|---|---|---|
+| `verdict.decisionLog.includeInput` | `PM_VERDICT_DECISION_LOG_INCLUDE_INPUT` | boolean | `true` | no | Whether a record carries the request input. |
+| `verdict.decisionLog.sink` | `PM_VERDICT_DECISION_LOG_SINK` | `stdout`, `discard` | `stdout` | no | Where decision records go. stdout writes JSON lines. |
+| `verdict.engines.cel.implementation` | `PM_VERDICT_ENGINES_CEL_IMPLEMENTATION` | `cel-go` | `cel-go` | no | Implementation of cel@1. |
+| `verdict.interfaces.grpc.adapters.extAuthz` | `PM_VERDICT_INTERFACES_GRPC_ADAPTERS_EXT_AUTHZ` | boolean | `false` | no | Envoy ext_authz adapter (FR-8.14). Phase 4: the option is reserved and must keep its default. |
+| `verdict.interfaces.grpc.auth.allowUnauthenticatedNonLoopback` | `PM_VERDICT_INTERFACES_GRPC_AUTH_ALLOW_UNAUTHENTICATED_NON_LOOPBACK` | boolean | `false` | no | Acknowledges serving with mode none on a non-loopback address (FR-8.6). The effective-configuration log warns about it. |
+| `verdict.interfaces.grpc.auth.apiKey` | `PM_VERDICT_INTERFACES_GRPC_AUTH_API_KEY` | string | empty | yes | The static API key. Required when mode is apiKey. |
+| `verdict.interfaces.grpc.auth.mode` | `PM_VERDICT_INTERFACES_GRPC_AUTH_MODE` | `none`, `apiKey` | `none` | no | Authentication mode of this interface. apiKey expects Authorization: Bearer <key>. mtls and jwt arrive in Phase 2. |
+| `verdict.interfaces.grpc.enabled` | `PM_VERDICT_INTERFACES_GRPC_ENABLED` | boolean | `false` | no | Serve the gRPC decision interface. |
+| `verdict.interfaces.grpc.listen` | `PM_VERDICT_INTERFACES_GRPC_LISTEN` | string | `127.0.0.1:9000` | no | Listen address as host:port. |
+| `verdict.interfaces.grpc.maxRequestBytes` | `PM_VERDICT_INTERFACES_GRPC_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request message accepted. |
+| `verdict.interfaces.grpc.requestTimeout` | `PM_VERDICT_INTERFACES_GRPC_REQUEST_TIMEOUT` | duration | `2s` | no | Time limit for one request. |
+| `verdict.interfaces.grpc.tls.certFile` | `PM_VERDICT_INTERFACES_GRPC_TLS_CERT_FILE` | string | empty | no | PEM certificate chain. Required when TLS is enabled. |
+| `verdict.interfaces.grpc.tls.enabled` | `PM_VERDICT_INTERFACES_GRPC_TLS_ENABLED` | boolean | `false` | no | Serve TLS on this listener. |
+| `verdict.interfaces.grpc.tls.keyFile` | `PM_VERDICT_INTERFACES_GRPC_TLS_KEY_FILE` | string | empty | no | PEM private key. Required when TLS is enabled. |
+| `verdict.interfaces.http.adapters.authzen` | `PM_VERDICT_INTERFACES_HTTP_ADAPTERS_AUTHZEN` | boolean | `false` | no | OpenID AuthZEN access evaluation adapter (FR-8.14). Phase 3: the option is reserved and must keep its default. |
+| `verdict.interfaces.http.auth.allowUnauthenticatedNonLoopback` | `PM_VERDICT_INTERFACES_HTTP_AUTH_ALLOW_UNAUTHENTICATED_NON_LOOPBACK` | boolean | `false` | no | Acknowledges serving with mode none on a non-loopback address (FR-8.6). The effective-configuration log warns about it. |
+| `verdict.interfaces.http.auth.apiKey` | `PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY` | string | empty | yes | The static API key. Required when mode is apiKey. |
+| `verdict.interfaces.http.auth.mode` | `PM_VERDICT_INTERFACES_HTTP_AUTH_MODE` | `none`, `apiKey` | `none` | no | Authentication mode of this interface. apiKey expects Authorization: Bearer <key>. mtls and jwt arrive in Phase 2. |
+| `verdict.interfaces.http.enabled` | `PM_VERDICT_INTERFACES_HTTP_ENABLED` | boolean | `true` | no | Serve the HTTP decision interface. |
+| `verdict.interfaces.http.endpoints.batch` | `PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH` | boolean | `false` | no | Batch decide (FR-4.6). Phase 2: the option is reserved and must keep its default. |
+| `verdict.interfaces.http.endpoints.decide` | `PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_DECIDE` | boolean | `true` | no | POST /v1/decide. When false the route answers ENDPOINT_DISABLED. |
+| `verdict.interfaces.http.listen` | `PM_VERDICT_INTERFACES_HTTP_LISTEN` | string | `127.0.0.1:8080` | no | Listen address as host:port. |
+| `verdict.interfaces.http.maxRequestBytes` | `PM_VERDICT_INTERFACES_HTTP_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request body accepted. |
+| `verdict.interfaces.http.requestTimeout` | `PM_VERDICT_INTERFACES_HTTP_REQUEST_TIMEOUT` | duration | `2s` | no | Time limit for one request. |
+| `verdict.interfaces.http.tls.certFile` | `PM_VERDICT_INTERFACES_HTTP_TLS_CERT_FILE` | string | empty | no | PEM certificate chain. Required when TLS is enabled. |
+| `verdict.interfaces.http.tls.enabled` | `PM_VERDICT_INTERFACES_HTTP_TLS_ENABLED` | boolean | `false` | no | Serve TLS on this listener. |
+| `verdict.interfaces.http.tls.keyFile` | `PM_VERDICT_INTERFACES_HTTP_TLS_KEY_FILE` | string | empty | no | PEM private key. Required when TLS is enabled. |
+| `verdict.interfaces.management.enabled` | `PM_VERDICT_INTERFACES_MANAGEMENT_ENABLED` | boolean | `true` | no | Serve the operations interface. |
+| `verdict.interfaces.management.listen` | `PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN` | string | `127.0.0.1:9090` | no | Listen address as host:port. |
+| `verdict.limits.maxBundleBytes` | `PM_VERDICT_LIMITS_MAX_BUNDLE_BYTES` | integer | `67108864` | no | Largest bundle Verdict downloads. |
+| `verdict.limits.maxRulesPerPolicy` | `PM_VERDICT_LIMITS_MAX_RULES_PER_POLICY` | integer | `1000` | no | A bundle with a larger policy is rejected and the bundle in use stays active. |
+| `verdict.log.format` | `PM_VERDICT_LOG_FORMAT` | `json`, `text` | `json` | no | Log line format. |
+| `verdict.log.level` | `PM_VERDICT_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` | no | Lowest level that is logged. |
+| `verdict.sync.apiKey` | `PM_VERDICT_SYNC_API_KEY` | string | empty | yes | API key sent to the bundle endpoint as a bearer token. Empty sends none. |
+| `verdict.sync.interval` | `PM_VERDICT_SYNC_INTERVAL` | duration | `10s` | no | Time between two polls. |
+| `verdict.sync.push.enabled` | `PM_VERDICT_SYNC_PUSH_ENABLED` | boolean | `false` | no | Bundle-change notification over SSE (FR-8.13). Phase 2: the option is reserved and must keep its default. |
+| `verdict.sync.timeout` | `PM_VERDICT_SYNC_TIMEOUT` | duration | `5s` | no | Timeout of one poll. |
+| `verdict.sync.url` | `PM_VERDICT_SYNC_URL` | string | required | no | URL of the bundle endpoint, for example http://studio-api:8081/v1/bundles/latest. |
+
+## Studio
+
+| Option | Environment variable | Type | Default | Secret | Description |
+|---|---|---|---|---|---|
+| `studio.auth.allowUnauthenticatedNonLoopback` | `PM_STUDIO_AUTH_ALLOW_UNAUTHENTICATED_NON_LOOPBACK` | boolean | `false` | no | Acknowledges running with mode none on a non-loopback address (FR-8.6). |
+| `studio.auth.mode` | `PM_STUDIO_AUTH_MODE` | `token`, `none` | `token` | no | token expects Authorization: Bearer <token> on every API call. |
+| `studio.auth.token` | `PM_STUDIO_AUTH_TOKEN` | string | empty | yes | The shared token. Required when mode is token. |
+| `studio.distribution.push.sse.enabled` | `PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED` | boolean | `false` | no | Bundle-change notification over SSE (FR-8.13). Phase 2: the option is reserved and must keep its default. |
+| `studio.environment` | `PM_STUDIO_ENVIRONMENT` | string | `default` | no | Name of the environment the bundle is built for. Environments and promotion arrive in Phase 2 (FR-2.11). |
+| `studio.interfaces.api.enabled` | `PM_STUDIO_INTERFACES_API_ENABLED` | boolean | `true` | no | Serve the management REST API. |
+| `studio.interfaces.bundles.apiKey` | `PM_STUDIO_INTERFACES_BUNDLES_API_KEY` | string | empty | yes | API key Verdict must send as a bearer token. Empty leaves the bundle endpoint open. |
+| `studio.interfaces.bundles.enabled` | `PM_STUDIO_INTERFACES_BUNDLES_ENABLED` | boolean | `true` | no | Serve the bundle endpoint that Verdict pulls from. |
+| `studio.interfaces.listen` | `PM_STUDIO_INTERFACES_LISTEN` | string | `127.0.0.1:8081` | no | Listen address of Studio as host:port. |
+| `studio.interfaces.maxRequestBytes` | `PM_STUDIO_INTERFACES_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request body accepted. |
+| `studio.interfaces.requestTimeout` | `PM_STUDIO_INTERFACES_REQUEST_TIMEOUT` | duration | `10s` | no | Time limit for one request. |
+| `studio.interfaces.tls.certFile` | `PM_STUDIO_INTERFACES_TLS_CERT_FILE` | string | empty | no | PEM certificate chain. Required when TLS is enabled. |
+| `studio.interfaces.tls.enabled` | `PM_STUDIO_INTERFACES_TLS_ENABLED` | boolean | `false` | no | Serve TLS on this listener. |
+| `studio.interfaces.tls.keyFile` | `PM_STUDIO_INTERFACES_TLS_KEY_FILE` | string | empty | no | PEM private key. Required when TLS is enabled. |
+| `studio.interfaces.ui.dir` | `PM_STUDIO_INTERFACES_UI_DIR` | string | empty | no | Directory with the built UI files. Empty serves the files built into the binary. |
+| `studio.interfaces.ui.enabled` | `PM_STUDIO_INTERFACES_UI_ENABLED` | boolean | `true` | no | Serve the web UI. false runs Studio headless. |
+| `studio.limits.maxPolicyBytes` | `PM_STUDIO_LIMITS_MAX_POLICY_BYTES` | integer | `262144` | no | Largest policy document accepted. |
+| `studio.limits.maxRulesPerPolicy` | `PM_STUDIO_LIMITS_MAX_RULES_PER_POLICY` | integer | `1000` | no | A draft with more rules fails validation. |
+| `studio.log.format` | `PM_STUDIO_LOG_FORMAT` | `json`, `text` | `json` | no | Log line format. |
+| `studio.log.level` | `PM_STUDIO_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` | no | Lowest level that is logged. |
+| `studio.profiles.dir` | `PM_STUDIO_PROFILES_DIR` | string | empty | no | Directory with additional purpose profiles (*.yaml). The built-in profiles are always available; a file with the same id replaces a built-in one. |
+| `studio.registry.databaseUrl` | `PM_STUDIO_REGISTRY_DATABASE_URL` | string | empty | yes | PostgreSQL connection URL. Required when store is postgres. |
+| `studio.registry.maxConnections` | `PM_STUDIO_REGISTRY_MAX_CONNECTIONS` | integer | `10` | no | Size of the database connection pool. |
+| `studio.registry.store` | `PM_STUDIO_REGISTRY_STORE` | `postgres`, `memory` | `postgres` | no | Adapter of the Registry repository. memory keeps nothing across restarts and is for tests and demos. |
+
+## Purpose profiles
+
+Profiles are authoring configuration: data, not code (FR-7.7). The built-in profiles are the files in
+`config/profiles/`, validated against `config/profile.schema.json`. `studio.profiles.dir` names a directory with
+more `*.yaml` files; adding a file there adds a profile with no code change. A profile pre-fills a new policy, and
+the policy then carries the values itself. Nothing is inherited from a profile at runtime.
