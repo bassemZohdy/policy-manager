@@ -229,10 +229,12 @@ function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc
 
 // A place in the rules where an evaluator outside the policy is asked: an
 // external engine, a classifier or an agent.
-function Evaluator(props: { node: Doc; index: number; count: number; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
+function Evaluator(props: { node: Doc; index: number; count: number; outcomeType: Doc | undefined; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
   const { node, index, count } = props;
   const title = `Rule ${index + 1}${node.id ? `: ${node.id}` : ''}`;
   const type: string = typeof node.type === 'string' ? node.type : '';
+  const classify: Doc | undefined = isObject(node.classify) ? node.classify : undefined;
+  const labels: Doc[] = classify && Array.isArray(classify.labels) ? classify.labels.filter(isObject) : [];
   const extra = [isObject(node.params) ? 'parameters' : '', isObject(node.breaker) ? 'its own circuit breaker' : ''].filter(Boolean);
   return (
     <fieldset class={props.issues.some(i => i.severity === 'error') ? 'rule has-error' : props.issues.length ? 'rule has-warning' : 'rule'}>
@@ -248,7 +250,7 @@ function Evaluator(props: { node: Doc; index: number; count: number; issues: Iss
             { value: 'engine', label: 'External decision engine' },
             { value: 'classifier', label: 'Classifier' },
             { value: 'agent', label: 'Agent' }]}
-          onChange={v => props.change(r => { if (v) r.type = v; else delete r.type; })} />
+          onChange={v => props.change(r => { if (v) r.type = v; else delete r.type; if (v !== 'classifier') delete r.classify; })} />
         <TextField label="Wait at most" code value={typeof node.timeout === 'string' ? node.timeout : ''} placeholder="200ms"
           hint="For example 200ms or 2s, at most 30s. No answer in that time makes this rule indeterminate."
           onChange={v => props.change(r => { r.timeout = v.trim(); })} />
@@ -258,6 +260,37 @@ function Evaluator(props: { node: Doc; index: number; count: number; issues: Iss
             onChange={v => props.change(r => { const n = Number(v); if (v.trim() !== '' && Number.isInteger(n)) r.priority = n; else delete r.priority; })} />
         )}
       </div>
+      {type === 'classifier' && (classify ? (
+        <div class="classify">
+          <div class="grid">
+            <TextField label="Text to classify" code value={typeof classify.text === 'string' ? classify.text : ''} placeholder="prompt"
+              hint="The input field that holds the text, for example prompt or message.content. Only this text is sent to the classifier."
+              onChange={v => props.change(r => { r.classify.text = v.trim(); })} />
+          </div>
+          <p class="section-note">The classifier returns a score from 0 to 1 for each label. The first line whose score is at least its threshold decides; when none does, this rule does not apply.</p>
+          {labels.map((l, i) => (
+            <div class="grid label-row" key={i}>
+              <TextField label={`Label ${i + 1}`} code value={typeof l.label === 'string' ? l.label : ''} placeholder="toxicity"
+                onChange={v => props.change(r => { r.classify.labels[i].label = v; })} />
+              <TextField label={`Score of label ${i + 1} is at least`} code value={l.atLeast === undefined ? '' : String(l.atLeast)} placeholder="0.8"
+                onChange={v => props.change(r => { const n = Number(v); if (v.trim() !== '' && Number.isFinite(n)) r.classify.labels[i].atLeast = n; else delete r.classify.labels[i].atLeast; })} />
+              <OutcomeField label={`Outcome of label ${i + 1}`} outcomeType={props.outcomeType} value={isObject(l.then) ? l.then.outcome : undefined}
+                onChange={v => props.change(r => { const e = r.classify.labels[i]; e.then = { ...(isObject(e.then) ? e.then : {}), outcome: v }; })} />
+              <TextField label={`Reason of label ${i + 1}`} value={isObject(l.then) && typeof l.then.reason === 'string' ? l.then.reason : ''}
+                onChange={v => props.change(r => { const e = r.classify.labels[i]; e.then = { ...(isObject(e.then) ? e.then : {}) }; if (v) e.then.reason = v; else delete e.then.reason; })} />
+              <button type="button" class="quiet danger" disabled={labels.length === 1} aria-label={`Remove label ${i + 1}`} onClick={() => props.change(r => { r.classify.labels.splice(i, 1); })}>Remove</button>
+            </div>
+          ))}
+          <div class="row">
+            <button type="button" class="quiet" onClick={() => props.change(r => { r.classify.labels.push({ label: '', atLeast: 0.8, then: { outcome: props.outcomeType?.closed ?? firstOutcome({ outcomeType: props.outcomeType }) } }); })}>Add label</button>
+            <button type="button" class="quiet" onClick={() => props.change(r => { delete r.classify; })}>Let the classifier answer with an outcome itself</button>
+          </div>
+        </div>
+      ) : (
+        <div class="row">
+          <button type="button" class="quiet" onClick={() => props.change(r => { r.classify = { text: '', labels: [{ label: '', atLeast: 0.8, then: { outcome: props.outcomeType?.closed ?? firstOutcome({ outcomeType: props.outcomeType }) } }] }; })}>Decide by label scores</button>
+        </div>
+      ))}
       {extra.length > 0 && <p class="section-note">This rule also has {extra.join(' and ')}, which are edited in the raw view.</p>}
       <IssueList issues={props.issues} />
       <div class="row">
@@ -401,7 +434,7 @@ function Rules({ doc, update, issues, policies }: { doc: Doc; update: Update; is
           move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
           remove={() => update(d => { d.body.rules.splice(i, 1); })} />
       ) : isObject(r) && r.kind === 'evaluator' ? (
-        <Evaluator key={i} node={r} index={i} count={rules.length} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
+        <Evaluator key={i} node={r} index={i} count={rules.length} outcomeType={doc.outcomeType} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
           change={fn => changeRule(i, fn)}
           move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
           remove={() => update(d => { d.body.rules.splice(i, 1); })} />

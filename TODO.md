@@ -10,10 +10,10 @@
   - [x] **FEAT-007.2** · mid · External engine leaves over HTTP: a generic evaluator protocol, OPA/Rego and DMN (FR-6.2)
     - Done when: a leaf answered by an OPA server and a leaf answered by a DMN decision service take part in a decision with their result in the trace, where the evaluators live is operational configuration, and an unreachable one is INDETERMINATE within its timeout; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.1
-  - [/] **FEAT-007.3** · mid · Classifier leaf for content guardrails (FR-6.3)
+  - [x] **FEAT-007.3** · mid · Classifier leaf for content guardrails (FR-6.3)
     - Done when: a guardrail policy decides from the labels and scores a classifier returns for a text in the input, with the scores in the trace and a threshold that is part of the policy; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.2
-  - [ ] **FEAT-007.4** · high · Agent leaf: shadow or advisory only, deterministic leaves first, enforce only through a reviewed promotion (FR-6.4)
+  - [/] **FEAT-007.4** · high · Agent leaf: shadow or advisory only, deterministic leaves first, enforce only through a reviewed promotion (FR-6.4)
     - Done when: an agent leaf is called only when no deterministic rule before it decided, a policy with one is refused in mode enforce unless a review approved exactly that, and the trace shows that an agent answered; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.2
   - [ ] **FEAT-007.5** · mid · Adapters: Envoy ext_authz and an agent-gateway guardrail webhook, each behind its own flag (FR-6.5, FR-8.14)

@@ -335,7 +335,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 |---|---|---|
 | FR-6.1 | CLI for validate, test, publish and diff, for use in CI ([cli/README.md](cli/README.md)). | 2 |
 | FR-6.2 | External engine leaves: OPA/Rego and DMN. Reached over HTTP from the runtime's evaluators file: an OPA server through its Data API, a DMN decision service through the Camunda 7 REST call, and any service that speaks the evaluator protocol ([spec/evaluator-protocol.md](spec/evaluator-protocol.md), ADR-031). | 4 |
-| FR-6.3 | Classifier leaf for content guardrails. | 4 |
+| FR-6.3 | Classifier leaf for content guardrails. A classifier leaf sends one text of the input, gets a score per label, and the thresholds in the policy decide; the scores are in the trace (ADR-032). | 4 |
 | FR-6.4 | Agent leaf, shadow or advisory only. Promotion to enforce is reviewed. Deterministic leaves run first so the agent is called only when they have not already decided. | 4 |
 | FR-6.5 | Adapters: Envoy ext_authz and an agent-gateway guardrail webhook. | 4 |
 | FR-6.6 | SDKs for common languages. | 5 |
@@ -513,6 +513,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D25 | AuthZEN adapter | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict answers AuthZEN access evaluation requests with the policy the configuration maps them to; the decision is true for the open decision of the policy's outcome type or the value true, and false for everything else ([ADR-029](docs/adr/029-authzen-adapter.md)). |
 | D26 | Evaluator leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a leaf is a child of a rule set that names an evaluator, its type and a required timeout; failure, timeout and an open circuit are INDETERMINATE; the timeout and the circuit breaker are part of the policy, where the evaluator runs is configuration ([ADR-030](docs/adr/030-evaluator-leaves.md)). |
 | D27 | Evaluators over HTTP | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: evaluators are not built in but reached over HTTP; an evaluators file per runtime says where each is; OPA and DMN are mappings on their own REST APIs, and the leaf's params name the document or decision ([ADR-031](docs/adr/031-evaluators-over-http.md)). |
+| D28 | Classifier leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: the classifier returns scores and the policy's thresholds decide; only the text is sent; a missing score is a failure; the trace node carries the scores ([ADR-032](docs/adr/032-classifier-leaves.md)). |
 
 Where each decision is recorded:
 
@@ -542,6 +543,7 @@ Where each decision is recorded:
 | D25 | ADR-029 |
 | D26 | ADR-030 |
 | D27 | ADR-031 |
+| D28 | ADR-032 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

@@ -25,6 +25,7 @@ var requiredCoverage = []string{
 	// FEAT-007.1: evaluator leaves.
 	"fr-1.11/fired", "fr-1.11/not-applicable", "fr-1.11/not-asked", "fr-1.11/trace", "fr-1.11/invalid-outcome", "fr-1.11/combinator", "fr-1.11/agent",
 	"fr-4.10/error", "fr-4.10/timeout", "fr-4.10/skip",
+	"fr-6.3/fired", "fr-6.3/scores", "fr-6.3/threshold", "fr-6.3/below", "fr-6.3/not-asked", "fr-6.3/no-text", "fr-6.3/not-a-string", "fr-6.3/bad-scores", "fr-6.3/error",
 }
 
 func TestPolicyVectors(t *testing.T) {

@@ -305,6 +305,9 @@ type TraceNode struct {
 	// (engine, classifier or agent).
 	Evaluator     *string `protobuf:"bytes,10,opt,name=evaluator,proto3,oneof" json:"evaluator,omitempty"`
 	EvaluatorType *string `protobuf:"bytes,11,opt,name=evaluator_type,json=evaluatorType,proto3,oneof" json:"evaluator_type,omitempty"`
+	// Set on a classifier leaf that decides by thresholds: the score of each
+	// label the policy asks about.
+	Scores        map[string]float64 `protobuf:"bytes,12,rep,name=scores,proto3" json:"scores,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -414,6 +417,13 @@ func (x *TraceNode) GetEvaluatorType() string {
 		return *x.EvaluatorType
 	}
 	return ""
+}
+
+func (x *TraceNode) GetScores() map[string]float64 {
+	if x != nil {
+		return x.Scores
+	}
+	return nil
 }
 
 type Indeterminate struct {
@@ -728,7 +738,7 @@ const file_decision_api_proto_rawDesc = "" +
 	"\x0fdefault_applied\x18\x05 \x01(\bR\x0edefaultApplied\x128\n" +
 	"\x18on_indeterminate_applied\x18\x06 \x01(\bR\x16onIndeterminateApplied\x12B\n" +
 	"\tevaluated\x18\a \x03(\v2$.policymanager.decision.v1.TraceNodeR\tevaluated\x12N\n" +
-	"\rindeterminate\x18\b \x01(\v2(.policymanager.decision.v1.IndeterminateR\rindeterminate\"\xe0\x03\n" +
+	"\rindeterminate\x18\b \x01(\v2(.policymanager.decision.v1.IndeterminateR\rindeterminate\"\xe5\x04\n" +
 	"\tTraceNode\x12\x12\n" +
 	"\x04rule\x18\x01 \x01(\tR\x04rule\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x18\n" +
@@ -741,7 +751,11 @@ const file_decision_api_proto_rawDesc = "" +
 	"\tevaluated\x18\t \x03(\v2$.policymanager.decision.v1.TraceNodeR\tevaluated\x12!\n" +
 	"\tevaluator\x18\n" +
 	" \x01(\tH\x03R\tevaluator\x88\x01\x01\x12*\n" +
-	"\x0eevaluator_type\x18\v \x01(\tH\x04R\revaluatorType\x88\x01\x01B\b\n" +
+	"\x0eevaluator_type\x18\v \x01(\tH\x04R\revaluatorType\x88\x01\x01\x12H\n" +
+	"\x06scores\x18\f \x03(\v20.policymanager.decision.v1.TraceNode.ScoresEntryR\x06scores\x1a9\n" +
+	"\vScoresEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01B\b\n" +
 	"\x06_errorB\t\n" +
 	"\a_policyB\n" +
 	"\n" +
@@ -783,7 +797,7 @@ func file_decision_api_proto_rawDescGZIP() []byte {
 	return file_decision_api_proto_rawDescData
 }
 
-var file_decision_api_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_decision_api_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_decision_api_proto_goTypes = []any{
 	(*DecideRequest)(nil),       // 0: policymanager.decision.v1.DecideRequest
 	(*DecideResponse)(nil),      // 1: policymanager.decision.v1.DecideResponse
@@ -794,30 +808,32 @@ var file_decision_api_proto_goTypes = []any{
 	(*DecideBatchResponse)(nil), // 6: policymanager.decision.v1.DecideBatchResponse
 	(*DecideResult)(nil),        // 7: policymanager.decision.v1.DecideResult
 	(*DecideError)(nil),         // 8: policymanager.decision.v1.DecideError
-	(*structpb.Struct)(nil),     // 9: google.protobuf.Struct
-	(*structpb.Value)(nil),      // 10: google.protobuf.Value
+	nil,                         // 9: policymanager.decision.v1.TraceNode.ScoresEntry
+	(*structpb.Struct)(nil),     // 10: google.protobuf.Struct
+	(*structpb.Value)(nil),      // 11: google.protobuf.Value
 }
 var file_decision_api_proto_depIdxs = []int32{
-	9,  // 0: policymanager.decision.v1.DecideRequest.input:type_name -> google.protobuf.Struct
-	10, // 1: policymanager.decision.v1.DecideResponse.outcome:type_name -> google.protobuf.Value
-	9,  // 2: policymanager.decision.v1.DecideResponse.obligations:type_name -> google.protobuf.Struct
+	10, // 0: policymanager.decision.v1.DecideRequest.input:type_name -> google.protobuf.Struct
+	11, // 1: policymanager.decision.v1.DecideResponse.outcome:type_name -> google.protobuf.Value
+	10, // 2: policymanager.decision.v1.DecideResponse.obligations:type_name -> google.protobuf.Struct
 	2,  // 3: policymanager.decision.v1.DecideResponse.trace:type_name -> policymanager.decision.v1.Trace
 	3,  // 4: policymanager.decision.v1.Trace.evaluated:type_name -> policymanager.decision.v1.TraceNode
 	4,  // 5: policymanager.decision.v1.Trace.indeterminate:type_name -> policymanager.decision.v1.Indeterminate
 	3,  // 6: policymanager.decision.v1.TraceNode.evaluated:type_name -> policymanager.decision.v1.TraceNode
-	0,  // 7: policymanager.decision.v1.DecideBatchRequest.requests:type_name -> policymanager.decision.v1.DecideRequest
-	7,  // 8: policymanager.decision.v1.DecideBatchResponse.results:type_name -> policymanager.decision.v1.DecideResult
-	1,  // 9: policymanager.decision.v1.DecideResult.output:type_name -> policymanager.decision.v1.DecideResponse
-	8,  // 10: policymanager.decision.v1.DecideResult.error:type_name -> policymanager.decision.v1.DecideError
-	0,  // 11: policymanager.decision.v1.DecisionService.Decide:input_type -> policymanager.decision.v1.DecideRequest
-	5,  // 12: policymanager.decision.v1.DecisionService.DecideBatch:input_type -> policymanager.decision.v1.DecideBatchRequest
-	1,  // 13: policymanager.decision.v1.DecisionService.Decide:output_type -> policymanager.decision.v1.DecideResponse
-	6,  // 14: policymanager.decision.v1.DecisionService.DecideBatch:output_type -> policymanager.decision.v1.DecideBatchResponse
-	13, // [13:15] is the sub-list for method output_type
-	11, // [11:13] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	9,  // 7: policymanager.decision.v1.TraceNode.scores:type_name -> policymanager.decision.v1.TraceNode.ScoresEntry
+	0,  // 8: policymanager.decision.v1.DecideBatchRequest.requests:type_name -> policymanager.decision.v1.DecideRequest
+	7,  // 9: policymanager.decision.v1.DecideBatchResponse.results:type_name -> policymanager.decision.v1.DecideResult
+	1,  // 10: policymanager.decision.v1.DecideResult.output:type_name -> policymanager.decision.v1.DecideResponse
+	8,  // 11: policymanager.decision.v1.DecideResult.error:type_name -> policymanager.decision.v1.DecideError
+	0,  // 12: policymanager.decision.v1.DecisionService.Decide:input_type -> policymanager.decision.v1.DecideRequest
+	5,  // 13: policymanager.decision.v1.DecisionService.DecideBatch:input_type -> policymanager.decision.v1.DecideBatchRequest
+	1,  // 14: policymanager.decision.v1.DecisionService.Decide:output_type -> policymanager.decision.v1.DecideResponse
+	6,  // 15: policymanager.decision.v1.DecisionService.DecideBatch:output_type -> policymanager.decision.v1.DecideBatchResponse
+	14, // [14:16] is the sub-list for method output_type
+	12, // [12:14] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_decision_api_proto_init() }
@@ -839,7 +855,7 @@ func file_decision_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_decision_api_proto_rawDesc), len(file_decision_api_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

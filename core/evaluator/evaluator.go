@@ -45,6 +45,12 @@ type Request struct {
 	Node    string         // the id of the leaf
 	Input   map[string]any // the input of the decision, as plain JSON values
 	Params  map[string]any // the leaf's `params` from the policy, nil when it has none
+
+	// For a classifier leaf with a `classify` part (FR-6.3): the text to
+	// label and the labels the policy asks about. Input is then not sent:
+	// a classifier gets the text and nothing else of the decision.
+	Text   string
+	Labels []string
 }
 
 // Result statuses. A leaf that cannot answer returns an error, not a
@@ -60,6 +66,11 @@ type Result struct {
 	Outcome     any // for FIRED; Core checks it against the policy's outcome type
 	Reason      string
 	Obligations []map[string]any
+
+	// Scores is the answer to a request with Labels: for each label a
+	// score from 0 to 1. The policy's thresholds decide what a score
+	// means, so Status and Outcome are not used.
+	Scores map[string]float64
 }
 
 // Evaluator answers leaves. Evaluate must be safe for concurrent use and

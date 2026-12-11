@@ -157,3 +157,12 @@ cases:
 - file: evaluator-timeout-too-long.yaml
   layer: semantic
   reason: an evaluator leaf waits at most 30s
+- file: classify-on-engine.yaml
+  layer: semantic
+  reason: only a leaf of type classifier decides by label thresholds (FR-6.3)
+- file: classify-outcome-not-in-enum.yaml
+  layer: semantic
+  reason: the outcome of a label is of the policy's outcome type
+- file: classify-threshold-zero.yaml
+  layer: schema
+  reason: a threshold is above 0 and at most 1

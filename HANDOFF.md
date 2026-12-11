@@ -353,4 +353,13 @@ calls at compile (`EVALUATOR_PARAMS`). `TestAgainstOPA` runs against a
 real `opa` when `PM_TEST_OPA` or the PATH has one (CI builds it in the
 job `external-engines`); the DMN mapping has only a stand-in server.
 
-Next in the backlog: FEAT-007.3 (classifier leaf).
+FEAT-007.3 is done (ADR-032, D28, Proposed): a classifier leaf with a
+`classify` part (`text`, `labels` with `atLeast` and `then`) is decided
+in Core (`askLeaf`): the evaluator gets `Request.Text` and `Labels`,
+returns `Result.Scores`, and the first threshold reached fires. The
+trace node has `scores` (output schema, proto field 12). Over HTTP the
+evaluator protocol carries `text`/`labels` and `scores`. Vectors:
+`spec/conformance/policy/classifier.yaml`. The form edits labels and
+thresholds. Not done: a mapping onto a specific model server's API.
+
+Next in the backlog: FEAT-007.4 (agent leaf and reviewed promotion).

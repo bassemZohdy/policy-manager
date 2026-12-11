@@ -251,20 +251,41 @@ func known(params map[string]any, keys ...string) error {
 type plain struct{ *client }
 
 type wireResult struct {
-	Status      string           `json:"status"`
-	Outcome     any              `json:"outcome"`
-	Reason      string           `json:"reason"`
-	Obligations []map[string]any `json:"obligations"`
+	Scores      map[string]*float64 `json:"scores"`
+	Status      string              `json:"status"`
+	Outcome     any                 `json:"outcome"`
+	Reason      string              `json:"reason"`
+	Obligations []map[string]any    `json:"obligations"`
 }
 
 func (p *plain) Evaluate(ctx context.Context, req evaluator.Request) (evaluator.Result, error) {
-	body := map[string]any{"policy": req.Policy, "version": req.Version, "node": req.Node, "input": req.Input}
+	body := map[string]any{"policy": req.Policy, "version": req.Version, "node": req.Node}
 	if req.Params != nil {
 		body["params"] = req.Params
+	}
+	// A classifier that the policy asks for scores gets the text and the
+	// labels, and nothing else of the input.
+	classify := req.Labels != nil
+	if classify {
+		body["text"], body["labels"] = req.Text, req.Labels
+	} else {
+		body["input"] = req.Input
 	}
 	var out wireResult
 	if err := p.post(ctx, p.base, body, &out); err != nil {
 		return evaluator.Result{}, err
+	}
+	if classify {
+		if out.Scores == nil {
+			return evaluator.Result{}, fmt.Errorf("the classifier answered without scores")
+		}
+		scores := make(map[string]float64, len(out.Scores))
+		for label, score := range out.Scores {
+			if score != nil { // a null score is no score
+				scores[label] = *score
+			}
+		}
+		return evaluator.Result{Scores: scores}, nil
 	}
 	switch out.Status {
 	case evaluator.Fired:

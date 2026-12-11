@@ -113,6 +113,9 @@ type TraceNode struct {
 	// its type. Present whether or not it answered.
 	Evaluator     string `json:"evaluator,omitempty"`
 	EvaluatorType string `json:"evaluatorType,omitempty"`
+	// On a classifier leaf with a classify part: the score the classifier
+	// gave each label the policy asks about (FR-6.3).
+	Scores map[string]float64 `json:"scores,omitempty"`
 }
 
 // PlainJSON converts a value to the plain JSON value model (maps, slices,

@@ -24,6 +24,7 @@ type result struct {
 	outcome     any
 	reason      string
 	obligations []map[string]any
+	scores      map[string]float64 // of a classifier leaf
 	// for INDETERMINATE
 	cause   string
 	rule    string
@@ -190,7 +191,7 @@ func evalReference(n *node, in evalInput, trace *[]TraceNode) result {
 func (p *Policy) evalLeaf(n *node, in evalInput, trace *[]TraceNode) result {
 	l := n.leaf
 	res := p.askLeaf(n, in)
-	tn := TraceNode{Rule: n.id, Status: res.status, Error: res.message, Evaluator: l.name, EvaluatorType: l.typ}
+	tn := TraceNode{Rule: n.id, Status: res.status, Error: res.message, Evaluator: l.name, EvaluatorType: l.typ, Scores: res.scores}
 	*trace = append(*trace, tn)
 	return res
 }
@@ -199,6 +200,24 @@ func (p *Policy) askLeaf(n *node, in evalInput) result {
 	l := n.leaf
 	ind := func(cause, format string, a ...any) result {
 		return result{status: Indeterminate, cause: cause, rule: n.id, message: fmt.Sprintf(format, a...)}
+	}
+	req := evaluator.Request{Policy: p.ID, Version: p.Version, Node: n.id, Input: in.raw, Params: l.params}
+	if c := l.classify; c != nil {
+		// A text that is not there is not labelled, and the classifier is
+		// not asked: the leaf does not apply.
+		var at any = in.raw
+		for _, name := range c.text {
+			m, _ := at.(map[string]any)
+			at = m[name]
+		}
+		text, isText := at.(string)
+		switch {
+		case at == nil || (isText && text == ""):
+			return result{status: NotApplicable}
+		case !isText:
+			return ind(CauseInvalidInput, "the text to classify, input.%s, is not a string", strings.Join(c.text, "."))
+		}
+		req.Input, req.Text, req.Labels = nil, text, c.labels
 	}
 	if l.ev == nil {
 		return ind(CauseEvaluatorUnavailable, "evaluator %s is not available here", l.name)
@@ -225,7 +244,7 @@ func (p *Policy) askLeaf(n *node, in evalInput) result {
 				done <- answer{err: fmt.Errorf("the evaluator panicked: %v", r)}
 			}
 		}()
-		res, err := l.ev.Evaluate(ctx, evaluator.Request{Policy: p.ID, Version: p.Version, Node: n.id, Input: in.raw, Params: l.params})
+		res, err := l.ev.Evaluate(ctx, req)
 		done <- answer{res, err}
 	}()
 	var a answer
@@ -233,6 +252,9 @@ func (p *Policy) askLeaf(n *node, in evalInput) result {
 	case a = <-done:
 	case <-ctx.Done():
 		a.err = ctx.Err()
+	}
+	if a.err == nil && l.classify != nil {
+		a.err = l.classify.checkScores(a.res.Scores)
 	}
 	if a.err != nil {
 		l.record(false, time.Now())
@@ -242,6 +264,20 @@ func (p *Policy) askLeaf(n *node, in evalInput) result {
 		return ind(CauseEvaluatorError, "evaluator %s: %v", l.name, a.err)
 	}
 	l.record(true, time.Now())
+	if c := l.classify; c != nil {
+		// Only the labels the policy asks about are kept: what else a
+		// classifier returns is not part of the decision.
+		scores := make(map[string]float64, len(c.labels))
+		for _, label := range c.labels {
+			scores[label] = a.res.Scores[label]
+		}
+		for _, r := range c.rules {
+			if scores[r.label] >= r.atLeast {
+				return result{status: Fired, outcome: r.outcome, reason: r.reason, obligations: r.obligations, scores: scores}
+			}
+		}
+		return result{status: NotApplicable, scores: scores}
+	}
 	switch a.res.Status {
 	case evaluator.NotApplicable:
 		return result{status: NotApplicable}
@@ -253,6 +289,22 @@ func (p *Policy) askLeaf(n *node, in evalInput) result {
 		return result{status: Fired, outcome: outcome, reason: a.res.Reason, obligations: a.res.Obligations}
 	}
 	return ind(CauseEvaluatorError, "evaluator %s answered with the status %q, which is not FIRED or NOT_APPLICABLE", l.name, a.res.Status)
+}
+
+// checkScores says what is wrong with the scores a classifier returned: a
+// label that was asked about must have a score from 0 to 1. A missing
+// score is not read as 0, which would let the text pass.
+func (c *classify) checkScores(scores map[string]float64) error {
+	for _, label := range c.labels {
+		score, ok := scores[label]
+		switch {
+		case !ok:
+			return fmt.Errorf("the classifier returned no score for the label %s", label)
+		case math.IsNaN(score) || score < 0 || score > 1:
+			return fmt.Errorf("the score of the label %s is not a number from 0 to 1", label)
+		}
+	}
+	return nil
 }
 
 // allow says whether the leaf's evaluator may be asked now. While the

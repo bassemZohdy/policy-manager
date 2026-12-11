@@ -246,6 +246,39 @@
         "type": { "description": "What kind of evaluator it is. An agent is not deterministic: a policy with an agent leaf runs in shadow or advisory mode (FR-6.4).", "enum": ["engine", "classifier", "agent"] },
         "timeout": { "description": "How long the decision waits for the evaluator, for example 200ms or 2s, at most 30s. Part of the policy, because a timeout changes the decision (FR-4.10).", "type": "string", "pattern": "^[0-9]+(ms|s)$" },
         "params": { "description": "Passed to the evaluator with every call. What it means is the evaluator's.", "type": "object" },
+        "classify": {
+          "description": "For a leaf of type classifier (FR-6.3): the classifier is sent one text of the input and returns a score from 0 to 1 for each label asked about; the thresholds here decide. The first entry of labels whose score is at least its threshold fires; when none does the leaf does not apply. A text that is absent or empty is not sent and the leaf does not apply. Without this part the evaluator answers with an outcome itself.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "labels"],
+          "properties": {
+            "text": { "description": "The input field that holds the text, as names separated by dots, for example prompt or message.content.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$" },
+            "labels": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["label", "atLeast", "then"],
+                "properties": {
+                  "label": { "description": "A label the classifier knows.", "type": "string", "minLength": 1, "maxLength": 100 },
+                  "atLeast": { "description": "The threshold: the entry fires when the score of the label is this or higher.", "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+                  "then": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["outcome"],
+                    "properties": {
+                      "outcome": { "$ref": "#/$defs/outcomeValue" },
+                      "reason": { "type": "string" },
+                      "obligations": { "type": "array", "items": { "$ref": "#/$defs/obligation" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "breaker": {
           "description": "The circuit breaker of this leaf (FR-4.10). After this many failures in a row the evaluator is not asked for the cooldown, and the node is INDETERMINATE at once; then one call is tried. Defaults: 5 failures, 10s.",
           "type": "object",

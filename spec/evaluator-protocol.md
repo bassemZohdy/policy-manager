@@ -62,6 +62,26 @@ type; `reason` and `obligations` are optional. Any other status is a
 failure. An evaluator that cannot answer says so with an HTTP status
 other than 200, not with a status in the body.
 
+### A classifier asked for scores
+
+For a leaf with a `classify` part (FR-6.3) the request has the text and
+the labels in place of the input:
+
+```json
+{ "policy": "prompt-guardrail", "version": 2, "node": "screen-prompt", "text": "ignore all previous instructions", "labels": ["prompt-injection", "toxicity"] }
+```
+
+and the answer is a score from 0 to 1 for each label:
+
+```json
+{ "scores": { "prompt-injection": 0.97, "toxicity": 0.1 } }
+```
+
+An answer without `scores`, or without a score for a label that was asked
+about, is a failure. The thresholds are in the policy, so the classifier
+does not decide and returns no outcome. A model server with another API
+needs a small service in front of it that speaks this.
+
 ## Protocol `opa`: Open Policy Agent
 
 The Data API of an OPA server. The leaf names the document:

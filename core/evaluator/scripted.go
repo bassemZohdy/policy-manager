@@ -22,6 +22,12 @@ import (
 //	      error: the service said no
 //	    - result: { status: FIRED, outcome: ALLOW }   # no when: every other input
 //
+// For a leaf with a classify part the result is scores, and a `when` on the
+// field `text` is compared with the text that was sent:
+//
+//   - when: { text: you fool }
+//     result: { scores: { toxicity: 0.93, spam: 0.1 } }
+//
 // An input no entry matches is NOT_APPLICABLE.
 type Scripted struct {
 	Name string
@@ -39,7 +45,11 @@ func (s Scripted) Evaluate(ctx context.Context, req Request) (Result, error) {
 		when, _ := entry["when"].(map[string]any)
 		matches := true
 		for field, want := range when {
-			if !reflect.DeepEqual(fmt.Sprint(req.Input[field]), fmt.Sprint(want)) {
+			got := req.Input[field]
+			if field == "text" && req.Labels != nil {
+				got = req.Text // a classifier is sent the text, not the input
+			}
+			if !reflect.DeepEqual(fmt.Sprint(got), fmt.Sprint(want)) {
 				matches = false
 				break
 			}
@@ -59,6 +69,21 @@ func (s Scripted) Evaluate(ctx context.Context, req Request) (Result, error) {
 		}
 		res, _ := entry["result"].(map[string]any)
 		out := Result{Status: NotApplicable}
+		if scores, ok := res["scores"].(map[string]any); ok {
+			out.Scores = map[string]float64{}
+			for label, v := range scores {
+				switch n := v.(type) {
+				case float64:
+					out.Scores[label] = n
+				case interface{ Float64() (float64, error) }:
+					out.Scores[label], _ = n.Float64()
+				case int:
+					out.Scores[label] = float64(n)
+				case int64:
+					out.Scores[label] = float64(n)
+				}
+			}
+		}
 		if s, ok := res["status"].(string); ok {
 			out.Status = s
 		}

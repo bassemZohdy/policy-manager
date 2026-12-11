@@ -149,6 +149,28 @@ try {
   await page.getByText('asked the engine risk-engine').waitFor();
   await page.locator('.output p').filter({ hasText: 'EVALUATOR_UNAVAILABLE' }).waitFor();
   await shot('19-evaluator-leaf');
+
+  // A classifier decides by thresholds that are part of the policy (FR-6.3).
+  await page.getByRole('tab', { name: 'Edit' }).click();
+  await page.getByLabel('Type', { exact: true }).selectOption('classifier');
+  await page.getByRole('button', { name: 'Decide by label scores' }).click();
+  await page.getByLabel('Text to classify').fill('tool');
+  await page.getByLabel('Label 1', { exact: true }).fill('toxicity');
+  await page.getByLabel('Score of label 1 is at least').fill('0.9');
+  await page.getByLabel('Reason of label 1').fill('Abusive');
+  await page.getByRole('button', { name: 'Add label' }).click();
+  await page.getByLabel('Label 2', { exact: true }).fill('spam');
+  await page.getByLabel('Score of label 2 is at least').fill('2');
+  await page.locator('.rule .issues li.error').first().waitFor();
+  await page.getByLabel('Score of label 2 is at least').fill('0.5');
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await shot('19b-classifier-leaf');
+  await page.getByRole('tab', { name: 'Raw JSON' }).click();
+  const classifier = JSON.parse(await page.getByLabel('Document (JSON)').inputValue()).body.rules.at(-1);
+  assert.deepEqual(classifier.classify, { text: 'tool', labels: [
+    { label: 'toxicity', atLeast: 0.9, then: { outcome: 'DENY', reason: 'Abusive' } },
+    { label: 'spam', atLeast: 0.5, then: { outcome: 'DENY' } },
+  ] });
   await page.getByRole('tab', { name: 'Edit' }).click();
   await page.getByRole('button', { name: 'Remove Rule 2: rule-2' }).click();
 

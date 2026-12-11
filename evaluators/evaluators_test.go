@@ -104,6 +104,30 @@ func TestEvaluatorProtocol(t *testing.T) {
 	}
 }
 
+// A classifier asked for scores gets the text and the labels, not the input.
+func TestClassifierOverTheEvaluatorProtocol(t *testing.T) {
+	answer := `{"scores":{"toxicity":0.93,"spam":0.1,"other":null}}`
+	s := serve(t, func(string, map[string]any) (int, string) { return 200, answer })
+	ev := one(t, "http", s.URL, func(d *Definition) { d.Type = "classifier" })
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req := evaluator.Request{Policy: "p", Version: 1, Node: "label", Text: "you fool", Labels: []string{"toxicity", "spam"}}
+	res, err := ev.Evaluate(ctx, req)
+	if err != nil || !reflect.DeepEqual(res.Scores, map[string]float64{"toxicity": 0.93, "spam": 0.1}) {
+		t.Fatalf("got %+v %v", res, err)
+	}
+	want := map[string]any{"policy": "p", "version": float64(1), "node": "label", "text": "you fool", "labels": []any{"toxicity", "spam"}}
+	if !reflect.DeepEqual(s.body, want) {
+		t.Errorf("request: %v", s.body)
+	}
+	for name, bad := range map[string]string{"an outcome and no scores": `{"status":"FIRED","outcome":"DENY"}`, "scores that are not numbers": `{"scores":{"toxicity":"high"}}`, "scores as a list": `{"scores":[0.9]}`} {
+		answer = bad
+		if res, err := ev.Evaluate(ctx, req); err == nil {
+			t.Errorf("%s must be an error, got %+v", name, res)
+		}
+	}
+}
+
 func TestAnEvaluatorIsNotFollowedElsewhere(t *testing.T) {
 	asked := false
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

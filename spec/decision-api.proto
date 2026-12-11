@@ -90,6 +90,9 @@ message TraceNode {
   // (engine, classifier or agent).
   optional string evaluator = 10;
   optional string evaluator_type = 11;
+  // Set on a classifier leaf that decides by thresholds: the score of each
+  // label the policy asks about.
+  map<string, double> scores = 12;
 }
 
 message Indeterminate {

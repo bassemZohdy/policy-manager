@@ -211,3 +211,6 @@ code.wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
 .rollout .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .share-bar { height: .6rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; max-width: 28rem; }
 .share-bar span { display: block; height: 100%; background: var(--accent); }
+
+.classify { border-top: 1px dashed var(--border); padding-top: .75rem; margin-bottom: .5rem; }
+.label-row { border-left: 3px solid var(--border); padding-left: .75rem; align-items: end; }

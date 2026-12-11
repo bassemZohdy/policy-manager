@@ -164,11 +164,31 @@ type onIndeterminate struct {
 // leafEval is an evaluator leaf (FR-1.11): a node answered by an evaluator
 // outside the policy's own rules, within a timeout, behind a circuit
 // breaker (FR-4.10).
+// classify is the part of a classifier leaf that says which text is
+// labelled and what a score means (FR-6.3). The thresholds are here, in
+// the policy, and not in the classifier or its configuration.
+type classify struct {
+	text   []string // the path of the text in the input
+	labels []string // the labels asked about, each once, in the order of the policy
+	asked  map[string]bool
+	rules  []labelRule
+}
+
+// labelRule fires when the score of its label is at least its threshold.
+type labelRule struct {
+	label       string
+	atLeast     float64
+	outcome     any
+	reason      string
+	obligations []map[string]any
+}
+
 type leafEval struct {
 	name     string
 	typ      string
 	timeout  time.Duration
 	params   map[string]any
+	classify *classify           // nil: the evaluator answers with an outcome
 	ev       evaluator.Evaluator // nil: there is none where this policy was compiled
 	failures int                 // consecutive failures that open the circuit
 	cooldown time.Duration       // how long it stays open
@@ -544,6 +564,37 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				if v, ok := b["cooldown"]; ok {
 					l.cooldown = duration("breaker/cooldown", v, 0)
 				}
+			}
+			if c, ok := raw["classify"].(map[string]any); ok {
+				if l.typ != evaluator.TypeClassifier {
+					fail("CLASSIFY_TYPE", path+"/classify", "only a leaf of type classifier has a classify part")
+				}
+				text, _ := c["text"].(string)
+				cl := &classify{text: strings.Split(text, ".")}
+				labels, _ := c["labels"].([]any)
+				for i, e := range labels {
+					m, _ := e.(map[string]any)
+					then, _ := m["then"].(map[string]any)
+					r := labelRule{}
+					r.label, _ = m["label"].(string)
+					r.atLeast, _ = m["atLeast"].(json.Number).Float64()
+					r.outcome = checkOutcome(fmt.Sprintf("%s/classify/labels/%d/then/outcome", path, i), then["outcome"])
+					r.reason, _ = then["reason"].(string)
+					if obs, ok := then["obligations"].([]any); ok {
+						for _, o := range obs {
+							r.obligations = append(r.obligations, toPlain(o).(map[string]any))
+						}
+					}
+					if !cl.asked[r.label] {
+						if cl.asked == nil {
+							cl.asked = map[string]bool{}
+						}
+						cl.asked[r.label] = true
+						cl.labels = append(cl.labels, r.label)
+					}
+					cl.rules = append(cl.rules, r)
+				}
+				l.classify = cl
 			}
 			// An agent judges, and is not deterministic: its answer is
 			// logged or given as advice until a person has reviewed the

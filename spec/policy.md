@@ -39,7 +39,7 @@ these. Core reports each with a stable code. The files under
 | `UNSUPPORTED_ON_INDETERMINATE` | `onIndeterminate` is one of the values above. |
 | `OUTCOME_TYPE_NOT_FOUND` | An outcome type given by name alone is one that is registered. |
 | `REFERENCE_NOT_FOUND`, `REFERENCE_INVALID`, `REFERENCE_CYCLE`, `REFERENCE_TOO_DEEP`, `REFERENCE_OUTCOME_TYPE`, `REFERENCE_MODE`, `REFERENCE_AS_BODY` | The rules for a reference to another policy; see [References](#references). |
-| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_PARAMS`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `AGENT_MODE` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
+| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_PARAMS`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `CLASSIFY_TYPE`, `AGENT_MODE` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
@@ -406,6 +406,43 @@ Rules, each with its code:
 | `EVALUATOR_AS_BODY` | A leaf is a child of a rule set, not the whole body, so that the policy says what happens when the evaluator does not decide. |
 | `EVALUATOR_PARAMS` | The leaf's `params` are ones the evaluator can work with. What each kind of evaluator takes is in [evaluator-protocol.md](evaluator-protocol.md). |
 | `AGENT_MODE` | A policy with a leaf of type `agent` runs in mode `shadow` or `advisory` (FR-6.4). |
+
+### Classifier leaves
+
+A leaf of type `classifier` can decide by thresholds (FR-6.3, ADR-032):
+
+```yaml
+- kind: evaluator
+  id: screen-prompt
+  evaluator: content-classifier
+  type: classifier
+  timeout: 500ms
+  classify:
+    text: prompt                       # the input field with the text; dots for a nested one
+    labels:
+      - { label: toxicity, atLeast: 0.9, then: { outcome: DENY, reason: The prompt is abusive } }
+      - { label: toxicity, atLeast: 0.6, then: { outcome: REVIEW } }
+```
+
+The classifier is sent the text and the labels, and nothing else of the
+input. It returns a score from 0 to 1 for each label. The entries of
+`labels` are read in order and the first whose score is at least `atLeast`
+fires its `then`; when none does the leaf is `N`. What a score means is
+therefore in the policy: the same classifier can serve a strict and a
+lenient policy, and changing a threshold is a new version.
+
+| Case | The leaf |
+|---|---|
+| The text is absent or empty | `N`; the classifier is not asked |
+| The text is not a string | `I`, cause `INVALID_INPUT` |
+| A label asked about has no score, or a score outside 0 to 1 | `I`, cause `EVALUATOR_ERROR`. A missing score is never read as 0. |
+| The classifier fails or is late | as for any leaf |
+
+The trace node carries `scores`: the score of each label the policy asks
+about, also when no threshold was reached. Scores of other labels the
+classifier returned are dropped. `CLASSIFY_TYPE`: only a leaf of type
+`classifier` has a `classify` part. Without it, a classifier leaf answers
+with an outcome itself, like any evaluator.
 
 A runtime without a list of evaluators, which is how Studio validates and
 test-runs by default, checks a leaf for its form only; evaluated there, the

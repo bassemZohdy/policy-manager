@@ -41,4 +41,4 @@ New condition languages (ADR-009 decided CEL; alternatives stay behind the engin
 
 ## Open questions
 
-- Whether classifier-based guardrails need a different trace shape than rule-based ones (parking lot).
+- Settled by ADR-032: a classifier leaf keeps the trace shape of a rule and adds `scores` to its node.
