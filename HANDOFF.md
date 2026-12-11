@@ -341,4 +341,16 @@ evaluators of `conformance.Evaluators()`. Open: stubbed leaf answers for
 Studio test runs and saved test cases, and replay of decisions with a
 leaf (see ADR-030, open points).
 
-Next in the backlog: FEAT-007.2 (external engine leaves over HTTP).
+FEAT-007.2 is done (ADR-031, D27, Proposed): the package `evaluators`
+builds a runtime's evaluators from the file named by
+`verdict.evaluators.file` / `studio.evaluators.file`
+(`spec/evaluators.schema.json`, example `spec/examples/evaluators.yaml`)
+and asks them over HTTP in one of three protocols: `http` (the evaluator
+protocol), `opa` (Data API) and `dmn` (Camunda 7 evaluate call).
+`spec/evaluator-protocol.md` is the contract and what each mapping
+loses. An evaluator can implement `evaluator.ParamChecker`, which Core
+calls at compile (`EVALUATOR_PARAMS`). `TestAgainstOPA` runs against a
+real `opa` when `PM_TEST_OPA` or the PATH has one (CI builds it in the
+job `external-engines`); the DMN mapping has only a stand-in server.
+
+Next in the backlog: FEAT-007.3 (classifier leaf).

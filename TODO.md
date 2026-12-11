@@ -7,10 +7,10 @@
   - Links: Ref: docs/plans/FEAT-007-phase-4-pluggable-evaluators.md · Depends: FEAT-006
   - [x] **FEAT-007.1** · high · Evaluator leaves in the policy model: the leaf contract and registry, the leaf node, a timeout and circuit breaker per leaf, and the evaluator in the trace (FR-1.11, FR-4.10)
     - Done when: a policy with a leaf node calls a registered evaluator and the trace names it, a timeout or an open circuit is INDETERMINATE and handled by the combinator, a bundle that needs an evaluator the runtime does not have is refused, and vectors with a scripted evaluator pass on both built-in engines; `bash .todo/check.sh`
-  - [/] **FEAT-007.2** · mid · External engine leaves over HTTP: a generic evaluator protocol, OPA/Rego and DMN (FR-6.2)
+  - [x] **FEAT-007.2** · mid · External engine leaves over HTTP: a generic evaluator protocol, OPA/Rego and DMN (FR-6.2)
     - Done when: a leaf answered by an OPA server and a leaf answered by a DMN decision service take part in a decision with their result in the trace, where the evaluators live is operational configuration, and an unreachable one is INDETERMINATE within its timeout; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.1
-  - [ ] **FEAT-007.3** · mid · Classifier leaf for content guardrails (FR-6.3)
+  - [/] **FEAT-007.3** · mid · Classifier leaf for content guardrails (FR-6.3)
     - Done when: a guardrail policy decides from the labels and scores a classifier returns for a text in the input, with the scores in the trace and a threshold that is part of the policy; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.2
   - [ ] **FEAT-007.4** · high · Agent leaf: shadow or advisory only, deterministic leaves first, enforce only through a reviewed promotion (FR-6.4)

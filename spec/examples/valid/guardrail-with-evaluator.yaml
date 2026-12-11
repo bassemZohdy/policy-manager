@@ -31,7 +31,7 @@ body:
       type: engine
       timeout: 200ms
       params:
-        package: tools/risk
+        path: tools/risk/decision
       breaker:
         failures: 3
         cooldown: 30s

@@ -19,6 +19,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/sign"
+	"github.com/bassemZohdy/policy-manager/evaluators"
 )
 
 // Options are the ports of Studio (ADR-015). Zero values select the real
@@ -100,6 +101,16 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		}
 		engines = reg
 	}
+	// With an evaluators file Studio knows the evaluators and is as
+	// strict about leaves as a Verdict; without one it checks their form.
+	leafEvaluators := opts.Evaluators
+	if file := cfg.String("evaluators.file"); leafEvaluators == nil && file != "" {
+		reg, err := evaluators.Load(file, nil)
+		if err != nil {
+			return nil, fmt.Errorf("evaluators.file: %w", err)
+		}
+		leafEvaluators = reg
+	}
 	profiles, err := config.LoadProfiles(cfg.String("profiles.dir"))
 	if err != nil {
 		return nil, fmt.Errorf("profiles: %w", err)
@@ -130,7 +141,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		return nil, fmt.Errorf("distribution.rollout.initialShare: %w", err)
 	}
 	r.svc = &Service{
-		Store: store, Engines: engines, Evaluators: opts.Evaluators, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
+		Store: store, Engines: engines, Evaluators: leafEvaluators, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
 		RolloutShares:    shares,
 		DecisionsEnabled: cfg.Bool("decisions.enabled"), DecisionRetention: cfg.Duration("decisions.retention"),
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,

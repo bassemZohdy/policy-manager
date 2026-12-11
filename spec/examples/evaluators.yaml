@@ -1,0 +1,30 @@
+# Evaluators file (spec/evaluators.schema.json): the evaluators a runtime
+# can ask for the evaluator leaves of its policies, and where each is.
+# Name it in verdict.evaluators.file (and studio.evaluators.file, when
+# Studio should ask them in test runs).
+#
+# Nothing here can change a decision: which evaluator a leaf asks, with
+# which parameters, and how long it waits are in the policy.
+evaluators:
+  # An Open Policy Agent server. A leaf names the document to ask:
+  #   params: { path: tools/risk/decision }
+  - name: risk-engine
+    type: engine
+    protocol: opa
+    url: http://127.0.0.1:8181
+    deterministic: true
+
+  # A DMN decision service with the REST API of Camunda 7. A leaf names
+  # the decision:  params: { decision: transfer-approval, output: decision }
+  - name: approval-table
+    type: engine
+    protocol: dmn
+    url: https://dmn.internal.example/engine-rest
+    bearerTokenEnv: DMN_TOKEN
+
+  # A service that speaks the evaluator protocol (spec/evaluator-protocol.md).
+  - name: fraud-score
+    type: engine
+    protocol: http
+    url: https://fraud.internal.example/v1/evaluate
+    bearerTokenFile: /run/secrets/fraud-token

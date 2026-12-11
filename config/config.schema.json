@@ -108,6 +108,17 @@
             }
           }
         },
+        "evaluators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "description": "File that lists the evaluators this Verdict can ask for the evaluator leaves of its policies, and where each is (YAML or JSON, spec/evaluators.schema.json; FR-6.2, ADR-031). Read once at startup. Empty: no evaluators, and a bundle with an evaluator leaf is refused. The file cannot change a decision: which evaluator a leaf asks and how long it waits are in the policy.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
         "engines": {
           "description": "Which implementation runs each condition language. Only implementations that passed the conformance gate can be named, so the choice cannot change a decision (ADR-015).",
           "type": "object",
@@ -819,6 +830,17 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$",
           "default": "default"
+        },
+        "evaluators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "description": "File that lists the evaluators this Studio can ask when it validates and test-runs a policy with evaluator leaves (YAML or JSON, spec/evaluators.schema.json; FR-6.2, ADR-031). Read once at startup. With a file, a leaf that names an evaluator not listed in it is an error; without one, leaves are checked for their form only and are not available in a test run.",
+              "type": "string",
+              "default": ""
+            }
+          }
         },
         "engines": {
           "description": "Which implementation runs each condition language when Studio validates and test-runs. Only implementations that passed the conformance gate can be named, so the choice cannot change a result (ADR-015).",

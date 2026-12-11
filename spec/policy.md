@@ -39,7 +39,7 @@ these. Core reports each with a stable code. The files under
 | `UNSUPPORTED_ON_INDETERMINATE` | `onIndeterminate` is one of the values above. |
 | `OUTCOME_TYPE_NOT_FOUND` | An outcome type given by name alone is one that is registered. |
 | `REFERENCE_NOT_FOUND`, `REFERENCE_INVALID`, `REFERENCE_CYCLE`, `REFERENCE_TOO_DEEP`, `REFERENCE_OUTCOME_TYPE`, `REFERENCE_MODE`, `REFERENCE_AS_BODY` | The rules for a reference to another policy; see [References](#references). |
-| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `AGENT_MODE` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
+| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_PARAMS`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `AGENT_MODE` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
@@ -376,7 +376,7 @@ fired.
 
 The policy says which evaluator, of which type, and how long to wait.
 Where the evaluator runs and how it is reached is configuration of the
-runtime. This keeps the line of ADR-007: what can change a decision is in
+runtime: its evaluators file ([evaluator-protocol.md](evaluator-protocol.md)). This keeps the line of ADR-007: what can change a decision is in
 the policy, and the timeout and the circuit breaker can.
 
 A leaf that does not answer is `I` at the node, with one of these causes.
@@ -404,6 +404,7 @@ Rules, each with its code:
 | `EVALUATOR_TYPE` | The evaluator the runtime has is of the type the leaf states. |
 | `EVALUATOR_TIMEOUT` | `timeout` and `breaker.cooldown` are durations such as `200ms` or `2s`; `timeout` is at most 30s. |
 | `EVALUATOR_AS_BODY` | A leaf is a child of a rule set, not the whole body, so that the policy says what happens when the evaluator does not decide. |
+| `EVALUATOR_PARAMS` | The leaf's `params` are ones the evaluator can work with. What each kind of evaluator takes is in [evaluator-protocol.md](evaluator-protocol.md). |
 | `AGENT_MODE` | A policy with a leaf of type `agent` runs in mode `shadow` or `advisory` (FR-6.4). |
 
 A runtime without a list of evaluators, which is how Studio validates and

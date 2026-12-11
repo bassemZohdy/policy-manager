@@ -69,6 +69,12 @@ type Evaluator interface {
 	Evaluate(ctx context.Context, req Request) (Result, error)
 }
 
+// ParamChecker is implemented by an evaluator that can tell, when a policy
+// is loaded, that a leaf's params are not ones it can work with.
+type ParamChecker interface {
+	CheckParams(params map[string]any) error
+}
+
 // Resolver finds an evaluator by the name a policy uses for it.
 type Resolver interface {
 	Evaluator(name string) (Evaluator, bool)

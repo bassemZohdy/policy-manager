@@ -29,6 +29,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/service"
 	"github.com/bassemZohdy/policy-manager/core/sign"
+	"github.com/bassemZohdy/policy-manager/evaluators"
 )
 
 // Interface names, as they appear in metrics and decision records (FR-8.9).
@@ -96,9 +97,14 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	// A runtime always knows which evaluators it has, so that a bundle
 	// with a leaf it cannot answer is refused when it arrives and not
 	// found out one decision at a time.
-	evaluators := opts.Evaluators
-	if evaluators == nil {
-		evaluators = evaluator.NewRegistry()
+	leafEvaluators := opts.Evaluators
+	if leafEvaluators == nil {
+		// Where the evaluators are is operational; an empty path is none.
+		reg, err := evaluators.Load(cfg.String("evaluators.file"), nil)
+		if err != nil {
+			return nil, fmt.Errorf("evaluators.file: %w", err)
+		}
+		leafEvaluators = reg
 	}
 	r := &Runtime{
 		cfg: cfg, svc: service.New(), metrics: newMetrics(), now: opts.Now,
@@ -107,7 +113,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		syncInterval: cfg.Duration("sync.interval"), syncTimeout: cfg.Duration("sync.timeout"),
 		loadOptions: bundle.LoadOptions{
 			MaxBytes: cfg.Int("limits.maxBundleBytes"),
-			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Evaluators: evaluators},
+			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Evaluators: leafEvaluators},
 		},
 	}
 	if r.now == nil {

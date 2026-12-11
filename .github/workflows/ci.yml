@@ -46,6 +46,21 @@ jobs:
       - name: Conformance suite
         run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/ ./verdict/
 
+  # Evaluator leaves against a real Open Policy Agent server (FR-6.2). The
+  # test is skipped where there is no opa binary, so it runs here.
+  external-engines:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Build Open Policy Agent
+        run: GOFLAGS=-mod=mod GOBIN="$RUNNER_TEMP/bin" go install github.com/open-policy-agent/opa@v1.23.2
+        working-directory: ${{ runner.temp }}
+      - name: Leaves answered by OPA
+        run: PM_TEST_OPA="$RUNNER_TEMP/bin/opa" go test -count=1 -v -run TestAgainstOPA ./evaluators/
+
   # The Studio UI: types, a build that matches the committed dist, and a
   # browser test that authors, tests and publishes a policy using only the UI.
   ui:

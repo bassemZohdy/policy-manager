@@ -560,6 +560,11 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 					fail("EVALUATOR_TYPE", path+"/type", "evaluator %s is of type %s, not %s", l.name, ev.Capabilities().Type, l.typ)
 				default:
 					l.ev = ev
+					if c, ok := ev.(evaluator.ParamChecker); ok {
+						if err := c.CheckParams(l.params); err != nil {
+							fail("EVALUATOR_PARAMS", path+"/params", "evaluator %s: %v", l.name, err)
+						}
+					}
 				}
 			}
 			n.leaf = l
