@@ -1,0 +1,362 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: permit-overrides
+description: 'permit-overrides is the mirror of deny-overrides: a maximum over F(open) > INDETERMINATE > other F(x) > NOT_APPLICABLE. Children are evaluated in order
+  and evaluation stops at the first F(open). Among other outcomes the rank is the order of outcomeType.values with closed last; equal ranks keep the first rule.'
+policies:
+- id: po
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: permit-overrides
+    rules:
+    - id: d
+      when: d
+      then:
+        outcome: DENY
+        reason: d denies
+        obligations:
+        - type: log
+    - id: m
+      when: m
+      then:
+        outcome: MODIFY
+        reason: m modifies
+        obligations:
+        - type: redact
+          field: email
+    - id: a
+      when: a
+      then:
+        outcome: ALLOW
+        reason: a allows
+        obligations:
+        - type: audit
+    - id: a2
+      when: a2
+      then:
+        outcome: ALLOW
+        reason: a2 allows
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: po-rank
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - DENY
+    - FLAG
+    - MODIFY
+    - ALLOW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: permit-overrides
+    rules:
+    - id: deny
+      when: deny
+      then:
+        outcome: DENY
+        reason: denied
+    - id: modify
+      when: modify
+      then:
+        outcome: MODIFY
+        reason: first modify
+    - id: flag
+      when: flag
+      then:
+        outcome: FLAG
+        reason: flagged
+    - id: modify2
+      when: modify2
+      then:
+        outcome: MODIFY
+        reason: second modify
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: po-skip
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: permit-overrides
+    onChildIndeterminate: skip
+    rules:
+    - id: d
+      when: d
+      then:
+        outcome: DENY
+        reason: d denies
+    - id: m
+      when: m
+      then:
+        outcome: MODIFY
+        reason: m modifies
+    - id: a
+      when: a
+      then:
+        outcome: ALLOW
+        reason: a allows
+  default: none
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: a permit wins over a deny
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: true, m: false, a: true, a2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: a allows
+      obligations: [{type: audit}]
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: FIRED}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: a, status: FIRED}
+- name: evaluation stops at the first permit
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: false, m: true, a: true, a2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: a allows
+      obligations: [{type: audit}]
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: m, status: FIRED}
+        - {rule: a, status: FIRED}
+- name: a permit after an indeterminate child still wins
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: error, m: false, a: false, a2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: a2 allows
+      obligations: []
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: INDETERMINATE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: a2, status: FIRED}
+- name: no permit and an indeterminate child is indeterminate
+  covers: [fr-1.4/permit-overrides, boundary/expression-error]
+  policy: po
+  conditions: {d: true, m: error, a: false, a2: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: m}
+        evaluated:
+        - {rule: d, status: FIRED}
+        - {rule: m, status: INDETERMINATE}
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: a2, status: NOT_APPLICABLE}
+- name: the first indeterminate child is the one reported
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: error, m: error, a: false, a2: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: d}
+        evaluated:
+        - {rule: d, status: INDETERMINATE}
+        - {rule: m, status: INDETERMINATE}
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: a2, status: NOT_APPLICABLE}
+- name: without a permit the closed outcome ranks last
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: true, m: true, a: false, a2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: m modifies
+      obligations: [{type: redact, field: email}]
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: FIRED}
+        - {rule: m, status: FIRED}
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: a2, status: NOT_APPLICABLE}
+- name: a deny alone decides
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: true, m: false, a: false, a2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: [{type: log}]
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: FIRED}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: a2, status: NOT_APPLICABLE}
+- name: no child applies
+  covers: [fr-1.4/permit-overrides]
+  policy: po
+  conditions: {d: false, m: false, a: false, a2: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: po
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: a2, status: NOT_APPLICABLE}
+- name: other outcomes rank in the order of outcomeType.values
+  covers: [fr-1.4/permit-overrides]
+  policy: po-rank
+  conditions: {deny: true, modify: true, flag: true, modify2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: FLAG
+      reason: flagged
+      obligations: []
+      trace:
+        policy: po-rank
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: deny, status: FIRED}
+        - {rule: modify, status: FIRED}
+        - {rule: flag, status: FIRED}
+        - {rule: modify2, status: NOT_APPLICABLE}
+- name: equal ranks keep the first rule
+  covers: [fr-1.4/permit-overrides]
+  policy: po-rank
+  conditions: {deny: false, modify: true, flag: false, modify2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: first modify
+      obligations: []
+      trace:
+        policy: po-rank
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: deny, status: NOT_APPLICABLE}
+        - {rule: modify, status: FIRED}
+        - {rule: flag, status: NOT_APPLICABLE}
+        - {rule: modify2, status: FIRED}
+- name: a skipped child does not make the result indeterminate
+  covers: [fr-1.4/permit-overrides, adr-011/skip]
+  policy: po-skip
+  conditions: {d: true, m: error, a: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: []
+      trace:
+        policy: po-skip
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: d, status: FIRED}
+        - {rule: m, status: INDETERMINATE, skipped: true}
+        - {rule: a, status: NOT_APPLICABLE}

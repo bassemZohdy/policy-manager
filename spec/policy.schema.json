@@ -90,9 +90,31 @@
         "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "deny-overrides" } } } }
       },
       "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
+    },
+    {
+      "$comment": "permit-overrides ranks the open value first, so the outcome type must declare it.",
+      "if": {
+        "required": ["body"],
+        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "permit-overrides" } } } }
+      },
+      "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
+    },
+    {
+      "$comment": "sum and max combine numbers, so the outcome type must be a value type. The Core validator checks that its schema is a number or an integer.",
+      "if": {
+        "required": ["body"],
+        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "enum": ["sum", "max"] } } } }
+      },
+      "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
     }
   ],
   "$defs": {
+    "priority": {
+      "description": "Only for a child of a rule set with combinator priority: children are tried from the highest priority to the lowest, in document order among equals. Defaults to 0.",
+      "type": "integer",
+      "minimum": -1000000,
+      "maximum": 1000000
+    },
     "outcomeValue": {
       "description": "Any JSON value except null. It must conform to outcomeType; the Core validator checks that.",
       "not": { "type": "null" }
@@ -153,6 +175,7 @@
         "id": { "$ref": "#/$defs/nodeId" },
         "description": { "type": "string" },
         "when": { "$ref": "#/$defs/expression" },
+        "priority": { "$ref": "#/$defs/priority" },
         "then": {
           "type": "object",
           "additionalProperties": false,
@@ -174,7 +197,8 @@
         "kind": { "const": "ruleSet" },
         "id": { "$ref": "#/$defs/nodeId" },
         "description": { "type": "string" },
-        "combinator": { "enum": ["deny-overrides", "first-match"] },
+        "combinator": { "enum": ["deny-overrides", "first-match", "permit-overrides", "priority", "sum", "max"] },
+        "priority": { "$ref": "#/$defs/priority" },
         "onChildIndeterminate": {
           "description": "skip treats an INDETERMINATE child as NOT_APPLICABLE. Off by default; the validator warns when it is used (ADR-011).",
           "enum": ["propagate", "skip"]

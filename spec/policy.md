@@ -39,6 +39,8 @@ these. Core reports each with a stable code. The files under
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
+| `PRIORITY_NOT_USED` | `priority` appears only on children of a rule set whose combinator is `priority`. |
+| `COMBINATOR_NEEDS_NUMBER` | With `sum` or `max`, `outcomeType.schema` has `type: number` or `type: integer`. |
 | `INVALID_OUTCOME` | Every literal outcome (in a rule, in `default`, in `onIndeterminate`) conforms to `outcomeType`. An outcome is never null. |
 | `INVALID_INPUT_SCHEMA` | `inputSchema` is a valid JSON Schema. |
 | `EXPRESSION` | Every `when` and `outcomeExpr` compiles in the policy's language, and a `when` is a boolean expression. Only the variable `input` is in scope. |
@@ -137,8 +139,39 @@ Otherwise every child is evaluated, then:
   keep the first;
 - else `N`.
 
-With `onChildIndeterminate: skip`, an `I` child counts as `N` in both
-combinators. The trace still shows it as `INDETERMINATE`, with
+`permit-overrides` is the mirror of `deny-overrides`: a maximum over
+`F(open)` > `I` > other `F(x)` > `N`. Evaluation stops at the first
+`F(open)`. Otherwise every child is evaluated, then: any `I` child gives `I`,
+reporting the first one; else the `F(x)` whose outcome ranks highest, where a
+value earlier in `outcomeType.values` outranks a later one, except that `open`
+always ranks first and `closed` always ranks last; else `N`. It needs an enum
+outcome type that declares `open`. Note what this means: one rule that
+allows wins over another rule that fails to evaluate.
+
+`priority`: the children are tried from the highest `priority` to the lowest,
+in document order among children of equal priority; a child without
+`priority` has priority 0. In that order it behaves as `first-match`: the
+first child that is not `N` is the result and evaluation stops, and an `I`
+child stops evaluation. The trace lists the children in the order they were
+tried. `priority` on a child of any other rule set is an error
+(`PRIORITY_NOT_USED`), because it would be ignored.
+
+`sum` and `max` combine numbers. They need a value outcome type whose schema
+has `type: number` or `type: integer`. Every child is evaluated, then:
+
+- any `I` child: `I`, reporting the first one;
+- else, no `F` child: `N`;
+- else `max`: the `F(x)` with the greatest outcome, with its reason and
+  obligations; children with equal outcomes keep the first;
+- else `sum`: `F(total)`, where the total is the outcomes added in document
+  order. The reason is the reasons of the fired children joined with `; `,
+  and the obligations are theirs in document order. A total that does not
+  conform to `outcomeType`, or is not a finite number that a JSON number can
+  hold exactly (an integer total beyond 2^53), is `I` with cause
+  `INVALID_OUTCOME`.
+
+With `onChildIndeterminate: skip`, an `I` child counts as `N` in every
+combinator. The trace still shows it as `INDETERMINATE`, with
 `skipped: true`.
 
 **4. Policy root.**

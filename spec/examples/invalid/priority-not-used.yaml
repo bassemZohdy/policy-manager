@@ -1,0 +1,32 @@
+# INVALID (semantic): priority only has an effect under a priority rule set
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+    recipientDomain:
+      type: string
+language: cel@1
+outcomeType:
+  kind: value
+  schema:
+    type: number
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+  - id: block-external-email
+    priority: 5
+    when: input.tool == "send_email" && input.recipientDomain != "example.org"
+    then:
+      outcome: 1
+      reason: External email is not allowed
+      obligations:
+      - type: log
+default:
+  outcome: 0
+onIndeterminate: error
+mode: enforce

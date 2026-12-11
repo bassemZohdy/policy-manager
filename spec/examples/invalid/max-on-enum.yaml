@@ -1,0 +1,34 @@
+# INVALID (schema): sum and max need a value outcome type
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+    recipientDomain:
+      type: string
+language: cel@1
+outcomeType:
+  kind: enum
+  values:
+  - ALLOW
+  - DENY
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: max
+  rules:
+  - id: block-external-email
+    when: input.tool == "send_email" && input.recipientDomain != "example.org"
+    then:
+      outcome: DENY
+      reason: External email is not allowed
+      obligations:
+      - type: log
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

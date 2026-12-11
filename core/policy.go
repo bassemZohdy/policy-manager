@@ -84,6 +84,8 @@ type Policy struct {
 type outcomeType struct {
 	enum   bool
 	values map[string]int // value -> rank, lower ranks higher (deny-overrides)
+	permit map[string]int // the same for permit-overrides: open first, closed last
+	number bool           // a value type whose schema is a number or an integer
 	closed string
 	open   string
 	schema *jsonschema.Schema
@@ -105,6 +107,8 @@ type node struct {
 	combinator  string
 	skip        bool
 	children    []*node
+	order       []*node // children in the order a priority set tries them
+	priority    int64
 	when        engine.Compiled
 	outcome     any
 	outcomeExpr engine.Compiled
@@ -224,20 +228,24 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		}
 		// Rank for deny-overrides: closed first, then the declaration
 		// order, open last (spec/policy.md).
-		p.outcome.values = map[string]int{}
+		p.outcome.values, p.outcome.permit = map[string]int{}, map[string]int{}
 		rank := 1
 		for _, v := range values {
 			switch v {
 			case p.outcome.closed:
-				p.outcome.values[v] = 0
+				p.outcome.values[v], p.outcome.permit[v] = 0, len(values)+1
 			case p.outcome.open:
-				p.outcome.values[v] = len(values) + 1
+				p.outcome.values[v], p.outcome.permit[v] = len(values)+1, 0
 			default:
-				p.outcome.values[v] = rank
+				p.outcome.values[v], p.outcome.permit[v] = rank, rank
 				rank++
 			}
 		}
 	} else {
+		switch ot["schema"].(map[string]any)["type"] {
+		case "number", "integer":
+			p.outcome.number = true
+		}
 		p.outcome.schema, err = compileSchema(ot["schema"].(map[string]any))
 		if err != nil {
 			fail("INVALID_OUTCOME_TYPE", "/outcomeType/schema", "outcomeType.schema is not a valid JSON Schema: %v", firstLine(err))
@@ -289,6 +297,9 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		if raw["kind"] == "ruleSet" {
 			n.set = true
 			n.combinator, _ = raw["combinator"].(string)
+			if (n.combinator == "sum" || n.combinator == "max") && !p.outcome.number {
+				fail("COMBINATOR_NEEDS_NUMBER", path+"/combinator", "%s combines numbers: outcomeType.schema must have type number or integer", n.combinator)
+			}
 			if raw["onChildIndeterminate"] == "skip" {
 				n.skip = true
 				issues = append(issues, Issue{Severity: "warning", Code: "SKIP_CHILD_INDETERMINATE", Path: path + "/onChildIndeterminate",
@@ -299,7 +310,19 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				return n
 			}
 			for i, c := range raw["rules"].([]any) {
-				n.children = append(n.children, build(fmt.Sprintf("%s/rules/%d", path, i), c.(map[string]any), depth+1))
+				cpath := fmt.Sprintf("%s/rules/%d", path, i)
+				child := build(cpath, c.(map[string]any), depth+1)
+				if pr, has := c.(map[string]any)["priority"]; has {
+					if n.combinator != "priority" {
+						fail("PRIORITY_NOT_USED", cpath+"/priority", "priority only has an effect under a rule set with combinator priority; this one is %s", n.combinator)
+					}
+					child.priority, _ = toPlain(pr).(int64)
+				}
+				n.children = append(n.children, child)
+			}
+			if n.combinator == "priority" {
+				n.order = append([]*node{}, n.children...)
+				sort.SliceStable(n.order, func(i, j int) bool { return n.order[i].priority > n.order[j].priority })
 			}
 			return n
 		}
@@ -330,6 +353,9 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		return n
 	}
 	p.root = build("/body", doc["body"].(map[string]any), 0)
+	if _, has := doc["body"].(map[string]any)["priority"]; has {
+		fail("PRIORITY_NOT_USED", "/body/priority", "priority only has an effect under a rule set with combinator priority; the body has no parent")
+	}
 	if opts.MaxRules > 0 && p.ruleCount > opts.MaxRules {
 		fail("TOO_MANY_RULES", "/body", "the policy has %d rules, the limit is %d", p.ruleCount, opts.MaxRules)
 	}

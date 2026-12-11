@@ -1,0 +1,31 @@
+# INVALID (semantic): sum and max combine numbers, so the value schema must be a number or an integer
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+    recipientDomain:
+      type: string
+language: cel@1
+outcomeType:
+  kind: value
+  schema:
+    type: string
+body:
+  kind: ruleSet
+  combinator: sum
+  rules:
+  - id: block-external-email
+    when: input.tool == "send_email" && input.recipientDomain != "example.org"
+    then:
+      outcome: "a"
+      reason: External email is not allowed
+      obligations:
+      - type: log
+default:
+  outcome: "b"
+onIndeterminate: error
+mode: enforce

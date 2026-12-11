@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"math"
+	"strings"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -104,36 +106,24 @@ func (p *Policy) eval(n *node, in any, trace *[]TraceNode, root bool) result {
 	}
 	switch n.combinator {
 	case "first-match":
-		// ADR-011: the first child that is not NOT_APPLICABLE decides,
-		// and an INDETERMINATE child stops evaluation.
-		for _, c := range n.children {
-			res := p.eval(c, in, trace, false)
-			if res.status == Indeterminate && n.skip {
-				(*trace)[len(*trace)-1].Skipped = true
-				continue
-			}
-			if res.status != NotApplicable {
-				return res
-			}
-		}
-		return result{status: NotApplicable}
+		return p.firstMatch(n, n.children, in, trace)
+	case "priority":
+		// first-match over the children from the highest priority down.
+		return p.firstMatch(n, n.order, in, trace)
 	case "deny-overrides":
 		// ADR-011: a maximum over F(closed) > I > other F(x) > N.
-		// Evaluation stops at the first F(closed); nothing can outrank it.
-		var best, firstInd *result
-		bestRank := 0
+		return p.overrides(n, p.outcome.closed, p.outcome.values, in, trace)
+	case "permit-overrides":
+		// The mirror: a maximum over F(open) > I > other F(x) > N.
+		return p.overrides(n, p.outcome.open, p.outcome.permit, in, trace)
+	case "sum", "max":
+		var firstInd *result
+		var fired []result
 		for _, c := range n.children {
 			res := p.eval(c, in, trace, false)
 			switch res.status {
 			case Fired:
-				rank := p.outcome.values[fmt.Sprint(res.outcome)]
-				if res.outcome == p.outcome.closed {
-					return res
-				}
-				if best == nil || rank < bestRank {
-					r := res
-					best, bestRank = &r, rank
-				}
+				fired = append(fired, res)
 			case Indeterminate:
 				if n.skip {
 					(*trace)[len(*trace)-1].Skipped = true
@@ -146,12 +136,126 @@ func (p *Policy) eval(n *node, in any, trace *[]TraceNode, root bool) result {
 		switch {
 		case firstInd != nil:
 			return *firstInd
-		case best != nil:
-			return *best
+		case len(fired) == 0:
+			return result{status: NotApplicable}
+		case n.combinator == "max":
+			best := fired[0]
+			for _, f := range fired[1:] {
+				if asFloat(f.outcome) > asFloat(best.outcome) {
+					best = f
+				}
+			}
+			return best
 		}
-		return result{status: NotApplicable}
+		return p.sum(n, fired)
 	}
 	return result{status: Indeterminate, cause: CauseExpressionError, rule: n.id, message: "unknown combinator " + n.combinator}
+}
+
+// firstMatch: the first child, in the given order, that is not
+// NOT_APPLICABLE decides, and an INDETERMINATE child stops evaluation
+// (ADR-011).
+func (p *Policy) firstMatch(n *node, order []*node, in any, trace *[]TraceNode) result {
+	for _, c := range order {
+		res := p.eval(c, in, trace, false)
+		if res.status == Indeterminate && n.skip {
+			(*trace)[len(*trace)-1].Skipped = true
+			continue
+		}
+		if res.status != NotApplicable {
+			return res
+		}
+	}
+	return result{status: NotApplicable}
+}
+
+// overrides is deny-overrides and permit-overrides: a maximum over
+// F(winner) > I > other F(x) > N. Evaluation stops at the first F(winner),
+// since nothing can outrank it. rank orders the other outcomes, lower first.
+func (p *Policy) overrides(n *node, winner string, rank map[string]int, in any, trace *[]TraceNode) result {
+	var best, firstInd *result
+	bestRank := 0
+	for _, c := range n.children {
+		res := p.eval(c, in, trace, false)
+		switch res.status {
+		case Fired:
+			if res.outcome == winner {
+				return res
+			}
+			if r := rank[fmt.Sprint(res.outcome)]; best == nil || r < bestRank {
+				keep := res
+				best, bestRank = &keep, r
+			}
+		case Indeterminate:
+			if n.skip {
+				(*trace)[len(*trace)-1].Skipped = true
+			} else if firstInd == nil {
+				r := res
+				firstInd = &r
+			}
+		}
+	}
+	switch {
+	case firstInd != nil:
+		return *firstInd
+	case best != nil:
+		return *best
+	}
+	return result{status: NotApplicable}
+}
+
+func asFloat(v any) float64 {
+	switch x := v.(type) {
+	case int64:
+		return float64(x)
+	case float64:
+		return x
+	}
+	return math.NaN()
+}
+
+// sum adds the outcomes of the fired children in document order. Integers
+// are added exactly; a total a JSON number cannot hold exactly, or that
+// does not conform to the outcome type, is INDETERMINATE.
+func (p *Policy) sum(n *node, fired []result) result {
+	out := result{status: Fired}
+	var reasons []string
+	var ints int64
+	var floats float64
+	allInts := true
+	for _, f := range fired {
+		switch x := f.outcome.(type) {
+		case int64:
+			ints += x // each term is within 2^53, so int64 cannot overflow for any realistic rule count
+			floats += float64(x)
+		default:
+			allInts = false
+			floats += asFloat(f.outcome)
+		}
+		if f.reason != "" {
+			reasons = append(reasons, f.reason)
+		}
+		out.obligations = append(out.obligations, f.obligations...)
+	}
+	invalid := func(format string, a ...any) result {
+		return result{status: Indeterminate, cause: CauseInvalidOutcome, rule: n.id, message: fmt.Sprintf(format, a...)}
+	}
+	if allInts {
+		if ints > maxSafeInteger || ints < -maxSafeInteger {
+			return invalid("the sum is an integer beyond 2^53")
+		}
+		out.outcome = ints
+	} else {
+		if math.IsNaN(floats) || math.IsInf(floats, 0) {
+			return invalid("the sum is not a finite number")
+		}
+		out.outcome = plainNumber(floats)
+	}
+	if msg := p.outcome.check(out.outcome); msg != "" {
+		return invalid("the sum %v does not conform to the outcome type: %s", out.outcome, msg)
+	}
+	out.reason = strings.Join(reasons, "; ")
+	return out
 }
 
 func (p *Policy) evalRule(n *node, in any) result {

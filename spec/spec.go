@@ -27,15 +27,15 @@ const schemaBase = "https://github.com/bassemZohdy/policy-manager/spec/"
 
 // Schema names accepted by Schema.
 const (
-	PolicySchema   = "policy.schema.json"
-	OutputSchema   = "output.schema.json"
-	RequestSchema  = "decide-request.schema.json"
-	ErrorSchema    = "error.schema.json"
+	PolicySchema  = "policy.schema.json"
+	OutputSchema  = "output.schema.json"
+	RequestSchema = "decide-request.schema.json"
+	ErrorSchema   = "error.schema.json"
 	// The batch envelope (FR-4.6).
 	BatchRequestSchema  = "decide-batch-request.schema.json"
 	BatchResponseSchema = "decide-batch-response.schema.json"
-	VectorSchema   = "conformance/vector.schema.json"
-	LanguageSchema = "conformance/language-vector.schema.json"
+	VectorSchema        = "conformance/vector.schema.json"
+	LanguageSchema      = "conformance/language-vector.schema.json"
 )
 
 var (

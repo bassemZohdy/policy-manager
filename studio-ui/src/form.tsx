@@ -145,7 +145,7 @@ function OutcomeType({ doc, update, issues }: { doc: Doc; update: Update; issues
   );
 }
 
-function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc | undefined; issues: Issue[]; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
+function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc | undefined; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
   const { rule, index, count } = props;
   const then: Doc = isObject(rule.then) ? rule.then : {};
   const computed = 'outcomeExpr' in then;
@@ -159,6 +159,11 @@ function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc
         <SelectField label="Then return" value={computed ? 'expr' : 'literal'}
           options={[{ value: 'literal', label: 'A fixed outcome' }, { value: 'expr', label: 'An outcome computed from the input' }]}
           onChange={v => editThen(t => { if (v === 'expr') { delete t.outcome; t.outcomeExpr = t.outcomeExpr ?? ''; } else { delete t.outcomeExpr; } })} />
+        {props.prioritized && (
+          <TextField label="Priority" code value={rule.priority === undefined ? '' : String(rule.priority)} placeholder="0"
+            hint="A whole number. Higher is tried first; rules with the same priority keep their order."
+            onChange={v => props.change(r => { const n = Number(v); if (v.trim() !== '' && Number.isInteger(n)) r.priority = n; else delete r.priority; })} />
+        )}
         <TextField label="When (condition)" wide code multiline value={rule.when ?? ''} placeholder='input.tool == "send_email"'
           hint="A CEL expression over input that is true when the rule applies." onChange={v => props.change(r => { r.when = v; })} />
         {computed
@@ -206,6 +211,9 @@ function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issu
     const first = d.outcomeType?.kind === 'enum' ? d.outcomeType.values?.[0] : 0;
     d.body.rules.push({ id: `rule-${n}`, when: 'false', then: { outcome: first } });
   });
+  const isEnum = doc.outcomeType?.kind === 'enum';
+  const schemaType = doc.outcomeType?.kind === 'value' ? doc.outcomeType.schema?.type : undefined;
+  const isNumber = schemaType === 'number' || schemaType === 'integer';
   const general = single ? [] : issues.filter(i => i.path === '/body' || i.path === '/body/combinator' || i.path === '/body/onChildIndeterminate' || i.path === '/body/rules');
   return (
     <Section title="Rules" issues={general}>
@@ -214,9 +222,17 @@ function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issu
           <SelectField label="When several rules match" value={body.combinator ?? 'first-match'}
             options={[
               { value: 'first-match', label: 'First match: the first rule that applies decides' },
-              { value: 'deny-overrides', label: 'Deny overrides: the closed decision wins over any other' },
+              { value: 'deny-overrides', label: 'Deny overrides: the closed decision wins over any other', disabled: !isEnum },
+              { value: 'permit-overrides', label: 'Permit overrides: the open decision wins over any other', disabled: !isEnum || !doc.outcomeType?.open },
+              { value: 'priority', label: 'Priority: the applicable rule with the highest priority decides' },
+              { value: 'sum', label: 'Sum: add the outcomes of every rule that applies', disabled: !isNumber },
+              { value: 'max', label: 'Max: the greatest outcome of the rules that apply', disabled: !isNumber },
             ]}
-            onChange={v => update(d => { d.body.combinator = v; })} />
+            onChange={v => update(d => {
+              d.body.combinator = v;
+              // priority means something only under the priority combinator, and is an error elsewhere.
+              if (v !== 'priority') for (const r of d.body.rules ?? []) if (isObject(r)) delete r.priority;
+            })} />
           <Field label="When a rule cannot be evaluated" hint="Skipping hides failures: a deny rule that fails will not deny.">
             {id => (
               <select id={id} value={body.onChildIndeterminate ?? 'propagate'} onChange={e => update(d => {
@@ -232,7 +248,7 @@ function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issu
       )}
       {rules.length === 0 && <p class="empty">No rules yet.</p>}
       {rules.map((r, i) => (
-        <Rule key={i} rule={isObject(r) ? r : {}} index={i} count={rules.length} outcomeType={doc.outcomeType} issues={own(i)}
+        <Rule key={i} rule={isObject(r) ? r : {}} index={i} count={rules.length} outcomeType={doc.outcomeType} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
           change={fn => changeRule(i, fn)}
           move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
           remove={() => update(d => { d.body.rules.splice(i, 1); })} />

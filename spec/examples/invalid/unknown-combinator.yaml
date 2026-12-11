@@ -1,4 +1,4 @@
-# INVALID (schema): only deny-overrides and first-match exist in this schema version
+# INVALID (schema): majority is not a combinator
 id: agent-tool-guardrail
 scope:
   kind: agent-action
@@ -20,7 +20,7 @@ outcomeType:
   open: ALLOW
 body:
   kind: ruleSet
-  combinator: permit-overrides
+  combinator: majority
   rules:
   - id: block-external-email
     when: input.tool == "send_email" && input.recipientDomain != "example.org"

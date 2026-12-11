@@ -19,7 +19,13 @@ Snapshot: 2026-12-11.
 - Phase 2 (FEAT-005) is decomposed into eleven tasks in `TODO.md`. Done so
   far: FEAT-005.1, Verdict starting from a local bundle file
   (`verdict.sync.bundleFile`, `verdict.sync.saveBundle`) and batch decide over
-  HTTP and gRPC (off by default, `...endpoints.batch`).
+  HTTP and gRPC (off by default, `...endpoints.batch`). FEAT-005.2, the combinators
+  permit-overrides, priority, sum and max. Their semantics were chosen in
+  `spec/policy.md` without an ADR and are for the owner to confirm: the rank
+  order of permit-overrides, `priority` as an integer on a child with
+  document order among equals, sum and max evaluating every child and turning
+  any INDETERMINATE child into INDETERMINATE, and sum joining reasons with
+  `; ` and concatenating obligations.
 
 ## Not verified
 
@@ -89,6 +95,6 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.2 (the remaining combinators) is the next task in `TODO.md`. FEAT-005.6
+FEAT-005.3 (decision tables) is the next task in `TODO.md`. FEAT-005.6
 (signed bundles) and FEAT-005.7 (OIDC, mTLS, JWT) each start with a decision
 the owner should see: the signing scheme needs its own ADR.

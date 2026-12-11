@@ -27,7 +27,13 @@ cases:
   reason: unknown fields are rejected, here a misplaced combinator
 - file: unknown-combinator.yaml
   layer: schema
-  reason: only deny-overrides and first-match exist in this schema version
+  reason: the combinator must be one this schema version knows
+- file: max-on-enum.yaml
+  layer: schema
+  reason: sum and max need a value outcome type
+- file: permit-overrides-without-open.yaml
+  layer: schema
+  reason: permit-overrides needs outcomeType.open
 - file: empty-rule-set.yaml
   layer: schema
   reason: a rule set needs at least one rule
@@ -109,3 +115,9 @@ cases:
 - file: input-schema-external-ref.yaml
   layer: semantic
   reason: inputSchema must be self-contained; a $ref to a file or URL is refused and never fetched
+- file: sum-needs-number.yaml
+  layer: semantic
+  reason: sum and max need a numeric value schema
+- file: priority-not-used.yaml
+  layer: semantic
+  reason: priority is only allowed on the children of a priority rule set
