@@ -297,4 +297,13 @@ The UI has all three in the policy form; `studio-ui/e2e/model.e2e.mjs`
 and `e2e/model_test.go` cover them. A change that would leave an
 environment with a bundle that cannot load is now refused with 409.
 
-Next in the backlog: FEAT-006.8 (AuthZEN access evaluation adapter).
+FEAT-006.8 is done (ADR-029): with
+`verdict.interfaces.http.adapters.authzen` on, Verdict serves
+`POST /access/v1/evaluation` and, with `endpoints.batch`,
+`POST /access/v1/evaluations` (`verdict/authzen.go`). The policy comes
+from `interfaces.http.authzen.policy` or `.policies` (by resource type);
+the decision is true for the open decision or the value true.
+`spec/authzen.md` is the mapping and what it loses. Not run against the
+AuthZEN interoperability suite.
+
+Next in the backlog: FEAT-006.9 (hot reload of the log level).

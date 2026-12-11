@@ -51,5 +51,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [026](026-decision-store-and-explorer.md) | Decision records shipped to a store in Studio, with retention and an explorer | Proposed (implemented 2026-12-11) | D22 | FEAT-006.4 |
 | [027](027-gradual-rollout-and-environment-rollback.md) | Gradual rollout to a share of an environment's runtimes, and rollback of an environment in one step | Proposed (implemented 2026-12-11) | D23 | FEAT-006.6 |
 | [028](028-shared-outcome-types-references-and-escalate.md) | Shared outcome types, references between policies, and the status ESCALATE | Proposed (implemented 2026-12-11) | D9, D24 | FEAT-006.7 |
+| [029](029-authzen-adapter.md) | The AuthZEN adapter: one configured policy per request, and a boolean from its answer | Proposed (implemented 2026-12-11) | D25 | FEAT-006.8 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.

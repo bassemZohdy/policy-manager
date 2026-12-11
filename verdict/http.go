@@ -120,9 +120,26 @@ func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 		writeError(w, &service.Error{Code: code, Message: msg})
 	}
 
+	var az *authzen
+	if r.cfg.Bool(prefix + ".adapters.authzen") {
+		az = newAuthzen(r.cfg.String(prefix+".authzen.policy"), r.cfg.String(prefix+".authzen.policies"))
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		batch := false
+		batch, adapter := false, false
 		switch req.URL.Path {
+		case authzenEvaluation, authzenEvaluations:
+			// With the adapter off these are routes like any other that
+			// does not exist (FR-8.14).
+			if az == nil {
+				fail(w, codeNotFound, "no such route")
+				return
+			}
+			if req.URL.Path == authzenEvaluations && !batchOn {
+				fail(w, codeEndpointDisabled, "the batch endpoint is switched off on this interface")
+				return
+			}
+			adapter = true
 		case "/v1/decide":
 			if !decideOn {
 				fail(w, codeEndpointDisabled, "the decide endpoint is switched off on this interface")
@@ -165,6 +182,28 @@ func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 				return
 			}
 			fail(w, service.MalformedRequest, "the request body could not be read")
+			return
+		}
+		if adapter {
+			if id := req.Header.Get("X-Request-ID"); id != "" {
+				w.Header().Set("X-Request-ID", id)
+			}
+			type result struct {
+				body any
+				err  *service.Error
+			}
+			res, ok := withTimeout(req.Context(), timeout, func() result {
+				v, perr := az.serve(r, caller, body, req.URL.Path == authzenEvaluations, maxItems)
+				return result{v, perr}
+			})
+			switch {
+			case !ok:
+				fail(w, codeTimeout, "the request did not finish within the request timeout")
+			case res.err != nil:
+				writeError(w, res.err)
+			default:
+				writeJSON(w, http.StatusOK, res.body)
+			}
 			return
 		}
 		if batch {

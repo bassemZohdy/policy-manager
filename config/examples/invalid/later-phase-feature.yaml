@@ -1,7 +1,8 @@
-# INVALID: the AuthZEN adapter is Phase 3 and not available in this build (FR-8.4)
+# INVALID: the Envoy ext_authz adapter is Phase 4 and not available in this build (FR-8.4)
 verdict:
   sync:
     url: "http://studio-api:8081/v1/bundles/latest"
   interfaces:
-    http:
-      adapters: { authzen: true }
+    grpc:
+      enabled: true
+      adapters: { extAuthz: true }

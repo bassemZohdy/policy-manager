@@ -25,6 +25,8 @@ servers:
 tags:
   - name: decision
     description: Decision interface
+  - name: authzen
+    description: OpenID AuthZEN adapter, off by default
   - name: operations
     description: Operations interface, on its own listener
 paths:
@@ -266,6 +268,167 @@ paths:
             application/json:
               schema:
                 $ref: 'error.schema.json'
+  /access/v1/evaluation:
+    post:
+      tags: [authzen]
+      operationId: authzenEvaluation
+      summary: OpenID AuthZEN access evaluation
+      description: |
+        The access evaluation API of the OpenID AuthZEN Authorization API
+        1.0, as an adapter on top of the decision service (FR-8.14,
+        ADR-029). The request becomes the input of the policy that
+        `verdict.interfaces.http.authzen` maps it to, and the answer is a
+        boolean: true when the policy answers with the open decision of its
+        outcome type or with the value `true`, false for everything else.
+        `authzen.md` describes the mapping and what it loses.
+
+        The route exists only when `verdict.interfaces.http.adapters.authzen`
+        is on. Authentication, the size limit and the timeout are those of
+        the listener. A request that cannot be answered gets an error of the
+        one error model, never a decision. An `X-Request-ID` header is
+        returned as it was sent.
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthZENEvaluation'
+            examples:
+              read:
+                value:
+                  subject: { type: user, id: alice@example.com }
+                  resource: { type: account, id: '123', properties: { owner: alice@example.com } }
+                  action: { name: can_read }
+                  context: { time: '2026-12-11T10:00:00Z' }
+      responses:
+        '200':
+          description: The decision.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthZENDecision'
+              examples:
+                permit:
+                  value:
+                    decision: true
+                    context: { status: FIRED, outcome: PERMIT, reason: The owner may, policy: account-access, version: 4, mode: enforce }
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: |
+            The adapter is off (`NOT_FOUND`), no policy is mapped to the
+            resource type, or the mapped policy is not in the loaded bundle
+            (`POLICY_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          description: No bundle is loaded (`NO_BUNDLE`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '504':
+          $ref: '#/components/responses/Timeout'
+  /access/v1/evaluations:
+    post:
+      tags: [authzen]
+      operationId: authzenEvaluations
+      summary: OpenID AuthZEN access evaluations (several in one call)
+      description: |
+        Several evaluations in one request. `subject`, `resource`, `action`
+        and `context` at the top apply to every entry of `evaluations` that
+        does not carry its own. `options.evaluations_semantic` is
+        `execute_all` (the default), `deny_on_first_deny` or
+        `permit_on_first_permit`; with the last two the answer ends with the
+        evaluation that decided. An entry that cannot be answered is false
+        with the error in its context. Without `evaluations` the request is
+        one evaluation and is answered as `/access/v1/evaluation` answers it.
+
+        Needs `verdict.interfaces.http.endpoints.batch` as well as the
+        adapter, and takes at most `verdict.limits.maxBatchItems` entries.
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subject: { $ref: '#/components/schemas/AuthZENEntity' }
+                resource: { $ref: '#/components/schemas/AuthZENEntity' }
+                action: { $ref: '#/components/schemas/AuthZENAction' }
+                context: { type: object }
+                evaluations:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    properties:
+                      subject: { $ref: '#/components/schemas/AuthZENEntity' }
+                      resource: { $ref: '#/components/schemas/AuthZENEntity' }
+                      action: { $ref: '#/components/schemas/AuthZENAction' }
+                      context: { type: object }
+                options:
+                  type: object
+                  properties:
+                    evaluations_semantic: { enum: [execute_all, deny_on_first_deny, permit_on_first_permit] }
+            examples:
+              two:
+                value:
+                  subject: { type: user, id: alice@example.com }
+                  action: { name: can_read }
+                  evaluations:
+                    - resource: { type: account, id: '123' }
+                    - resource: { type: account, id: '456' }
+      responses:
+        '200':
+          description: One decision per evaluation that was made, in order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [evaluations]
+                properties:
+                  evaluations:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuthZENDecision' }
+              examples:
+                two:
+                  value:
+                    evaluations:
+                      - decision: true
+                        context: { status: FIRED, outcome: PERMIT, policy: account-access, version: 4, mode: enforce }
+                      - decision: false
+                        context: { status: FIRED, outcome: DENY, reason: Not the owner, policy: account-access, version: 4, mode: enforce }
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: The adapter is off (`NOT_FOUND`) or the batch endpoint is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '504':
+          $ref: '#/components/responses/Timeout'
   /healthz:
     servers:
       - url: http://127.0.0.1:9090
@@ -393,6 +556,40 @@ components:
             internal:
               value: { error: { code: INTERNAL, message: "internal error" } }
   schemas:
+    AuthZENEntity:
+      description: A subject or a resource of an AuthZEN request.
+      type: object
+      required: [type, id]
+      properties:
+        type: { type: string, minLength: 1 }
+        id: { type: string, minLength: 1 }
+        properties: { type: object }
+    AuthZENAction:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        properties: { type: object }
+    AuthZENEvaluation:
+      type: object
+      required: [subject, resource, action]
+      properties:
+        subject: { $ref: '#/components/schemas/AuthZENEntity' }
+        resource: { $ref: '#/components/schemas/AuthZENEntity' }
+        action: { $ref: '#/components/schemas/AuthZENAction' }
+        context: { type: object }
+    AuthZENDecision:
+      type: object
+      required: [decision, context]
+      properties:
+        decision: { type: boolean }
+        context:
+          description: |
+            What the boolean does not say. For a decision: `status`,
+            `policy`, `version`, `mode`, and when present `outcome`,
+            `reason` and `obligations`. For an entry of an evaluations
+            request that could not be answered: `error`.
+          type: object
     Health:
       type: object
       additionalProperties: false

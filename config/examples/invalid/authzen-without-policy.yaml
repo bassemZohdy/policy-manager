@@ -1,0 +1,7 @@
+# INVALID: the AuthZEN adapter needs a policy to answer with (FR-8.14)
+verdict:
+  sync:
+    url: "http://studio-api:8081/v1/bundles/latest"
+  interfaces:
+    http:
+      adapters: { authzen: true }

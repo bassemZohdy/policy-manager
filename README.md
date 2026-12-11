@@ -384,7 +384,7 @@ Every interface is an adapter over one transport-neutral service, and each one c
 | FR-8.11 | gRPC decision interface with the same contract, with the input as a dynamic structure. Unary decide in Phase 1 and batch in Phase 2 (FR-4.6). Off by default. Benchmarked against the reference interface. | 1, 2 |
 | FR-8.12 | Unix domain socket listener for HTTP and gRPC, for sidecar deployments. | 2 |
 | FR-8.13 | Bundle-change notification over SSE that carries only the new bundle hash. Verdict still pulls the bundle, and polling stays the fallback. Switchable on both sides. | 2 |
-| FR-8.14 | Standards adapters, each behind its own flag and off by default: OpenID AuthZEN 1.0 access evaluation (Phase 3) and Envoy ext_authz (Phase 4). | 3, 4 |
+| FR-8.14 | Standards adapters, each behind its own flag and off by default: OpenID AuthZEN 1.0 access evaluation (Phase 3; the mapping and what it loses are in [spec/authzen.md](spec/authzen.md), ADR-029) and Envoy ext_authz (Phase 4). | 3, 4 |
 
 ### 5.9 Non-functional requirements
 
@@ -510,6 +510,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D22 | Decision store and explorer | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict ships decision records in batches to Studio, off the decision path and best effort; Studio keeps them in the Registry store for a retention and shows them with filters and the trace of each ([ADR-026](docs/adr/026-decision-store-and-explorer.md)). |
 | D23 | Gradual rollout and rollback | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: in environments listed in `studio.distribution.rollout.initialShare` a change first reaches a share of the runtimes, chosen by instance id; the share is raised in one step, and an environment is rolled back in one step to the versions from before, in a new bundle every runtime accepts ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). |
 | D24 | Shared outcome types, references and escalate | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: outcome types are registered in Studio and pinned into a version at publish; a rule set can ask another policy, with a required choice between the result of its rules and its answer, resolved to the answering version in the same bundle and refused when cyclic; `onIndeterminate: escalate` answers with the new status `ESCALATE` ([ADR-028](docs/adr/028-shared-outcome-types-references-and-escalate.md)). |
+| D25 | AuthZEN adapter | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict answers AuthZEN access evaluation requests with the policy the configuration maps them to; the decision is true for the open decision of the policy's outcome type or the value true, and false for everything else ([ADR-029](docs/adr/029-authzen-adapter.md)). |
 
 Where each decision is recorded:
 
@@ -536,6 +537,7 @@ Where each decision is recorded:
 | D22 | ADR-026 |
 | D23 | ADR-027 |
 | D9, D24 | ADR-028 |
+| D25 | ADR-029 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

@@ -22,9 +22,9 @@
     - Links: Depends: FEAT-006.3
   - [x] **FEAT-006.7** · mid · Model growth: outcome-type registry, policy composition by reference validated as acyclic, and escalate on INDETERMINATE (FR-1.9, FR-1.10, FR-4.8)
     - Done when: a policy names a shared outcome type, a policy that refers to another is evaluated with the other's result and a cycle is refused at publish, and escalate returns a distinct status that callers can act on, with conformance vectors for each; `bash .todo/check.sh`
-  - [/] **FEAT-006.8** · mid · OpenID AuthZEN 1.0 access evaluation adapter behind its own flag (FR-8.14)
+  - [x] **FEAT-006.8** · mid · OpenID AuthZEN 1.0 access evaluation adapter behind its own flag (FR-8.14)
     - Done when: with the flag on, an AuthZEN evaluation request gets the boolean decision of the mapped policy, with the flag off the route does not exist, and what the mapping loses is documented; `bash .todo/check.sh`
-  - [ ] **FEAT-006.9** · low · Operational settings that change without a restart, starting with the log level (FR-7.9)
+  - [/] **FEAT-006.9** · low · Operational settings that change without a restart, starting with the log level (FR-7.9)
     - Done when: the log level of a running Verdict and Studio changes on a signal or a file change, the change is logged, and a setting that cannot change at run time says so; `bash .todo/check.sh`
   - [ ] **FEAT-006.10** · mid · Phase 3 exit scenario, end to end
     - Done when: one test introduces a policy in shadow mode, compares it against recorded traffic, promotes it through review, rolls it out gradually and rolls it back with every step in the audit log, and a namespace constraint stops a publish with the wrong default; `bash .todo/check.sh`

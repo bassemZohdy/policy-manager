@@ -388,6 +388,21 @@ func (r *Runtime) decide(iface, caller string, request func() (service.Request, 
 	return d.Output, nil
 }
 
+// decideFull is decide for an adapter that needs more than the output:
+// the policy that answered, and whether the answer is a verdict at all.
+func (r *Runtime) decideFull(iface, caller string, req service.Request) (service.Decision, *service.Error) {
+	start := time.Now()
+	d, perr := r.svc.DecideAll(req)
+	took := time.Since(start)
+	r.metrics.observe("verdict_decision_duration_seconds", labels("interface", iface), took.Seconds())
+	if perr != nil {
+		r.requestError(iface, perr.Code)
+		return d, perr
+	}
+	r.record(iface, caller, req.Input, d.Output, d.Policy, d.NoVerdict, d.Shadows, took, r.now())
+	return d, nil
+}
+
 // record counts and logs one answered request. The answer is logged as
 // the decision it is; a shadow version is logged with what it said and
 // what the caller received instead, and counted by whether the two agree

@@ -262,11 +262,28 @@
                   "additionalProperties": false,
                   "properties": {
                     "authzen": {
-                      "description": "OpenID AuthZEN access evaluation adapter (FR-8.14).",
+                      "description": "Serve the OpenID AuthZEN access evaluation API on this interface: POST /access/v1/evaluation, and POST /access/v1/evaluations when endpoints.batch is on (FR-8.14, ADR-029). Each request is evaluated by the policy that interfaces.http.authzen maps it to, and answered with a boolean. When false the routes do not exist.",
                       "type": "boolean",
-                      "const": false,
-                      "default": false,
-                      "x-phase": 3
+                      "default": false
+                    }
+                  }
+                },
+                "authzen": {
+                  "description": "How the AuthZEN adapter maps a request to a policy. Used when adapters.authzen is on.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "policy": {
+                      "description": "The policy that answers AuthZEN requests. Its input is the request: subject, resource, action and context. The decision is true when the policy answers with the open decision of its outcome type, or with the value true; anything else is false.",
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*)?$",
+                      "default": ""
+                    },
+                    "policies": {
+                      "description": "Policies by resource type, as type=policy entries separated by commas, for example account=account-access,document=document-access. A request whose resource type is not listed goes to authzen.policy.",
+                      "type": "string",
+                      "pattern": "^\\s*([^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*(,\\s*[^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*)*)?$",
+                      "default": ""
                     }
                   }
                 }
