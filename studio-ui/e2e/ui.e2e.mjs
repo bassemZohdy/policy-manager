@@ -355,13 +355,34 @@ try {
   await apply.click();
   await page.getByText('2 decisions.').waitFor();
 
+  // What if (FR-5.5): the recorded decisions of tool-access replayed
+  // against its shadow version, which denies the search the runtime allowed.
+  await page.getByRole('link', { name: /Policy Manager/ }).click();
+  await page.getByRole('link', { name: /tool-access/ }).click();
+  await page.getByRole('tab', { name: 'Test' }).click();
+  await page.getByLabel('Replay against').selectOption({ label: 'Version 3 (shadow)' });
+  await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
+  await page.getByText('1 of 2 answers would change.').waitFor();
+  const changes = page.getByRole('list', { name: 'Changes by answer' });
+  await changes.getByText('ALLOW').waitFor();
+  const changed = page.getByRole('row', { name: /"tool":"search"/ });
+  await changed.getByText('version 2').waitFor();
+  await changed.getByText('"DENY"').waitFor();
+  await shot('16-what-if');
+  await page.getByLabel('Replay against').selectOption({ label: 'Version 2' });
+  await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
+  await page.getByText('No answer would change.').waitFor();
+  await page.getByLabel('Replay against').selectOption({ label: 'What is in the editor now' });
+  await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
+  await page.getByText('1 of 2 answers would change.').waitFor();
+
   // Back to the policies.
   await page.getByRole('link', { name: /Policy Manager/ }).click();
   await page.getByRole('link', { name: /email-guardrail/ }).waitFor();
   await page.getByRole('link', { name: /tool-access/ }).waitFor();
 
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, the fleet view showed the runtimes, and the decisions of a runtime were found by policy, outcome and time with the trace of one');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, the fleet view showed the runtimes, and the decisions of a runtime were found by policy, outcome and time with the trace of one and replayed against a shadow version');
 } catch (e) {
   failed = true;
   console.error(e);

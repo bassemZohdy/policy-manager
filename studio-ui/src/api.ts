@@ -53,6 +53,13 @@ export interface DecisionRecord {
 }
 export interface StoredDecision extends DecisionSummary { receivedAt: string; record: DecisionRecord }
 export interface DecisionFilter { policy?: string; status?: string; outcome?: string; shadow?: boolean; differs?: boolean; from?: string; to?: string; before?: string; limit?: number }
+export interface ReplayAnswer { version?: number; status: string; outcome?: unknown; reason?: string }
+export interface ReplayReport {
+  target: { kind: 'version' | 'draft' | 'document'; version?: number; revision?: number };
+  replayed: number; changed: number; unchanged: number; skippedNoInput: number; skippedRedacted: number; truncated: boolean;
+  oldest?: string; newest?: string; transitions: { from: string; to: string; count: number }[];
+  changes: { decision: string; time: string; environment: string; input: Record<string, unknown>; recorded: ReplayAnswer; replayed: ReplayAnswer }[];
+}
 export interface Environment { name: string; policies: number; bundle?: string; updatedAt?: string }
 
 export class ApiError extends Error {
@@ -160,6 +167,7 @@ export const api = {
     return call<{ decisions: DecisionSummary[]; enabled: boolean; retentionSeconds: number }>('GET', `/v1/decisions?${params}`);
   },
   getDecision: (id: string) => call<StoredDecision>('GET', `/v1/decisions/${encodeURIComponent(id)}`),
+  replay: (id: string, target: { version: number } | { document: Doc }) => call<ReplayReport>('POST', `/v1/policies/${id}/replay`, target),
   listRuntimes: () => call<{ runtimes: Runtime[] }>('GET', '/v1/runtimes').then(r => r.runtimes),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

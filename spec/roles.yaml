@@ -20,7 +20,7 @@ permissions:
   - id: publish
     description: Publish a draft as the next version, which makes it active in the first environment, and promote a version to a later environment
   - id: audit
-    description: Read the audit log and the stored decisions, which hold request inputs
+    description: Read the audit log and the stored decisions, which hold request inputs, and replay those inputs against a version or a draft
   - id: review
     description: Approve or reject a publish or a promotion that waits for review. Nobody approves a change they asked for or wrote
   - id: configure

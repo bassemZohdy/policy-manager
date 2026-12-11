@@ -199,3 +199,7 @@ table.decision-table tr.row-issues td { border-bottom: 1px solid var(--border); 
 table.decisions tr.current > * { background: var(--surface-2); }
 table.decisions .outcome { font-size: 1em; overflow-wrap: anywhere; }
 .aside { background: var(--surface-2); border-left: 3px solid var(--border); padding: .5rem .75rem; border-radius: 6px; }
+.transitions { list-style: none; padding: 0; margin: .5rem 0; display: flex; gap: .5rem 1.25rem; flex-wrap: wrap; }
+code.wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
+.row.end { align-items: end; }
+.row.end > .field { margin: 0; }

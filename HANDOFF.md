@@ -262,4 +262,11 @@ filters and the trace of one (ADR-026). Every decision record now has an
 `id`. Reading decisions needs the permission `audit`. The Compose demo
 switches both sides on.
 
-Next in the backlog: FEAT-006.5 (what-if replay).
+FEAT-006.5 is done: `POST /v1/policies/{id}/replay` evaluates a version,
+the draft or an unsaved document against the stored inputs of the policy
+and lists the decisions whose answer would change
+(`studio-api/replay.go`, ADR-026). Decisions without an input or with
+redacted values are skipped and counted. The UI has it in the Test tab
+as "What if". It needs the permission `audit` and the decision store.
+
+Next in the backlog: FEAT-006.6 (gradual rollout and rollback).

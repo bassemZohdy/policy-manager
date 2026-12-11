@@ -667,6 +667,63 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		rep, e := s.RunTests(r.Context(), id)
 		return 200, rep, e
 	})
+	// What-if (FR-5.5): stored inputs replayed against a version, the
+	// draft or a document. It reads request inputs, so it needs the
+	// permission of the audit log.
+	api("POST /v1/policies/{id}/replay", PermAudit, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in struct {
+			Version     *int            `json:"version"`
+			Draft       bool            `json:"draft"`
+			Document    json.RawMessage `json:"document"`
+			Environment string          `json:"environment"`
+			From        *time.Time      `json:"from"`
+			To          *time.Time      `json:"to"`
+			Limit       *int            `json:"limit"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		req := ReplayRequest{Draft: in.Draft, Environment: in.Environment}
+		targets := 0
+		if in.Version != nil {
+			if *in.Version < 1 {
+				return 0, nil, errf(CodeMalformed, "'version' must be a positive integer")
+			}
+			req.Version = *in.Version
+			targets++
+		}
+		if in.Draft {
+			targets++
+		}
+		if len(in.Document) > 0 && string(in.Document) != "null" {
+			if e := (draftInput{Document: in.Document}).check(); e != nil {
+				return 0, nil, e
+			}
+			req.Document = in.Document
+			targets++
+		}
+		if targets != 1 {
+			return 0, nil, errf(CodeMalformed, "name exactly one thing to replay against: 'version', 'draft': true, or 'document'")
+		}
+		if in.From != nil {
+			req.From = *in.From
+		}
+		if in.To != nil {
+			req.To = *in.To
+		}
+		if in.Limit != nil {
+			if *in.Limit < 1 || *in.Limit > MaxReplayLimit {
+				return 0, nil, errf(CodeMalformed, "'limit' is an integer from 1 to %d", MaxReplayLimit)
+			}
+			req.Limit = *in.Limit
+		}
+		rep, e := s.Replay(r.Context(), id, req)
+		return 200, rep, e
+	})
 	api("GET /v1/policies/{id}/diff", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
 		if e != nil {

@@ -561,6 +561,91 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: replayDecisions
+      x-permission: audit
+      summary: What-if, replay stored inputs against a version, the draft or a document
+      description: |
+        Evaluates one state of the policy against the inputs of its stored
+        decisions and reports the decisions it would answer differently
+        from what callers received (FR-5.5): a different status or a
+        different outcome. Nothing is stored and nothing changes.
+
+        Name exactly one target: a published `version`, `draft: true` for
+        the draft as saved, or a `document` that is not saved. To see what
+        a version published in shadow mode would change, replay it: the
+        comparison is with the answers that were given, so the records of
+        shadow versions themselves are left out.
+
+        The newest `limit` decisions that match are replayed. A decision
+        whose input was not recorded (`verdict.decisionLog.includeInput`)
+        or holds a redacted value (`log.redact`) cannot be replayed and is
+        counted as skipped. `changes` lists at most 200 of the changed
+        decisions, newest first; `transitions` counts all of them.
+
+        The operation reads request inputs, so it needs the permission of
+        the audit log. It needs `studio.decisions.enabled`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+                draft: { type: boolean }
+                document: { $ref: '#/components/schemas/Document' }
+                environment: { type: string, description: Only decisions made in this environment. }
+                from: { type: string, format: date-time, description: Only decisions made at this time or later. }
+                to: { type: string, format: date-time, description: Only decisions made before this time. }
+                limit: { type: integer, minimum: 1, maximum: 5000, default: 1000 }
+            examples:
+              shadowVersion:
+                value: { version: 4 }
+              draftLastHour:
+                value: { draft: true, from: '2026-12-11T09:30:00Z', environment: prod }
+      responses:
+        '200':
+          description: What would change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReplayReport' }
+              examples:
+                oneChange:
+                  value:
+                    target: { kind: version, version: 4 }
+                    replayed: 120
+                    changed: 1
+                    unchanged: 119
+                    skippedNoInput: 0
+                    skippedRedacted: 2
+                    truncated: false
+                    oldest: '2026-12-11T08:02:11Z'
+                    newest: '2026-12-11T10:32:00.120Z'
+                    transitions:
+                      - { from: DENY, to: ALLOW, count: 1 }
+                    changes:
+                      - decision: 9f2c1a7b3d4e5f60-17
+                        time: '2026-12-11T10:32:00.120Z'
+                        environment: prod
+                        input: { hour: 3 }
+                        recorded: { version: 3, status: FIRED, outcome: DENY, reason: Night-time maintenance }
+                        replayed: { status: FIRED, outcome: ALLOW }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No such policy, draft or version (`NOT_FOUND`), or the decision store is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+        '422': { $ref: '#/components/responses/InvalidPolicy' }
   /v1/policies/{id}/rollback:
     parameters:
       - $ref: '#/components/parameters/PolicyId'
@@ -1862,6 +1947,61 @@ components:
         latencyMicros: { type: integer, minimum: 0 }
         receivedAt: { type: string, format: date-time }
         record: { type: object, description: 'The record as the runtime sent it, with `input`, `output` and its trace.' }
+    ReplayAnswer:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        version: { type: integer, minimum: 0, description: The version that gave a recorded answer. }
+        status: { type: string }
+        outcome: {}
+        reason: { type: string }
+    ReplayReport:
+      type: object
+      additionalProperties: false
+      required: [target, replayed, changed, unchanged, skippedNoInput, skippedRedacted, truncated, transitions, changes]
+      properties:
+        target:
+          type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind: { enum: [version, draft, document] }
+            version: { type: integer, minimum: 1 }
+            revision: { type: integer, minimum: 1 }
+        replayed: { type: integer, minimum: 0, description: 'Decisions that were evaluated again: `changed` plus `unchanged`.' }
+        changed: { type: integer, minimum: 0 }
+        unchanged: { type: integer, minimum: 0 }
+        skippedNoInput: { type: integer, minimum: 0, description: Decisions whose input was not recorded. }
+        skippedRedacted: { type: integer, minimum: 0, description: Decisions whose input or outcome holds a redacted value. }
+        truncated: { type: boolean, description: More stored decisions matched than `limit`; the newest were replayed. }
+        oldest: { type: string, format: date-time, description: The time of the oldest decision replayed. }
+        newest: { type: string, format: date-time }
+        transitions:
+          type: array
+          description: 'The changes counted by answer, most frequent first. An answer is named by its outcome as text, or by its status when it has no outcome.'
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, count]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              count: { type: integer, minimum: 1 }
+        changes:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required: [decision, time, environment, input, recorded, replayed]
+            properties:
+              decision: { type: string, description: The id of the stored decision. }
+              time: { type: string, format: date-time }
+              environment: { type: string }
+              input: { type: object }
+              recorded: { $ref: '#/components/schemas/ReplayAnswer' }
+              replayed: { $ref: '#/components/schemas/ReplayAnswer' }
     RuntimeList:
       type: object
       additionalProperties: false

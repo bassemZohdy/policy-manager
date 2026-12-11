@@ -4,7 +4,7 @@
 - Date: 2026-12-11
 - Decision ID: D22
 - Related: ADR-002, ADR-012, ADR-015, ADR-021, ADR-023, ADR-024, FR-2.16, FR-5.1, FR-5.2, FR-5.3, FR-5.4, FR-5.5
-- Settled by: FEAT-006.4
+- Settled by: FEAT-006.4, FEAT-006.5
 
 ## Context
 
@@ -42,6 +42,13 @@ Studio (`studio.decisions`):
 - Records older than `retention` (30 days by default), counted from the time of the decision, are removed in the background.
 - `GET /v1/decisions` lists summaries newest first, filtered by policy, environment, status, outcome, shadow, differs and time, and pages with `before`. `GET /v1/decisions/{id}` returns one with its input, output and trace. The UI has a Decisions page on top of both.
 - Reading needs the permission `audit`, because records hold request inputs. A role limited to a namespace reads the decisions of the policies of that namespace, one policy at a time.
+
+What-if replay (FR-5.5, FEAT-006.5) reads from this store:
+
+- `POST /v1/policies/{id}/replay` evaluates a version, the saved draft or an unsaved document against the inputs of the newest stored decisions of the policy (1,000 by default, 5,000 at most) and reports those whose status or outcome would differ from what the caller received. It runs in Studio with the Core that Verdict runs, and stores nothing.
+- The comparison is with the answers that were given, so the records of shadow versions are left out. Replaying a shadow version is how it is compared with live traffic beyond what Verdict logged at the time.
+- A decision without a recorded input, or with a redacted value in its input or outcome, cannot be replayed faithfully and is counted as skipped.
+- It needs the permission `audit`, like reading the decisions.
 
 ## Consequences
 

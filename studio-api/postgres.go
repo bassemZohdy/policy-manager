@@ -279,6 +279,19 @@ func (s *PostgresStore) AddDecisions(ctx context.Context, records []StoredDecisi
 }
 
 func (s *PostgresStore) Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+	records, err := s.decisions(ctx, f, false)
+	out := make([]DecisionSummary, len(records))
+	for i := range records {
+		out[i] = records[i].DecisionSummary
+	}
+	return out, err
+}
+
+func (s *PostgresStore) DecisionRecords(ctx context.Context, f DecisionFilter) ([]StoredDecision, error) {
+	return s.decisions(ctx, f, true)
+}
+
+func (s *PostgresStore) decisions(ctx context.Context, f DecisionFilter, records bool) ([]StoredDecision, error) {
 	where, args := []string{"true"}, []any{}
 	add := func(cond string, v any) {
 		args = append(args, v)
@@ -312,17 +325,25 @@ func (s *PostgresStore) Decisions(ctx context.Context, f DecisionFilter) ([]Deci
 		add("(time, id) < (SELECT time, id FROM pm_decisions WHERE id = ?)", f.Before)
 	}
 	args = append(args, f.Limit)
-	rows, err := s.db.QueryContext(ctx, `SELECT `+decisionColumns+` FROM pm_decisions WHERE `+strings.Join(where, " AND ")+
+	columns := decisionColumns + `, received_at, ''`
+	if records {
+		columns = decisionColumns + `, received_at, document`
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM pm_decisions WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY time DESC, id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []DecisionSummary{}
+	out := []StoredDecision{}
 	for rows.Next() {
-		var d DecisionSummary
-		if err := scanDecision(rows, &d); err != nil {
+		var d StoredDecision
+		var doc string
+		if err := scanDecision(rows, &d.DecisionSummary, &d.ReceivedAt, &doc); err != nil {
 			return nil, err
+		}
+		if records {
+			d.ReceivedAt, d.Record = d.ReceivedAt.UTC(), json.RawMessage(doc)
 		}
 		out = append(out, d)
 	}

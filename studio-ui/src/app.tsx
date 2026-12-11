@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, can, canAnywhere, isReview, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, DecisionFilter, DecisionSummary, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, DecisionFilter, DecisionSummary, ReplayAnswer, ReplayReport, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, SelectField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -303,6 +303,103 @@ function TestConsole({ id, doc }: { id: string; doc: Doc }) {
       {output && <OutputView output={output} />}
       {output && ranInput && can('write') && <SaveCase id={id} input={ranInput} output={output} done={() => setSaved(n => n + 1)} />}
       <SavedTests id={id} refresh={saved} />
+    </section>
+  );
+}
+
+// WhatIf replays the recorded decisions of a policy against what is in
+// the editor, or against a published version, and lists the answers that
+// would change (FR-5.5).
+function WhatIf({ id, doc }: { id: string; doc: Doc }) {
+  const [enabled, setEnabled] = useState(false);
+  const [versions, setVersions] = useState<VersionSummary[]>([]);
+  const [target, setTarget] = useState('editor');
+  const [report, setReport] = useState<ReplayReport | null>(null);
+  const [against, setAgainst] = useState('');
+  const [error, setError] = useState('');
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api.listDecisions({ policy: id, limit: 1 }).then(r => setEnabled(r.enabled)).catch(() => setEnabled(false));
+    api.listVersions(id).then(setVersions).catch(() => setVersions([]));
+  }, [id]);
+  if (!enabled) return null;
+  const run = async () => {
+    setBusy(true); setError(''); setIssues([]); setReport(null);
+    try {
+      setReport(await api.replay(id, target === 'editor' ? { document: doc } : { version: Number(target) }));
+      setAgainst(target === 'editor' ? 'what is in the editor' : `version ${target}`);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'INVALID_POLICY') { setError('Fix the errors in the policy before replaying decisions against it.'); setIssues(e.details?.issues ?? []); } else setError(message(e));
+    } finally { setBusy(false); }
+  };
+  const answer = (a: ReplayAnswer) => (
+    <>
+      <span class={`status ${a.status.toLowerCase()}`}>{a.status}</span>{' '}
+      {a.outcome !== undefined && <code class="outcome">{JSON.stringify(a.outcome)}</code>}
+      {a.version ? <span class="sub">version {a.version}</span> : null}
+      {a.reason && <span class="sub">{a.reason}</span>}
+    </>
+  );
+  const skipped = report ? report.skippedNoInput + report.skippedRedacted : 0;
+  return (
+    <section class="card">
+      <h3>What if: replay recorded decisions</h3>
+      <p class="section-note">Evaluates the policy against the inputs of the decisions the runtimes recorded, and lists the answers that would have been different from what callers received. Nothing is stored or changed.</p>
+      <div class="row end">
+        <div class="field">
+          <label for="whatif-target">Replay against</label>
+          <select id="whatif-target" value={target} onChange={e => setTarget((e.target as HTMLSelectElement).value)}>
+            <option value="editor">What is in the editor now</option>
+            {versions.map(v => <option key={v.version} value={String(v.version)}>Version {v.version}{v.mode !== 'enforce' ? ` (${v.mode})` : ''}</option>)}
+          </select>
+        </div>
+        <button type="button" onClick={run} disabled={busy}>{busy ? 'Replaying…' : 'Replay recorded decisions'}</button>
+      </div>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      <IssueList issues={issues} />
+      {report && (
+        <div class="output" aria-live="polite">
+          {report.replayed === 0
+            ? <p role="status">{skipped > 0 ? 'None of the recorded decisions of this policy can be replayed.' : 'No decision of this policy has been recorded yet, so there is nothing to replay.'}</p>
+            : (
+              <p role="status">
+                <strong>{report.changed === 0 ? 'No answer would change.' : `${report.changed} of ${report.replayed} ${report.replayed === 1 ? 'answer' : 'answers'} would change.`}</strong>{' '}
+                Replayed {report.replayed} {report.replayed === 1 ? 'decision' : 'decisions'} made between {exactTime(report.oldest!)} and {exactTime(report.newest!)} against {against}.
+              </p>
+            )}
+          {report.truncated && <p class="section-note">More decisions are recorded than one replay takes; these are the newest.</p>}
+          {skipped > 0 && (
+            <p class="section-note">
+              {skipped} {skipped === 1 ? 'decision was' : 'decisions were'} left out:{' '}
+              {[report.skippedNoInput > 0 ? `${report.skippedNoInput} without a recorded input` : '', report.skippedRedacted > 0 ? `${report.skippedRedacted} with redacted values` : ''].filter(Boolean).join(', ')}.
+            </p>
+          )}
+          {report.transitions.length > 0 && (
+            <ul class="transitions" aria-label="Changes by answer">
+              {report.transitions.map(t => <li key={`${t.from}>${t.to}`}><strong>{t.count}</strong> from <code>{t.from}</code> to <code>{t.to}</code></li>)}
+            </ul>
+          )}
+          {report.changes.length > 0 && (
+            <div class="scroll-x">
+              <table class="fleet">
+                <caption>{report.changed > report.changes.length ? `The newest ${report.changes.length} of the ${report.changed} decisions that would change` : 'The decisions that would change, newest first'}</caption>
+                <thead><tr><th scope="col">Decided</th><th scope="col">Input</th><th scope="col">Was answered</th><th scope="col">Would be answered</th></tr></thead>
+                <tbody>
+                  {report.changes.map(c => (
+                    <tr key={c.decision}>
+                      <td>{exactTime(c.time)}<span class="sub">{c.environment}</span></td>
+                      <td><code class="wrap">{JSON.stringify(c.input)}</code></td>
+                      <td>{answer(c.recorded)}</td>
+                      <td>{answer(c.replayed)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -728,6 +825,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
           </section>
         )}
         {tab === 'test' && <TestConsole id={id} doc={doc} />}
+        {tab === 'test' && can('audit') && <WhatIf id={id} doc={doc} />}
         {tab === 'history' && <History id={id} refresh={history} environments={props.environments} draftRevision={stored ? draft.revision : undefined}
           reviewed={() => { load(); props.changed(); }}
           restored={v => { load().then(() => { props.changed(); setTab('form'); setNotice(`Version ${v} is now the draft. Publish it to go back to it; the saved test cases run first.`); }); }} />}

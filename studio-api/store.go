@@ -117,6 +117,8 @@ type Store interface {
 	AddDecisions(ctx context.Context, records []StoredDecision) (int, error)
 	// Decisions returns matching records newest first, at most f.Limit.
 	Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error)
+	// DecisionRecords is Decisions with the record of each.
+	DecisionRecords(ctx context.Context, f DecisionFilter) ([]StoredDecision, error)
 	Decision(ctx context.Context, id string) (*StoredDecision, error) // nil when there is none
 	// PurgeDecisions removes the records of decisions made before the
 	// given time and returns how many.
@@ -247,7 +249,16 @@ func (m *MemoryStore) AddDecisions(_ context.Context, records []StoredDecision) 
 	return added, nil
 }
 
-func (m *MemoryStore) Decisions(_ context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+func (m *MemoryStore) Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+	records, err := m.DecisionRecords(ctx, f)
+	out := make([]DecisionSummary, len(records))
+	for i := range records {
+		out[i] = records[i].DecisionSummary
+	}
+	return out, err
+}
+
+func (m *MemoryStore) DecisionRecords(_ context.Context, f DecisionFilter) ([]StoredDecision, error) {
 	m.decisionMu.RLock()
 	defer m.decisionMu.RUnlock()
 	var cursor *DecisionSummary
@@ -258,14 +269,14 @@ func (m *MemoryStore) Decisions(_ context.Context, f DecisionFilter) ([]Decision
 			}
 		}
 		if cursor == nil {
-			return []DecisionSummary{}, nil
+			return []StoredDecision{}, nil
 		}
 	}
-	out := []DecisionSummary{}
+	out := []StoredDecision{}
 	for i := len(m.decisions) - 1; i >= 0 && len(out) < f.Limit; i-- {
 		d := &m.decisions[i].DecisionSummary
 		if f.matches(d) && (cursor == nil || newer(cursor, d) < 0) {
-			out = append(out, *d)
+			out = append(out, m.decisions[i])
 		}
 	}
 	return out, nil
