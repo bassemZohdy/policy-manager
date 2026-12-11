@@ -1,0 +1,33 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: errors
+category: errors
+description: Errors are values. A source that cannot be compiled is refused at publish time; an evaluation that fails returns an error, which a rule turns into INDETERMINATE. Nothing fails silently and nothing escapes as a crash. Evaluation is bounded by a cost budget.
+cases:
+  - { name: a syntax error is a compile error, expr: 'input.a == ', expect: { compileError: true } }
+  - { name: an unbalanced parenthesis is a compile error, expr: '(input.a == 1', expect: { compileError: true } }
+  - { name: an unknown variable is a compile error, expr: request.a == 1, expect: { compileError: true } }
+  - { name: an unknown function is a compile error, expr: sha256(input.a) == "x", expect: { compileError: true } }
+  - { name: a type error between literals is a compile error, expr: '1 + "a" == 2', expect: { compileError: true } }
+  - { name: a type error on input values is an evaluation error, expr: input.a + input.b, input: { a: 1, b: x }, expect: { error: true } }
+  - { name: ordering values of different types is an error, expr: input.a < input.b, input: { a: 1, b: x }, expect: { error: true } }
+  - { name: equality of different types is false and not an error, expr: input.a == input.b, input: { a: 1, b: "1" }, expect: { value: false } }
+  - { name: an index past the end of a list is an error, expr: 'input.l[3]', input: { l: [a, b, c] }, expect: { error: true } }
+  - { name: a negative index is an error, expr: 'input.l[input.i]', input: { l: [a, b, c], i: -1 }, expect: { error: true } }
+  - { name: a missing map key by index is an error, expr: 'input.m["z"]', input: { m: { a: 1 } }, expect: { error: true } }
+  - { name: a macro over a number is an error, expr: 'input.n.all(x, x > 0)', input: { n: 5 }, expect: { error: true } }
+  - { name: size of a number is an error, expr: size(input.n), input: { n: 5 }, expect: { error: true } }
+  - { name: an error inside all is absorbed by a false element, expr: 'input.l.all(x, x > 0)', input: { l: [1, x, -1] }, expect: { value: false } }
+  - { name: an error inside all with no false element is an error, expr: 'input.l.all(x, x > 0)', input: { l: [1, x, 2] }, expect: { error: true } }
+  - { name: an error inside exists is absorbed by a true element, expr: 'input.l.exists(x, x > 0)', input: { l: [x, 1] }, expect: { value: true } }
+  - { name: bytes are not a plain value, expr: bytes(input.s), input: { s: abc }, expect: { error: true } }
+  - { name: a type is not a plain value, expr: type(input.s), input: { s: abc }, expect: { error: true } }
+  - { name: a map with integer keys is not a plain value, expr: '{1: input.s}', input: { s: abc }, expect: { error: true } }
+  - name: an evaluation over the cost budget is an error
+    expr: 'input.l.all(a, input.l.all(b, input.l.all(c, a + b + c >= 0)))'
+    input: { l: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149] }
+    expect: { error: true }
+  - name: an evaluation within the cost budget completes
+    expr: 'input.l.all(a, input.l.all(b, a + b >= 0))'
+    input: { l: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149] }
+    expect: { value: true }

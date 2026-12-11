@@ -1,0 +1,137 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: requests
+description: Request handling of the transport-neutral decision service (FR-4.1, ADR-006, ADR-016). An unknown policy or version and a malformed request are explicit
+  errors, never an allow. Cases with a request field send that request as written.
+policies:
+- id: known
+  version: 4
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: the active version answers when no version is given
+  policy: known
+  conditions: {r1: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: known
+        version: 4
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}
+- name: the active version can be named
+  policy: known
+  version: 4
+  conditions: {r1: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: known
+        version: 4
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}
+- name: an unknown policy
+  policy: unknown
+  conditions: {}
+  expect:
+    error: POLICY_NOT_FOUND
+- name: a policy id differing only in case is unknown
+  policy: Known
+  conditions: {}
+  expect:
+    error: POLICY_NOT_FOUND
+- name: a version that is not in the bundle
+  policy: known
+  version: 3
+  conditions: {}
+  expect:
+    error: VERSION_NOT_FOUND
+- name: a version newer than the bundle
+  policy: known
+  version: 5
+  conditions: {}
+  expect:
+    error: VERSION_NOT_FOUND
+- name: a request without an input
+  request:
+    policy: known
+  expect:
+    error: MALFORMED_REQUEST
+- name: a request without a policy
+  request:
+    input: {}
+  expect:
+    error: MALFORMED_REQUEST
+- name: an input that is not an object
+  request:
+    policy: known
+    input:
+    - 1
+    - 2
+  expect:
+    error: MALFORMED_REQUEST
+- name: a null input
+  request:
+    policy: known
+    input: null
+  expect:
+    error: MALFORMED_REQUEST
+- name: a version that is not a positive integer
+  request:
+    policy: known
+    version: 0
+    input: {}
+  expect:
+    error: MALFORMED_REQUEST
+- name: a version given as a string
+  request:
+    policy: known
+    version: '4'
+    input: {}
+  expect:
+    error: MALFORMED_REQUEST
+- name: an unknown request field
+  request:
+    policy: known
+    input: {}
+    dryRun: true
+  expect:
+    error: MALFORMED_REQUEST
+- name: a malformed request is reported before the policy lookup
+  request:
+    policy: unknown
+  expect:
+    error: MALFORMED_REQUEST

@@ -1,0 +1,183 @@
+package core
+
+import (
+	"fmt"
+
+	"golang.org/x/text/language"
+	"golang.org/x/text/message"
+)
+
+var printer = message.NewPrinter(language.English)
+
+// result is the output of one node: FIRED with an outcome, NOT_APPLICABLE
+// or INDETERMINATE (ADR-010: one Rule type, Input -> Output).
+type result struct {
+	status      string
+	outcome     any
+	reason      string
+	obligations []map[string]any
+	// for INDETERMINATE
+	cause   string
+	rule    string
+	message string
+}
+
+// Evaluate decides one input. It is safe for concurrent use and has no
+// side effects. The returned Output has trace.bundle set to DraftBundle;
+// the caller that owns a bundle overwrites it.
+//
+// input holds decoded JSON: map[string]any with json.Number, float64 or Go
+// integers for numbers.
+func (p *Policy) Evaluate(input map[string]any) Output {
+	out := Output{
+		Obligations: []map[string]any{},
+		Trace:       Trace{Policy: p.ID, Version: p.Version, Bundle: DraftBundle, Mode: p.Mode, Evaluated: []TraceNode{}},
+	}
+	var res result
+	if input == nil {
+		input = map[string]any{}
+	}
+	if err := p.inputSchema.Validate(input); err != nil {
+		res = result{status: Indeterminate, cause: CauseInvalidInput, message: firstLine(lastLeaf(err))}
+	} else {
+		plain := normalizeInput(input, p.inputTypes).(map[string]any)
+		prepared, err := p.eng.Prepare(plain)
+		if err != nil {
+			res = result{status: Indeterminate, cause: CauseInvalidInput, message: err.Error()}
+		} else {
+			res = p.eval(p.root, prepared, &out.Trace.Evaluated, true)
+		}
+	}
+
+	switch res.status {
+	case Fired:
+		out.Status, out.Outcome, out.Reason = Fired, res.outcome, res.reason
+		if res.obligations != nil {
+			out.Obligations = res.obligations
+		}
+	case NotApplicable:
+		if p.hasDefault {
+			out.Status, out.Outcome, out.Reason = Fired, p.def.outcome, p.def.reason
+			out.Trace.DefaultApplied = true
+		} else {
+			out.Status = NotApplicable
+		}
+	case Indeterminate:
+		out.Trace.Indeterminate = &IndeterminateTrace{Cause: res.cause, Rule: res.rule, Message: res.message}
+		if p.onInd.kind == "outcome" {
+			out.Status, out.Outcome = Fired, p.onInd.outcome
+			out.Trace.OnIndeterminateApplied = true
+			out.Reason = p.onInd.reason
+		} else {
+			out.Status = Indeterminate
+		}
+		if out.Reason == "" {
+			out.Reason = standardReason(res.cause)
+		}
+	}
+	return out
+}
+
+// eval evaluates a node and appends the evaluated rules to trace. Only the
+// root node's direct children are traced flat in Phase 1 (ADR-013).
+func (p *Policy) eval(n *node, in any, trace *[]TraceNode, root bool) result {
+	if !n.set {
+		res := p.evalRule(n, in)
+		*trace = append(*trace, TraceNode{Rule: n.id, Status: res.status, Error: res.message})
+		return res
+	}
+	switch n.combinator {
+	case "first-match":
+		// ADR-011: the first child that is not NOT_APPLICABLE decides,
+		// and an INDETERMINATE child stops evaluation.
+		for _, c := range n.children {
+			res := p.eval(c, in, trace, false)
+			if res.status == Indeterminate && n.skip {
+				(*trace)[len(*trace)-1].Skipped = true
+				continue
+			}
+			if res.status != NotApplicable {
+				return res
+			}
+		}
+		return result{status: NotApplicable}
+	case "deny-overrides":
+		// ADR-011: a maximum over F(closed) > I > other F(x) > N.
+		// Evaluation stops at the first F(closed); nothing can outrank it.
+		var best, firstInd *result
+		bestRank := 0
+		for _, c := range n.children {
+			res := p.eval(c, in, trace, false)
+			switch res.status {
+			case Fired:
+				rank := p.outcome.values[fmt.Sprint(res.outcome)]
+				if res.outcome == p.outcome.closed {
+					return res
+				}
+				if best == nil || rank < bestRank {
+					r := res
+					best, bestRank = &r, rank
+				}
+			case Indeterminate:
+				if n.skip {
+					(*trace)[len(*trace)-1].Skipped = true
+				} else if firstInd == nil {
+					r := res
+					firstInd = &r
+				}
+			}
+		}
+		switch {
+		case firstInd != nil:
+			return *firstInd
+		case best != nil:
+			return *best
+		}
+		return result{status: NotApplicable}
+	}
+	return result{status: Indeterminate, cause: CauseExpressionError, rule: n.id, message: "unknown combinator " + n.combinator}
+}
+
+func (p *Policy) evalRule(n *node, in any) result {
+	ind := func(cause, format string, a ...any) result {
+		return result{status: Indeterminate, cause: cause, rule: n.id, message: fmt.Sprintf(format, a...)}
+	}
+	v, err := n.when.Evaluate(in)
+	if err != nil {
+		return ind(CauseExpressionError, "%v", err)
+	}
+	matched, ok := v.(bool)
+	if !ok {
+		return ind(CauseExpressionError, "the condition returned %s, not a boolean", describe(v))
+	}
+	if !matched {
+		return result{status: NotApplicable}
+	}
+	outcome := n.outcome
+	if n.outcomeExpr != nil {
+		outcome, err = n.outcomeExpr.Evaluate(in)
+		if err != nil {
+			return ind(CauseExpressionError, "outcome expression: %v", err)
+		}
+		if msg := p.outcome.check(outcome); msg != "" {
+			return ind(CauseInvalidOutcome, "%s", msg)
+		}
+	}
+	return result{status: Fired, outcome: outcome, reason: n.reason, obligations: n.obligations}
+}
+
+func describe(v any) string {
+	switch v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "a string"
+	case int64, float64:
+		return "a number"
+	case []any:
+		return "a list"
+	case map[string]any:
+		return "a map"
+	}
+	return fmt.Sprintf("%T", v)
+}

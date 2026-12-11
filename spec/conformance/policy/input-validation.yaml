@@ -1,0 +1,360 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: input-validation
+description: The input is validated against inputSchema before any rule runs (FR-4.2). Invalid input is INDETERMINATE with cause INVALID_INPUT and no rule evaluated;
+  it is never a silent allow, even when the default is ALLOW.
+policies:
+- id: in-closed
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+    required:
+    - amount
+    - tier
+    properties:
+      amount:
+        type: number
+        minimum: 0
+      tier:
+        type: string
+        enum:
+        - standard
+        - premium
+      note:
+        type: string
+      conditions:
+        type: object
+      values:
+        type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: ok
+      when: ok
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: in-error
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+    required:
+    - amount
+    - tier
+    properties:
+      amount:
+        type: number
+        minimum: 0
+      tier:
+        type: string
+        enum:
+        - standard
+        - premium
+      note:
+        type: string
+      conditions:
+        type: object
+      values:
+        type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: ok
+      when: ok
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: error
+  mode: enforce
+- id: in-strict
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+    required:
+    - amount
+    - tier
+    properties:
+      amount:
+        type: number
+        minimum: 0
+      tier:
+        type: string
+        enum:
+        - standard
+        - premium
+      note:
+        type: string
+      conditions:
+        type: object
+      values:
+        type: object
+    additionalProperties: false
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: ok
+      when: ok
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+cases:
+- name: a valid input is evaluated
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: 10, tier: standard}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: ok, status: FIRED}
+- name: a missing required field
+  covers: [boundary/missing-field]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {tier: standard}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: an empty input
+  covers: [boundary/missing-field]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: a string where a number is expected
+  covers: [boundary/wrong-type]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: '10', tier: standard}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: a number where a string is expected
+  covers: [boundary/wrong-type]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: 10, tier: 7}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: null where a string is expected
+  covers: [boundary/wrong-type]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: 10, tier: null}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: a value outside the enum
+  covers: [boundary/wrong-type]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: 10, tier: gold}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: a number below the minimum
+  covers: [boundary/wrong-type]
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: -1, tier: standard}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: the boundary value itself is valid
+  policy: in-closed
+  conditions: {ok: false}
+  input: {amount: 0, tier: premium}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: ok, status: NOT_APPLICABLE}
+- name: invalid input with onIndeterminate error is INDETERMINATE, not the default ALLOW
+  covers: [boundary/missing-field]
+  policy: in-error
+  conditions: {ok: true}
+  input: {amount: 10}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-error
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []
+- name: a property the schema does not mention is accepted
+  policy: in-closed
+  conditions: {ok: true}
+  input: {amount: 10, tier: standard, extra: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: in-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: ok, status: FIRED}
+- name: a property the schema forbids
+  covers: [boundary/wrong-type]
+  policy: in-strict
+  conditions: {ok: true}
+  input: {amount: 10, tier: standard, extra: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: in-strict
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_INPUT}
+        evaluated: []

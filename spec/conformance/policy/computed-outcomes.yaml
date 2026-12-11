@@ -1,0 +1,307 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: computed-outcomes
+description: An outcome can be computed from the input (FR-1.3). The computed value must conform to outcomeType; an expression error or a value of the wrong type
+  is INDETERMINATE, with cause EXPRESSION_ERROR or INVALID_OUTCOME.
+policies:
+- id: fee
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+      minimum: 0
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: premium
+      when: premium
+      then:
+        outcome: 0
+        reason: Premium is free
+    - id: computed
+      when: computed
+      then:
+        outcomeExpr: fee
+        reason: Computed fee
+  default:
+    outcome: 2.5
+  onIndeterminate: error
+  mode: enforce
+- id: route
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: object
+      required:
+      - queue
+      properties:
+        queue:
+          type: string
+        slaMinutes:
+          type: integer
+      additionalProperties: false
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: routed
+      when: routed
+      then:
+        outcomeExpr: route
+  default:
+    outcome:
+      queue: general
+  onIndeterminate:
+    outcome:
+      queue: triage
+  mode: enforce
+- id: computed-decision
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: scored
+      when: scored
+      then:
+        outcomeExpr: decision
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+cases:
+- name: a computed number
+  policy: fee
+  conditions: {premium: false, computed: true}
+  values: {fee: 12.5}
+  expect:
+    output:
+      status: FIRED
+      outcome: 12.5
+      reason: Computed fee
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: FIRED}
+- name: a computed integer is a valid number
+  policy: fee
+  conditions: {premium: false, computed: true}
+  values: {fee: 3}
+  expect:
+    output:
+      status: FIRED
+      outcome: 3
+      reason: Computed fee
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: FIRED}
+- name: the outcome expression is not evaluated when the condition is false
+  policy: fee
+  conditions: {premium: false, computed: false}
+  values: {}
+  expect:
+    output:
+      status: FIRED
+      outcome: 2.5
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: NOT_APPLICABLE}
+- name: an outcome expression that fails
+  covers: [boundary/expression-error]
+  policy: fee
+  conditions: {premium: false, computed: true}
+  values: {}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: computed}
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: INDETERMINATE}
+- name: a computed value of the wrong type
+  covers: [boundary/wrong-type]
+  policy: fee
+  conditions: {premium: false, computed: true}
+  values: {fee: free}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: computed}
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: INDETERMINATE}
+- name: a computed value outside the declared range
+  policy: fee
+  conditions: {premium: false, computed: true}
+  values: {fee: -1}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: computed}
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: INDETERMINATE}
+- name: a computed null is not an outcome
+  policy: fee
+  conditions: {premium: false, computed: true}
+  values: {fee: null}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: computed}
+        evaluated:
+        - {rule: premium, status: NOT_APPLICABLE}
+        - {rule: computed, status: INDETERMINATE}
+- name: a computed object
+  policy: route
+  conditions: {routed: true}
+  values: {route: {queue: intl-fr, slaMinutes: 30}}
+  expect:
+    output:
+      status: FIRED
+      outcome:
+        queue: intl-fr
+        slaMinutes: 30
+      obligations: []
+      trace:
+        policy: route
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: routed, status: FIRED}
+- name: a computed object that breaks the schema takes onIndeterminate
+  covers: [adr-011/root/on-indeterminate]
+  policy: route
+  conditions: {routed: true}
+  values: {route: {queue: intl-fr, priority: 1}}
+  expect:
+    output:
+      status: FIRED
+      outcome:
+        queue: triage
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: route
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_OUTCOME, rule: routed}
+        evaluated:
+        - {rule: routed, status: INDETERMINATE}
+- name: a computed enum value
+  policy: computed-decision
+  conditions: {scored: true}
+  values: {decision: DENY}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: computed-decision
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: scored, status: FIRED}
+- name: a computed value outside the enum fails closed
+  covers: [adr-011/root/on-indeterminate]
+  policy: computed-decision
+  conditions: {scored: true}
+  values: {decision: BLOCK}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: computed-decision
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: INVALID_OUTCOME, rule: scored}
+        evaluated:
+        - {rule: scored, status: INDETERMINATE}

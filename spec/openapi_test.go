@@ -10,7 +10,7 @@ import (
 )
 
 // openAPIDocs are the OpenAPI documents this package checks.
-var openAPIDocs = []string{"decision-api.openapi.yaml"}
+var openAPIDocs = []string{"decision-api.openapi.yaml", "studio-api.openapi.yaml"}
 
 func loadOpenAPI(t *testing.T, name string) map[string]any {
 	t.Helper()
@@ -247,4 +247,68 @@ func TestErrorModel(t *testing.T) {
 			t.Errorf("decision API lacks path %s", p)
 		}
 	}
+}
+
+// TestStudioAPICoversThePhase1UI reviews the Studio API against the
+// Phase 1 UI tasks (TASK-003.5, FEAT-004.5): every operation the UI needs
+// exists, and the bundle endpoint supports conditional requests.
+func TestStudioAPICoversThePhase1UI(t *testing.T) {
+	api := loadOpenAPI(t, "studio-api.openapi.yaml")
+	ops := map[string]string{}
+	for p, item := range api["paths"].(map[string]any) {
+		for method, op := range item.(map[string]any) {
+			if m, ok := op.(map[string]any); ok {
+				if id, ok := m["operationId"].(string); ok {
+					ops[id] = strings.ToUpper(method) + " " + p
+				}
+			}
+		}
+	}
+	need := map[string]string{
+		"listPolicies":     "policy list",
+		"createPolicy":     "new policy",
+		"listProfiles":     "editor from profiles",
+		"getDraft":         "editor",
+		"saveDraft":        "editor",
+		"deleteDraft":      "draft CRUD",
+		"validateDocument": "live validation and schema editor",
+		"testRun":          "test console",
+		"publishDraft":     "publish",
+		"listVersions":     "history",
+		"getVersion":       "history",
+		"getPolicy":        "policy page",
+		"getLatestBundle":  "bundle endpoint",
+	}
+	for id, why := range need {
+		if _, ok := ops[id]; !ok {
+			t.Errorf("the Studio API lacks the operation %s (%s)", id, why)
+		}
+	}
+	bundle, _ := pointerGet(api, "/paths/~1v1~1bundles~1latest/get")
+	responses := bundle.(map[string]any)["responses"].(map[string]any)
+	if _, ok := responses["304"]; !ok {
+		t.Error("the bundle endpoint must document 304 Not Modified")
+	}
+	if _, ok := pointerGet(responses, "/200/headers/ETag"); !ok {
+		t.Error("the bundle endpoint must return an ETag")
+	}
+	if _, ok := pointerGet(api, "/paths/~1v1~1policies~1{id}~1publish/post/responses/422"); !ok {
+		t.Error("publishing an invalid draft must be documented as refused (422)")
+	}
+	// Every error status used is one the error model maps.
+	statuses := map[int]bool{}
+	for _, e := range loadErrorModel(t) {
+		statuses[e.HTTP] = true
+	}
+	walk(api["paths"], "", func(p string, obj map[string]any) {
+		if !strings.HasSuffix(p, "/responses") {
+			return
+		}
+		for code := range obj {
+			n, err := strconv.Atoi(code)
+			if err == nil && n >= 400 && !statuses[n] {
+				t.Errorf("%s documents HTTP %d, which error-model.yaml does not map", p, n)
+			}
+		}
+	})
 }

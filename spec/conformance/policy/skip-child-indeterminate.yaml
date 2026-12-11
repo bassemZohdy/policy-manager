@@ -1,0 +1,153 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: skip-child-indeterminate
+description: 'onChildIndeterminate: skip is an explicit, per-rule-set option that treats an INDETERMINATE child as NOT_APPLICABLE (ADR-011). It is off by default.
+  The trace keeps the child as INDETERMINATE and marks it skipped.'
+policies:
+- id: skip-do
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    onChildIndeterminate: skip
+    rules:
+    - id: a
+      when: a
+      then:
+        outcome: ALLOW
+        reason: a allows
+    - id: m
+      when: m
+      then:
+        outcome: MODIFY
+        reason: m modifies
+        obligations:
+        - type: redact
+          field: email
+    - id: d
+      when: d
+      then:
+        outcome: DENY
+        reason: d denies
+        obligations:
+        - type: log
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: skip-fm
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    onChildIndeterminate: skip
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+        reason: r1 allows
+    - id: r2
+      when: r2
+      then:
+        outcome: DENY
+        reason: r2 denies
+  default: none
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: 'deny-overrides: a skipped child does not make the result indeterminate'
+  policy: skip-do
+  conditions: {a: error, m: true, d: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: m modifies
+      obligations: [{type: redact, field: email}]
+      trace:
+        policy: skip-do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: INDETERMINATE, skipped: true}
+        - {rule: m, status: FIRED}
+        - {rule: d, status: NOT_APPLICABLE}
+- name: 'deny-overrides: only skipped children leaves the default'
+  policy: skip-do
+  conditions: {a: error, m: error, d: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: skip-do
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: INDETERMINATE, skipped: true}
+        - {rule: m, status: INDETERMINATE, skipped: true}
+        - {rule: d, status: INDETERMINATE, skipped: true}
+- name: 'first-match: a skipped child is passed over'
+  policy: skip-fm
+  conditions: {r1: error, r2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: r2 denies
+      obligations: []
+      trace:
+        policy: skip-fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: INDETERMINATE, skipped: true}
+        - {rule: r2, status: FIRED}
+- name: 'first-match: a skipped child and no match is not applicable'
+  policy: skip-fm
+  conditions: {r1: error, r2: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: skip-fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: INDETERMINATE, skipped: true}
+        - {rule: r2, status: NOT_APPLICABLE}

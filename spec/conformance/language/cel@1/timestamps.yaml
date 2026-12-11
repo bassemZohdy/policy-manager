@@ -1,0 +1,25 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: timestamps
+category: timestamps
+description: There is no clock in the language (FR-1.7). Time arrives in the input as an RFC 3339 string and is converted explicitly. Timestamps and durations are not plain values, so an outcome has to convert them to a string or a number.
+cases:
+  - { name: there is no now function, expr: now() > timestamp("2026-01-01T00:00:00Z"), expect: { compileError: true } }
+  - { name: comparing two instants, expr: timestamp(input.t) < timestamp("2027-01-01T00:00:00Z"), input: { t: "2026-12-11T10:30:00Z" }, expect: { value: true } }
+  - { name: offsets are honoured, expr: timestamp(input.a) == timestamp(input.b), input: { a: "2026-12-11T12:30:00+02:00", b: "2026-12-11T10:30:00Z" }, expect: { value: true } }
+  - { name: a string that is not a timestamp is an error, expr: timestamp(input.t) < timestamp("2027-01-01T00:00:00Z"), input: { t: "11/12/2026" }, expect: { error: true } }
+  - { name: a date without a time is not a timestamp, expr: timestamp(input.t), input: { t: "2026-12-11" }, expect: { error: true } }
+  - { name: the difference of two instants is a duration, expr: timestamp(input.b) - timestamp(input.a) > duration("1h"), input: { a: "2026-12-11T10:00:00Z", b: "2026-12-11T11:30:00Z" }, expect: { value: true } }
+  - { name: an instant plus a duration, expr: timestamp(input.t) + duration("90m") == timestamp("2026-12-11T12:00:00Z"), input: { t: "2026-12-11T10:30:00Z" }, expect: { value: true } }
+  - { name: the hour in UTC, expr: timestamp(input.t).getHours(), input: { t: "2026-12-11T22:30:00Z" }, expect: { value: 22 } }
+  - { name: the hour at a fixed offset, expr: 'timestamp(input.t).getHours("+02:00")', input: { t: "2026-12-11T22:30:00Z" }, expect: { value: 0 } }
+  - { name: the day of the week counts from Sunday as zero, expr: timestamp(input.t).getDayOfWeek(), input: { t: "2026-12-11T10:30:00Z" }, expect: { value: 5 } }
+  - { name: the month counts from zero, expr: timestamp(input.t).getMonth(), input: { t: "2026-12-11T10:30:00Z" }, expect: { value: 11 } }
+  - { name: the day of the month counts from one, expr: timestamp(input.t).getDate(), input: { t: "2026-12-11T10:30:00Z" }, expect: { value: 11 } }
+  - { name: a timestamp is not a plain value, expr: timestamp(input.t), input: { t: "2026-12-11T10:30:00Z" }, expect: { error: true } }
+  - { name: a UTC timestamp converts to a string explicitly, expr: string(timestamp(input.t)), input: { t: "2026-12-11T10:30:00Z" }, expect: { value: "2026-12-11T10:30:00Z" } }
+  - { name: a duration is not a plain value, expr: duration(input.d), input: { d: 90m }, expect: { error: true } }
+  - { name: a duration in whole seconds, expr: duration(input.d).getSeconds(), input: { d: 90m }, expect: { value: 5400 } }
+  - { name: a string that is not a duration is an error, expr: duration(input.d).getSeconds(), input: { d: 90 minutes }, expect: { error: true } }
+  - { name: a timestamp past year 9999 is an error, expr: timestamp(input.t) + duration(input.d) > timestamp(input.t), input: { t: "9999-12-31T23:00:00Z", d: 2h }, expect: { error: true } }
+  - { name: epoch seconds convert to an instant, expr: timestamp(input.epoch) == timestamp("2026-12-11T10:30:00Z"), input: { epoch: 1796985000 }, expect: { value: true } }

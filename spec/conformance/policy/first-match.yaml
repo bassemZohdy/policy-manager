@@ -1,0 +1,262 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: first-match
+description: first-match returns the first child that is not NOT_APPLICABLE and stops there (ADR-011). An INDETERMINATE child stops evaluation, because it cannot
+  be known whether it would have matched.
+policies:
+- id: fm
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+        reason: r1 allows
+    - id: r2
+      when: r2
+      then:
+        outcome: DENY
+        reason: r2 denies
+        obligations:
+        - type: log
+    - id: r3
+      when: r3
+      then:
+        outcome: ALLOW
+        reason: r3 allows
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: fm-security
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: owner
+      when: owner
+      then:
+        outcome: ALLOW
+    - id: auditor
+      when: auditor
+      then:
+        outcome: ALLOW
+        reason: Auditors may read
+  default:
+    outcome: DENY
+    reason: No rule allows this access
+  onIndeterminate: fail-closed
+  mode: enforce
+cases:
+- name: 'row 1: the first rule that fires wins'
+  covers: [adr-011/first-match/1]
+  policy: fm
+  conditions: {r1: true, r2: true, r3: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: r1 allows
+      obligations: []
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}
+- name: 'row 1: rules that do not apply are passed over'
+  covers: [adr-011/first-match/1]
+  policy: fm
+  conditions: {r1: false, r2: true, r3: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: r2 denies
+      obligations: [{type: log}]
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: NOT_APPLICABLE}
+        - {rule: r2, status: FIRED}
+- name: 'row 1: an error after the match is never reached'
+  covers: [adr-011/first-match/1]
+  policy: fm
+  conditions: {r1: true, r2: error, r3: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: r1 allows
+      obligations: []
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}
+- name: 'row 1: the last rule can match'
+  covers: [adr-011/first-match/1]
+  policy: fm
+  conditions: {r1: false, r2: false, r3: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: r3 allows
+      obligations: []
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: NOT_APPLICABLE}
+        - {rule: r2, status: NOT_APPLICABLE}
+        - {rule: r3, status: FIRED}
+- name: 'row 2: an indeterminate first child stops evaluation'
+  covers: [adr-011/first-match/2, boundary/expression-error]
+  policy: fm
+  conditions: {r1: error, r2: true, r3: true}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: 'row 2: an indeterminate child before a match stops evaluation'
+  covers: [adr-011/first-match/2]
+  policy: fm
+  conditions: {r1: false, r2: error, r3: true}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r2}
+        evaluated:
+        - {rule: r1, status: NOT_APPLICABLE}
+        - {rule: r2, status: INDETERMINATE}
+- name: 'row 3: nothing matches'
+  covers: [adr-011/first-match/3]
+  policy: fm
+  conditions: {r1: false, r2: false, r3: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: fm
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: NOT_APPLICABLE}
+        - {rule: r2, status: NOT_APPLICABLE}
+        - {rule: r3, status: NOT_APPLICABLE}
+- name: 'security: no match denies by default and says so'
+  covers: [default/deny, adr-011/root/default, adr-011/first-match/3]
+  policy: fm-security
+  conditions: {owner: false, auditor: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: No rule allows this access
+      obligations: []
+      trace:
+        policy: fm-security
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: owner, status: NOT_APPLICABLE}
+        - {rule: auditor, status: NOT_APPLICABLE}
+- name: 'security: a matching rule allows'
+  policy: fm-security
+  conditions: {owner: false, auditor: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: Auditors may read
+      obligations: []
+      trace:
+        policy: fm-security
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: owner, status: NOT_APPLICABLE}
+        - {rule: auditor, status: FIRED}
+- name: 'security: an error fails closed, never open'
+  covers: [adr-011/root/on-indeterminate, adr-011/first-match/2]
+  policy: fm-security
+  conditions: {owner: error, auditor: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: fm-security
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: owner}
+        evaluated:
+        - {rule: owner, status: INDETERMINATE}
