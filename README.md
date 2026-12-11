@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: Phase 1 in progress. Verdict, Studio and its web UI run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). Benchmarks and the Phase 1 validation pass are still open.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 has not started.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -428,6 +428,8 @@ These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to val
 - Use the benchmark in `/bench`, on named reference hardware, with policies of 10, 100 and 1,000 rules and every registered engine.
 - Report latency percentiles from a histogram, never averages, and run long enough to include garbage collection and bundle reloads.
 - Report the interface cost and the input-conversion cost separately from evaluation (NFR-14, NFR-15).
+
+**Baseline (2026-12-11).** The first run is recorded in [bench/BASELINE.md](bench/BASELINE.md). Policies of 10 and 100 rules meet every target, both interfaces meet the added-latency targets at every size, and no request failed during bundle reloads. A 1,000-rule policy evaluated to its last rule misses the in-process targets (p50 2.51 ms) and the throughput targets. The profile puts the cost in expression evaluation, not in the runtime, so the trigger below is not met. Evaluating every rule of a 1,000-rule policy cannot reach 0.2 ms in any implementation measured, so the targets for large policies need either the rule indexing of Phase 5 or a figure stated per rule evaluated. The targets in the table are left as proposed until the owner decides.
 
 **Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
 

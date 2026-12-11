@@ -7,7 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -242,5 +245,153 @@ func TestTheLoop(t *testing.T) {
 	jb, _ := json.Marshal(b)
 	if string(ja) != string(jb) || a["outcome"] != "MODIFY" {
 		t.Errorf("two instances must agree:\n%s\n%s", ja, jb)
+	}
+}
+
+// A bundle damaged on the way from Studio is rejected as a whole: Verdict
+// keeps answering from the last good bundle, says so on /readyz, and takes
+// the next good bundle when one arrives (FR-5.4, exit criterion 2).
+func TestBadBundleIsRejected(t *testing.T) {
+	st := startStudio(t, studio.NewMemoryStore())
+	defer st.Shutdown(context.Background())
+	studioURL := "http://" + st.Addr()
+
+	// A proxy between the two that can damage bundles in transit.
+	var damage atomic.Bool
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		req, _ := http.NewRequest(r.Method, studioURL+r.URL.Path, nil)
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if damage.Load() && resp.StatusCode == http.StatusOK {
+			// Flip bytes in the middle and present it as new content.
+			for i := len(body) / 2; i < len(body)/2+16 && i < len(body); i++ {
+				body[i] ^= 0xff
+			}
+			resp.Header.Set("ETag", `"damaged"`)
+		}
+		for k, v := range resp.Header {
+			if k != "Content-Length" {
+				w.Header()[k] = v
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+		w.Write(body)
+	}))
+	defer proxy.Close()
+
+	publish(t, studioURL, example(t, "authorization-records-access.yaml"))
+	vd := startVerdict(t, proxy.URL+"/v1/bundles/latest")
+	decideURL := "http://" + vd.Addr(verdict.InterfaceHTTP) + "/v1/decide"
+	readyURL := "http://" + vd.Addr(verdict.InterfaceManagement) + "/readyz"
+	denied := map[string]any{"policy": "records-access", "input": map[string]any{"action": "write", "user": "u", "resource": map[string]any{"owner": "u"}}}
+	eventually(t, "the first bundle", func() bool {
+		s, _ := call(t, "POST", decideURL, "", denied)
+		return s == 200
+	})
+	_, ready := call(t, "GET", readyURL, "", nil)
+	good := ready["bundle"]
+
+	damage.Store(true)
+	changed := example(t, "authorization-records-access.yaml")
+	changed["default"] = map[string]any{"outcome": "DENY", "reason": "Version two"}
+	publish(t, studioURL, changed)
+	eventually(t, "the damaged bundle to be rejected", func() bool {
+		_, m := call(t, "GET", readyURL, "", nil)
+		return m["lastSyncError"] != nil
+	})
+	for i := 0; i < 10; i++ {
+		s, out := call(t, "POST", decideURL, "", denied)
+		if s != 200 || out["reason"] != "No rule allows this access" || out["trace"].(map[string]any)["version"] != float64(1) {
+			t.Fatalf("Verdict must keep the last good bundle: %d %v", s, out)
+		}
+	}
+	if s, m := call(t, "GET", readyURL, "", nil); s != 200 || m["bundle"] != good {
+		t.Errorf("still ready on the good bundle: %d %v", s, m)
+	}
+
+	damage.Store(false)
+	eventually(t, "the next good bundle to be taken", func() bool {
+		_, out := call(t, "POST", decideURL, "", denied)
+		return out["reason"] == "Version two"
+	})
+	if _, m := call(t, "GET", readyURL, "", nil); m["lastSyncError"] != nil || m["bundle"] == good {
+		t.Errorf("the failure clears after a good sync: %v", m)
+	}
+}
+
+// The default posture (ADR-016, FR-8.6): with only the required settings,
+// both components listen on this machine only, optional interfaces are
+// closed, Studio asks for its token, and neither starts unauthenticated on
+// an address other machines can reach.
+func TestDefaultPosture(t *testing.T) {
+	vcfg, err := config.Load(config.Verdict, config.Source{Env: []string{"PM_VERDICT_SYNC_URL=http://127.0.0.1:1/v1/bundles/latest"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scfg, err := config.Load(config.Studio, config.Source{Env: []string{"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + token}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, addr := range map[string]string{
+		"Verdict HTTP": vcfg.String("interfaces.http.listen"), "Verdict gRPC": vcfg.String("interfaces.grpc.listen"),
+		"Verdict management": vcfg.String("interfaces.management.listen"), "Studio": scfg.String("interfaces.listen"),
+	} {
+		host, _, err := net.SplitHostPort(addr)
+		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+			t.Errorf("%s listens on %q by default, want a loopback address", what, addr)
+		}
+	}
+	if len(vcfg.Warnings())+len(scfg.Warnings()) != 0 {
+		t.Errorf("the defaults start without warnings: %v %v", vcfg.Warnings(), scfg.Warnings())
+	}
+
+	// The same defaults, running (on free ports so the test can run anywhere).
+	st := startStudio(t, studio.NewMemoryStore())
+	defer st.Shutdown(context.Background())
+	studioURL := "http://" + st.Addr()
+	vd := startVerdict(t, studioURL+"/v1/bundles/latest")
+	if vd.Addr(verdict.InterfaceGRPC) != "" {
+		t.Error("gRPC is off by default")
+	}
+	if s, _ := call(t, "GET", studioURL+"/v1/policies", "", nil); s != 401 {
+		t.Errorf("the Studio API without a token: %d, want 401", s)
+	}
+	if s, _ := call(t, "GET", studioURL+"/v1/policies", "not-the-token-0123456789", nil); s != 401 {
+		t.Errorf("the Studio API with a wrong token: %d, want 401", s)
+	}
+	if s, _ := call(t, "GET", studioURL+"/v1/bundles/latest", "", nil); s != 401 {
+		t.Errorf("the bundle endpoint without its key: %d, want 401", s)
+	}
+	if s, _ := call(t, "POST", "http://"+vd.Addr(verdict.InterfaceHTTP)+"/v1/decide/batch", "", map[string]any{}); s != 404 {
+		t.Errorf("the batch endpoint is off by default: %d, want 404", s)
+	}
+	// Nothing published: Verdict is not ready and refuses, it does not allow.
+	if s, m := call(t, "POST", "http://"+vd.Addr(verdict.InterfaceHTTP)+"/v1/decide", "", map[string]any{"policy": "records-access", "input": map[string]any{}}); s != 503 || m["error"].(map[string]any)["code"] != "NO_BUNDLE" {
+		t.Errorf("no bundle, no decision: %d %v", s, m)
+	}
+
+	// Leaving loopback without authentication stops startup.
+	for name, env := range map[string][]string{
+		"Verdict HTTP": {"PM_VERDICT_SYNC_URL=http://127.0.0.1:1/b", "PM_VERDICT_INTERFACES_HTTP_LISTEN=0.0.0.0:0"},
+		"Verdict gRPC": {"PM_VERDICT_SYNC_URL=http://127.0.0.1:1/b", "PM_VERDICT_INTERFACES_GRPC_ENABLED=true", "PM_VERDICT_INTERFACES_GRPC_LISTEN=0.0.0.0:0"},
+	} {
+		if _, err := config.Load(config.Verdict, config.Source{Env: env}); err == nil {
+			t.Errorf("%s on every address without authentication must not start", name)
+		}
+	}
+	for name, env := range map[string][]string{
+		"Studio without authentication":       {"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_MODE=none", "PM_STUDIO_INTERFACES_LISTEN=0.0.0.0:0"},
+		"Studio with an open bundle endpoint": {"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + token, "PM_STUDIO_INTERFACES_LISTEN=0.0.0.0:0"},
+		"Studio with token mode but no token": {"PM_STUDIO_REGISTRY_STORE=memory"},
+	} {
+		if _, err := config.Load(config.Studio, config.Source{Env: env}); err == nil {
+			t.Errorf("%s must not start", name)
+		}
 	}
 }

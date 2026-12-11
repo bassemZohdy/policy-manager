@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
+	"github.com/bassemZohdy/policy-manager/core/conformance"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/spec"
 )
@@ -596,4 +599,89 @@ func TestConcurrentPublishes(t *testing.T) {
 			t.Errorf("exactly one publish wins: %d succeeded, %d versions", ok, len(vs))
 		}
 	})
+}
+
+// testRunTarget runs the conformance vectors through Studio's test run, the
+// evaluation an author sees before publishing. Test run takes one document
+// and an input, so cases about bundles and malformed decide requests are
+// out of its scope; every case that expects a decision must match.
+type testRunTarget struct {
+	c        client
+	policies map[string][]map[string]any
+}
+
+func (g *testRunTarget) Load(policies []map[string]any, _ bool) error {
+	g.policies = map[string][]map[string]any{}
+	for _, p := range policies {
+		id, _ := p["id"].(string)
+		g.policies[id] = append(g.policies[id], p)
+	}
+	return nil
+}
+
+func (g *testRunTarget) Decide(request any) (map[string]any, string, error) {
+	req, _ := request.(map[string]any)
+	id, _ := req["policy"].(string)
+	input, isObject := req["input"].(map[string]any)
+	if !isObject || len(g.policies[id]) == 0 {
+		return nil, "", conformance.ErrOutOfScope
+	}
+	for k := range req {
+		if k != "policy" && k != "version" && k != "input" {
+			return nil, "", conformance.ErrOutOfScope // a malformed decide request
+		}
+	}
+	version := func(p map[string]any) float64 {
+		j, _ := json.Marshal(p["version"])
+		f, _ := strconv.ParseFloat(string(j), 64)
+		return f
+	}
+	var doc map[string]any
+	if v, pinned := req["version"]; pinned {
+		want, isNumber := v.(int)
+		if f, ok := v.(float64); ok {
+			want, isNumber = int(f), f == float64(int(f))
+		}
+		if n, ok := v.(json.Number); ok {
+			i, err := n.Int64()
+			want, isNumber = int(i), err == nil
+		}
+		if !isNumber {
+			return nil, "", conformance.ErrOutOfScope
+		}
+		for _, p := range g.policies[id] {
+			if version(p) == float64(want) {
+				doc = p
+			}
+		}
+	} else {
+		for _, p := range g.policies[id] {
+			if doc == nil || version(p) > version(doc) {
+				doc = p
+			}
+		}
+	}
+	if doc == nil {
+		return nil, "", conformance.ErrOutOfScope
+	}
+	status, m, _, raw := g.c.do("POST", "/v1/test-run", map[string]any{"document": doc, "input": input})
+	if status != 200 {
+		return nil, "", fmt.Errorf("test run answered %d: %s", status, raw)
+	}
+	out, _ := m["output"].(map[string]any)
+	return out, "", nil
+}
+
+// Conformance in both components (FEAT-004.7): what an author sees in
+// Studio's test run is what Verdict answers, vector for vector.
+func TestTestRunConformance(t *testing.T) {
+	_, c := newStudio(t, NewMemoryStore())
+	rep := conformance.RunPolicyVectors(&testRunTarget{c: c}, "cel@1")
+	if err := rep.Error(); err != nil {
+		t.Fatal(err)
+	}
+	if decided := rep.Cases - rep.Skipped; decided < 80 {
+		t.Errorf("only %d of %d vectors were decided by the test run", decided, rep.Cases)
+	}
+	t.Logf("%d vectors, %d decided through the test run, %d about bundles or requests out of its scope", rep.Cases, rep.Cases-rep.Skipped, rep.Skipped)
 }

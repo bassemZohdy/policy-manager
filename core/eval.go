@@ -22,6 +22,22 @@ type result struct {
 	message string
 }
 
+// ConvertInput runs only the steps of a decision that come before any rule
+// is evaluated: validating the input against the input schema and converting
+// it for the engine. The benchmark uses it to report the input-conversion
+// cost separately from evaluation (NFR-14). It returns the error that would
+// make the decision INDETERMINATE with cause INVALID_INPUT.
+func (p *Policy) ConvertInput(input map[string]any) error {
+	if input == nil {
+		input = map[string]any{}
+	}
+	if err := p.inputSchema.Validate(input); err != nil {
+		return err
+	}
+	_, err := p.eng.Prepare(normalizeInput(input, p.inputTypes).(map[string]any))
+	return err
+}
+
 // Evaluate decides one input. It is safe for concurrent use and has no
 // side effects. The returned Output has trace.bundle set to DraftBundle;
 // the caller that owns a bundle overwrites it.

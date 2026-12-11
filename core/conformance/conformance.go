@@ -48,7 +48,8 @@ type Report struct {
 	Language string
 	Cases    int
 	Failures []Failure
-	// Skipped counts malformed-request cases the transport cannot express.
+	// Skipped counts malformed-request cases the transport cannot express
+	// and error-model cases a target without a bundle layer cannot produce.
 	Skipped int
 }
 
@@ -166,6 +167,13 @@ func Request(c map[string]any) any {
 // that expect MALFORMED_REQUEST, and counted in Report.Skipped.
 var ErrNotExpressible = errors.New("the request cannot be expressed on this transport")
 
+// ErrOutOfScope is returned by a Target that evaluates one policy document
+// directly and has no bundle and no decide request, such as Studio's test
+// run. It is accepted only for cases that expect an error of the error
+// model, which such a target has no way to produce, and counted in
+// Report.Skipped. Every case that expects a decision must still be answered.
+var ErrOutOfScope = errors.New("the target has no bundle or request layer")
+
 func RunPolicyVectors(target Target, language string) Report {
 	rep := Report{Language: language}
 	fail := func(suite, name, format string, a ...any) {
@@ -206,6 +214,14 @@ func RunPolicyVectors(target Target, language string) Report {
 			caseName := cs["name"].(string)
 			out, code, err := target.Decide(Request(cs))
 			expect := cs["expect"].(map[string]any)
+			if errors.Is(err, ErrOutOfScope) {
+				if _, wantsError := expect["error"].(string); wantsError {
+					rep.Skipped++
+				} else {
+					fail(name, caseName, "the target did not answer a case that expects a decision")
+				}
+				continue
+			}
 			if errors.Is(err, ErrNotExpressible) {
 				// Only a request the vectors expect to be refused as
 				// malformed may be impossible to send.
