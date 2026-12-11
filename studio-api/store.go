@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -50,6 +51,28 @@ type Deployment struct {
 	PolicyID    string
 	Version     int
 	At          time.Time
+}
+
+// Review is a request to publish a draft or to promote a version that
+// waits for, or got, the decision of a second person (FR-2.15, ADR-025).
+type Review struct {
+	ID          int64     `json:"id"` // assigned by the store, ascending
+	Kind        string    `json:"kind"`
+	PolicyID    string    `json:"policy"`
+	Namespace   string    `json:"namespace,omitempty"`
+	Revision    int       `json:"revision,omitempty"`    // publish: the draft revision asked to be published
+	Version     int       `json:"version,omitempty"`     // promote: the version; publish: the version it became, once approved
+	Environment string    `json:"environment,omitempty"` // promote: where to
+	Status      string    `json:"status"`
+	RequestedBy string    `json:"requestedBy"`
+	RequestedAt time.Time `json:"requestedAt"`
+	Comment     string    `json:"comment,omitempty"` // what the requester wrote
+	// Authors are the people who wrote what is to be published; none of
+	// them may approve it.
+	Authors   []string   `json:"authors,omitempty"`
+	DecidedBy string     `json:"decidedBy,omitempty"`
+	DecidedAt *time.Time `json:"decidedAt,omitempty"`
+	Reason    string     `json:"reason,omitempty"` // what the decider wrote, or why the request lapsed
 }
 
 // AuditEntry records one change made through Studio: who, what and when
@@ -142,6 +165,14 @@ type Tx interface {
 	History(environment, id string) ([]int, error)
 	// AnyDeployment reports whether the Registry holds any deployment.
 	AnyDeployment() (bool, error)
+	// Reviews (ADR-025). AddReview assigns and returns the id.
+	AddReview(r Review) (int64, error)
+	Review(id int64) (*Review, error) // nil when there is none
+	UpdateReview(r Review) error
+	// Reviews returns reviews newest first: of one policy, or of all when
+	// policyID is empty; with one status, or any when status is empty; at
+	// most limit.
+	Reviews(policyID, status string, limit int) ([]Review, error)
 	// Custom profiles (FR-7.7), by id.
 	Profiles() (map[string]json.RawMessage, error)
 	PutProfile(id string, doc json.RawMessage) error
@@ -210,6 +241,7 @@ type memData struct {
 	profiles map[string]json.RawMessage
 	tests    map[string]json.RawMessage
 	audit    []AuditEntry // ascending
+	reviews  []Review     // ascending; the id is the position plus one
 }
 
 // NewMemoryStore returns an empty in-memory Registry.
@@ -227,6 +259,7 @@ func (d memData) clone() memData {
 		c.profiles[k] = v
 	}
 	c.deployed = append([]Deployment(nil), d.deployed...)
+	c.reviews = append([]Review(nil), d.reviews...)
 	for k, v := range d.tests {
 		c.tests[k] = v
 	}
@@ -430,6 +463,44 @@ func (t *memTx) History(environment, id string) ([]int, error) {
 	for i := len(t.d.deployed) - 1; i >= 0; i-- {
 		if d := t.d.deployed[i]; d.Environment == environment && d.PolicyID == id {
 			out = append(out, d.Version)
+		}
+	}
+	return out, nil
+}
+
+func (t *memTx) AddReview(r Review) (int64, error) {
+	if t.readOnly {
+		return 0, errReadOnly
+	}
+	r.ID = int64(len(t.d.reviews)) + 1
+	t.d.reviews = append(t.d.reviews, r)
+	return r.ID, nil
+}
+
+func (t *memTx) Review(id int64) (*Review, error) {
+	if id < 1 || id > int64(len(t.d.reviews)) {
+		return nil, nil
+	}
+	r := t.d.reviews[id-1]
+	return &r, nil
+}
+
+func (t *memTx) UpdateReview(r Review) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	if r.ID < 1 || r.ID > int64(len(t.d.reviews)) {
+		return fmt.Errorf("review %d does not exist", r.ID)
+	}
+	t.d.reviews[r.ID-1] = r
+	return nil
+}
+
+func (t *memTx) Reviews(policyID, status string, limit int) ([]Review, error) {
+	out := []Review{}
+	for i := len(t.d.reviews) - 1; i >= 0 && len(out) < limit; i-- {
+		if r := t.d.reviews[i]; (policyID == "" || r.PolicyID == policyID) && (status == "" || r.Status == status) {
+			out = append(out, r)
 		}
 	}
 	return out, nil

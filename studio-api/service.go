@@ -101,11 +101,14 @@ type (
 
 // Service is the transport-neutral Studio service (ADR-016 decision 1).
 type Service struct {
-	Store          Store
-	Engines        engine.Resolver
-	Profiles       []config.Profile
-	Environments   []string // in promotion order; empty means one, "default"
-	Namespaces     []Namespace
+	Store        Store
+	Engines      engine.Resolver
+	Profiles     []config.Profile
+	Environments []string // in promotion order; empty means one, "default"
+	Namespaces   []Namespace
+	// ReviewRequired: every publish and promotion waits for the approval
+	// of a second person (FR-2.15). A namespace can require it for itself.
+	ReviewRequired bool
 	MaxPolicyBytes int
 	MaxRules       int
 	Now            func() time.Time
@@ -487,6 +490,9 @@ func (s *Service) SaveDraft(ctx context.Context, id string, raw json.RawMessage,
 		if err := tx.PutDraft(d); err != nil {
 			return err
 		}
+		if err := s.outdateReviews(ctx, tx, id, 0, "the draft was changed after the request"); err != nil {
+			return err
+		}
 		action, details := ActionSave, map[string]any{"revision": d.Revision, "valid": d.Valid}
 		if from, ok := ctx.Value(rollbackKey{}).(int); ok {
 			action, details["fromVersion"] = ActionRollback, from
@@ -512,6 +518,9 @@ func (s *Service) DeleteDraft(ctx context.Context, id string) *Error {
 		if err := tx.DeleteDraft(id); err != nil {
 			return err
 		}
+		if err := s.outdateReviews(ctx, tx, id, 0, "the draft was discarded after the request"); err != nil {
+			return err
+		}
 		return s.audit(ctx, tx, ActionDiscard, id, map[string]any{"revision": cur.Revision})
 	})
 	if err != nil {
@@ -526,89 +535,109 @@ func (s *Service) DeleteDraft(ctx context.Context, id string) *Error {
 // transaction.
 func (s *Service) Publish(ctx context.Context, id string, revision *int) (*VersionSummary, *Error) {
 	var out *VersionSummary
-	err := s.Store.Update(ctx, func(tx Tx) error {
-		draft, err := tx.Draft(id)
-		if err != nil {
-			return err
-		}
-		if draft == nil {
-			if latest, err := latestOf(tx, id); err != nil {
-				return err
-			} else if latest == nil {
-				return errf(CodeNotFound, "policy '%s' does not exist", id)
-			}
-			return errf(CodeNotFound, "policy '%s' has no draft to publish", id)
-		}
-		if revision != nil && *revision != draft.Revision {
-			return errf(CodeConflict, "the draft is at revision %d, the request was based on revision %d", draft.Revision, *revision)
-		}
-		latestAll, err := tx.LatestVersions()
-		if err != nil {
-			return err
-		}
-		next := 1
-		for _, v := range latestAll {
-			if v.PolicyID == id {
-				next = v.Version + 1
-			}
-		}
-		raw, err := setTopLevel(draft.Document, "version", next)
-		if err != nil {
-			return err
-		}
-		doc, e := s.decodeDocument(raw)
-		if e != nil {
-			return e
-		}
-		compiled, v := s.compile(doc)
-		if !v.Valid {
-			return invalid(v, "the draft")
-		}
-		// Saved test cases are a gate: a draft that fails one is not
-		// published (FR-2.7).
-		cases, err := s.savedTests(tx, id)
-		if err != nil {
-			return err
-		}
-		if rep := compiled.RunTests(cases); !rep.Passed {
-			return testsFailed(rep)
-		}
-		// The new version becomes active in the first environment; the
-		// others keep what they have until a promotion (ADR-020).
-		env := s.firstEnvironment()
-		active, err := tx.Active(env)
-		if err != nil {
-			return err
-		}
-		active[id] = next
-		bundleRaw, hash, err := s.buildBundle(tx, env, active, map[string]map[string]any{id: doc})
-		if err != nil {
-			return err
-		}
-		now := s.now()
-		if err := tx.AddVersion(Version{PolicyID: id, Version: next, Document: raw, PublishedAt: now, BundleHash: hash}); err != nil {
-			return err
-		}
-		if err := tx.AddDeployment(Deployment{Environment: env, PolicyID: id, Version: next, At: now}); err != nil {
-			return err
-		}
-		if err := tx.PutBundle(Bundle{Environment: env, Hash: hash, Raw: bundleRaw, CreatedAt: now}); err != nil {
-			return err
-		}
-		if err := tx.DeleteDraft(id); err != nil {
-			return err
-		}
-		if err := s.audit(ctx, tx, ActionPublish, id, map[string]any{"version": next, "environment": env, "bundle": hash, "revision": draft.Revision, "testCases": len(cases), "mode": doc["mode"]}); err != nil {
-			return err
-		}
-		out = &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash, Mode: fmt.Sprint(doc["mode"])}
-		return nil
+	err := s.Store.Update(ctx, func(tx Tx) (err error) {
+		out, err = s.publishTx(ctx, tx, id, revision, false, nil)
+		return err
 	})
 	if err != nil {
 		return nil, internal(err)
 	}
 	s.announce(s.firstEnvironment(), out.Bundle)
 	return out, nil
+}
+
+// publishTx is Publish inside a transaction. With dryRun it makes every
+// check and writes nothing: the answer then says which version the draft
+// would become. extra is added to the audit entry.
+func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int, dryRun bool, extra map[string]any) (*VersionSummary, error) {
+	draft, err := tx.Draft(id)
+	if err != nil {
+		return nil, err
+	}
+	if draft == nil {
+		if latest, err := latestOf(tx, id); err != nil {
+			return nil, err
+		} else if latest == nil {
+			return nil, errf(CodeNotFound, "policy '%s' does not exist", id)
+		}
+		return nil, errf(CodeNotFound, "policy '%s' has no draft to publish", id)
+	}
+	if revision != nil && *revision != draft.Revision {
+		return nil, errf(CodeConflict, "the draft is at revision %d, the request was based on revision %d", draft.Revision, *revision)
+	}
+	latestAll, err := tx.LatestVersions()
+	if err != nil {
+		return nil, err
+	}
+	next := 1
+	for _, v := range latestAll {
+		if v.PolicyID == id {
+			next = v.Version + 1
+		}
+	}
+	raw, err := setTopLevel(draft.Document, "version", next)
+	if err != nil {
+		return nil, err
+	}
+	doc, e := s.decodeDocument(raw)
+	if e != nil {
+		return nil, e
+	}
+	compiled, v := s.compile(doc)
+	if !v.Valid {
+		return nil, invalid(v, "the draft")
+	}
+	// Saved test cases are a gate: a draft that fails one is not
+	// published (FR-2.7).
+	cases, err := s.savedTests(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if rep := compiled.RunTests(cases); !rep.Passed {
+		return nil, testsFailed(rep)
+	}
+	// The new version becomes active in the first environment; the
+	// others keep what they have until a promotion (ADR-020).
+	env := s.firstEnvironment()
+	active, err := tx.Active(env)
+	if err != nil {
+		return nil, err
+	}
+	active[id] = next
+	bundleRaw, hash, err := s.buildBundle(tx, env, active, map[string]map[string]any{id: doc})
+	if err != nil {
+		return nil, err
+	}
+	if dryRun {
+		return &VersionSummary{ID: id, Version: next, Mode: fmt.Sprint(doc["mode"])}, nil
+	}
+	now := s.now()
+	if err := tx.AddVersion(Version{PolicyID: id, Version: next, Document: raw, PublishedAt: now, BundleHash: hash}); err != nil {
+		return nil, err
+	}
+	if err := tx.AddDeployment(Deployment{Environment: env, PolicyID: id, Version: next, At: now}); err != nil {
+		return nil, err
+	}
+	if err := tx.PutBundle(Bundle{Environment: env, Hash: hash, Raw: bundleRaw, CreatedAt: now}); err != nil {
+		return nil, err
+	}
+	if err := tx.DeleteDraft(id); err != nil {
+		return nil, err
+	}
+	// A request to publish this draft that is not the one being approved
+	// has nothing left to approve.
+	approving, _ := extra["review"].(int64)
+	if err := s.outdateReviews(ctx, tx, id, approving, "the draft was published without this review"); err != nil {
+		return nil, err
+	}
+	details := map[string]any{"version": next, "environment": env, "bundle": hash, "revision": draft.Revision, "testCases": len(cases), "mode": doc["mode"]}
+	for k, v := range extra {
+		details[k] = v
+	}
+	if err := s.audit(ctx, tx, ActionPublish, id, details); err != nil {
+		return nil, err
+	}
+	return &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash, Mode: fmt.Sprint(doc["mode"])}, nil
 }
 
 func testsFailed(rep core.TestReport) *Error {

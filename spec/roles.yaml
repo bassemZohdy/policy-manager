@@ -11,8 +11,7 @@
 # audit log, and policies that belong to no namespace.
 #
 # Studio enforces this file as it is: the table is data, not a description
-# of code. The roles are fixed in Phase 2; review and approval, which give
-# the reviewer more to do, arrive in Phase 3.
+# of code. Review and approval (ADR-025) use the permission `review`.
 permissions:
   - id: read
     description: See policies, drafts, versions, saved test cases, differences and profiles; validate a document and run it against an input, which stores nothing
@@ -22,6 +21,8 @@ permissions:
     description: Publish a draft as the next version, which makes it active in the first environment, and promote a version to a later environment
   - id: audit
     description: Read the audit log
+  - id: review
+    description: Approve or reject a publish or a promotion that waits for review. Nobody approves a change they asked for or wrote
   - id: configure
     description: Add, replace and remove custom profiles
 roles:
@@ -32,11 +33,11 @@ roles:
     description: Writes policies and their tests, cannot publish
     permissions: [read, write]
   - id: reviewer
-    description: Reads policies and the audit log
-    permissions: [read, audit]
+    description: Reads policies and the audit log, and decides the changes that wait for review
+    permissions: [read, audit, review]
   - id: publisher
     description: Publishes what authors wrote, cannot write
     permissions: [read, publish]
   - id: admin
     description: Everything
-    permissions: [read, write, publish, audit, configure]
+    permissions: [read, write, publish, audit, review, configure]

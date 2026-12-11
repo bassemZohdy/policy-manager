@@ -62,6 +62,8 @@ tags:
   - name: policies
   - name: authoring
   - name: versions
+  - name: reviews
+    description: Review and approval before a publish or a promotion
   - name: profiles
   - name: bundles
     description: Bundle distribution to Verdict
@@ -398,9 +400,21 @@ paths:
               additionalProperties: false
               properties:
                 revision: { type: integer, minimum: 1, description: When given, publishing fails with CONFLICT unless the draft is at this revision. }
+                comment: { type: string, maxLength: 2000, description: A note for the reviewer, kept with the review when the publish waits for one. }
             examples:
               pinned: { value: { revision: 4 } }
       responses:
+        '202':
+          description: |
+            Review is required (`studio.review.required`, or the policy's
+            namespace): nothing was published. The request is stored as a
+            review, and approving it publishes the draft. The draft must
+            be publishable now: valid, and passing its saved test cases.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+              examples:
+                waiting: { value: { id: 12, kind: publish, policy: maintenance-window, revision: 4, status: pending, requestedBy: dana, requestedAt: '2026-12-11T10:30:00Z', authors: [dana] } }
         '201':
           description: The new version.
           content:
@@ -655,6 +669,148 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/reviews:
+    get:
+      tags: [reviews]
+      operationId: listReviews
+      x-permission: read
+      summary: Reviews, newest first
+      description: |
+        The requests to publish or promote that wait for, or got, a
+        decision (FR-2.15, ADR-025). `required` says whether any policy of
+        this Studio needs a review.
+      parameters:
+        - name: policy
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { enum: [pending, approved, rejected, withdrawn, outdated] }
+      responses:
+        '200':
+          description: At most 200 reviews.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [reviews, required]
+                properties:
+                  required: { type: boolean }
+                  reviews:
+                    type: array
+                    items: { $ref: '#/components/schemas/Review' }
+              examples:
+                one: { value: { required: true, reviews: [{ id: 12, kind: publish, policy: maintenance-window, revision: 4, status: pending, requestedBy: dana, requestedAt: '2026-12-11T10:30:00Z', authors: [dana] }] } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/reviews/{review}:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    get:
+      tags: [reviews]
+      operationId: getReview
+      x-permission: read
+      summary: One review
+      responses:
+        '200':
+          description: The review.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/reviews/{review}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [reviews]
+      operationId: approveReview
+      x-permission: review
+      summary: Approve a review, which performs the change
+      description: |
+        Publishes the draft or promotes the version the review asks for,
+        with every check made again; if one fails, its error is returned
+        and the review keeps waiting. The approver is a second person:
+        not the one who asked, and for a publish not anyone who created,
+        saved or restored the draft since the last version (`FORBIDDEN`).
+        A review that is not pending gives `CONFLICT`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: The review after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewOutcome' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
+  /v1/reviews/{review}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [reviews]
+      operationId: rejectReview
+      x-permission: review
+      summary: Reject a review
+      description: |
+        Refuses the change. `reason` is required. The draft or version
+        stays as it is, and a new request can be made.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: The review after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
+  /v1/reviews/{review}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [reviews]
+      operationId: withdrawReview
+      x-permission: publish
+      summary: Withdraw a review
+      description: |
+        Takes the request back. Only the one who asked may; a reviewer
+        rejects instead.
+      responses:
+        '200':
+          description: The review after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
   /v1/audit:
     get:
       tags: [operations]
@@ -997,9 +1153,17 @@ paths:
               properties:
                 version: { type: integer, minimum: 1 }
                 environment: { type: string }
+                comment: { type: string, maxLength: 2000, description: A note for the reviewer, kept with the review when the promotion waits for one. }
             examples:
               toProd: { value: { version: 3, environment: prod } }
       responses:
+        '202':
+          description: Review is required. Nothing was promoted; the request is stored as a review, and approving it promotes the version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+              examples:
+                waiting: { value: { id: 13, kind: promote, policy: maintenance-window, version: 3, environment: prod, status: pending, requestedBy: sam, requestedAt: '2026-12-11T10:40:00Z' } }
         '200':
           description: The version is active in the environment.
           content:
@@ -1214,6 +1378,11 @@ components:
       scheme: bearer
       description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`. An environment that has keys of its own in `studio.interfaces.bundles.environmentKeys` accepts only those, for its bundle, its notification stream and its fleet reports.
   parameters:
+    ReviewId:
+      name: review
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
     PolicyId:
       name: id
       in: path
@@ -1325,13 +1494,13 @@ components:
         permissions:
           type: array
           description: What the user may do everywhere.
-          items: { enum: [read, write, publish, audit, configure] }
+          items: { enum: [read, write, publish, audit, review, configure] }
         namespacePermissions:
           type: object
           description: What the user may do for the policies of single namespaces, on top of `permissions`. Absent when no role is limited to a namespace.
           additionalProperties:
             type: array
-            items: { enum: [read, write, publish, audit, configure] }
+            items: { enum: [read, write, publish, audit, review, configure] }
     Tests:
       type: object
       additionalProperties: false
@@ -1472,6 +1641,7 @@ components:
               type: array
               description: The modes a policy may be published in.
               items: { enum: [enforce, shadow, advisory] }
+        review: { enum: [required], description: 'Present when a publish or a promotion of a policy of this namespace waits for a review.' }
     Environment:
       type: object
       additionalProperties: false
@@ -1504,6 +1674,39 @@ components:
         pollSeconds: { type: integer, minimum: 1 }
         push: { type: string, enum: [connected, disconnected], description: The state of the instance's notification stream. Absent when it does not listen for notifications. }
         lastError: { type: string, description: The error of the instance's last synchronization. Absent when it went well. }
+    Review:
+      type: object
+      additionalProperties: false
+      required: [id, kind, policy, status, requestedBy, requestedAt]
+      properties:
+        id: { type: integer, minimum: 1 }
+        kind: { enum: [publish, promote] }
+        policy: { type: string }
+        namespace: { type: string }
+        revision: { type: integer, minimum: 1, description: 'publish: the draft revision asked to be published.' }
+        version: { type: integer, minimum: 1, description: 'promote: the version to promote. publish: the version the draft became, once approved.' }
+        environment: { type: string, description: 'promote: the environment to promote to.' }
+        status:
+          enum: [pending, approved, rejected, withdrawn, outdated]
+          description: outdated means that the draft changed, was discarded or was published another way after the request.
+        requestedBy: { type: string }
+        requestedAt: { type: string, format: date-time }
+        comment: { type: string, description: What the requester wrote. }
+        authors:
+          type: array
+          description: 'publish: who created, saved or restored the draft since the last version. None of them may approve.'
+          items: { type: string }
+        decidedBy: { type: string }
+        decidedAt: { type: string, format: date-time }
+        reason: { type: string, description: 'What the decider wrote, or why the review became outdated.' }
+    ReviewOutcome:
+      type: object
+      additionalProperties: false
+      required: [review]
+      properties:
+        review: { $ref: '#/components/schemas/Review' }
+        version: { $ref: '#/components/schemas/VersionSummary' }
+        promotion: { $ref: '#/components/schemas/Promotion' }
     Promotion:
       type: object
       additionalProperties: false

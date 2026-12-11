@@ -216,77 +216,88 @@ func (s *Service) buildBundle(tx Tx, environment string, active map[string]int, 
 // unchanged: what reaches the environment is what was published and
 // tried in the environment before it.
 func (s *Service) Promote(ctx context.Context, id string, version int, environment string) (*PromotionView, *Error) {
-	envs := s.environments()
-	at := slices.Index(envs, environment)
-	if at < 0 {
-		return nil, errf(CodeMalformed, "'%s' is not an environment of this Studio; the environments are: %s", environment, strings.Join(envs, ", "))
-	}
 	var out *PromotionView
-	err := s.Store.Update(ctx, func(tx Tx) error {
-		v, err := tx.Version(id, version)
-		if err != nil {
-			return err
-		}
-		if v == nil {
-			if latest, err := latestOf(tx, id); err != nil {
-				return err
-			} else if latest == nil {
-				return errf(CodeNotFound, "policy '%s' has no published version", id)
-			}
-			return errf(CodeNotFound, "policy '%s' has no version %d", id, version)
-		}
-		if at > 0 {
-			before, err := tx.Deployed(envs[at-1], id, version)
-			if err != nil {
-				return err
-			}
-			if !before {
-				return errf(CodeConflict, "version %d of '%s' was never active in %s; promote it there first", version, id, envs[at-1])
-			}
-		}
-		active, err := tx.Active(environment)
-		if err != nil {
-			return err
-		}
-		previous := active[id]
-		if previous == version {
-			// Already there: nothing changes and nothing is recorded.
-			b, err := tx.CurrentBundle(environment)
-			if err != nil {
-				return err
-			}
-			if b != nil {
-				out = &PromotionView{ID: id, Version: version, Environment: environment, Bundle: b.Hash}
-				return nil
-			}
-		}
-		active[id] = version
-		raw, hash, err := s.buildBundle(tx, environment, active, nil)
-		if err != nil {
-			return err
-		}
-		now := s.now()
-		if err := tx.AddDeployment(Deployment{Environment: environment, PolicyID: id, Version: version, At: now}); err != nil {
-			return err
-		}
-		if err := tx.PutBundle(Bundle{Environment: environment, Hash: hash, Raw: raw, CreatedAt: now}); err != nil {
-			return err
-		}
-		details := map[string]any{"version": version, "environment": environment, "bundle": hash, "mode": modeOf(v.Document)}
-		if previous != 0 {
-			details["previousVersion"] = previous
-		}
-		if err := s.audit(ctx, tx, ActionPromote, id, details); err != nil {
-			return err
-		}
-		out = &PromotionView{ID: id, Version: version, Environment: environment, Bundle: hash}
-		return nil
+	err := s.Store.Update(ctx, func(tx Tx) (err error) {
+		out, err = s.promoteTx(ctx, tx, id, version, environment, false, nil)
+		return err
 	})
 	if err != nil {
 		return nil, internal(err)
 	}
 	s.announce(out.Environment, out.Bundle)
 	return out, nil
+}
+
+// promoteTx is Promote inside a transaction. With dryRun it makes every
+// check and writes nothing. extra is added to the audit entry.
+func (s *Service) promoteTx(ctx context.Context, tx Tx, id string, version int, environment string, dryRun bool, extra map[string]any) (*PromotionView, error) {
+	envs := s.environments()
+	at := slices.Index(envs, environment)
+	if at < 0 {
+		return nil, errf(CodeMalformed, "'%s' is not an environment of this Studio; the environments are: %s", environment, strings.Join(envs, ", "))
+	}
+	v, err := tx.Version(id, version)
+	if err != nil {
+		return nil, err
+	}
+	if v == nil {
+		if latest, err := latestOf(tx, id); err != nil {
+			return nil, err
+		} else if latest == nil {
+			return nil, errf(CodeNotFound, "policy '%s' has no published version", id)
+		}
+		return nil, errf(CodeNotFound, "policy '%s' has no version %d", id, version)
+	}
+	if at > 0 {
+		before, err := tx.Deployed(envs[at-1], id, version)
+		if err != nil {
+			return nil, err
+		}
+		if !before {
+			return nil, errf(CodeConflict, "version %d of '%s' was never active in %s; promote it there first", version, id, envs[at-1])
+		}
+	}
+	active, err := tx.Active(environment)
+	if err != nil {
+		return nil, err
+	}
+	previous := active[id]
+	if previous == version {
+		// Already there: nothing changes and nothing is recorded.
+		b, err := tx.CurrentBundle(environment)
+		if err != nil {
+			return nil, err
+		}
+		if b != nil {
+			return &PromotionView{ID: id, Version: version, Environment: environment, Bundle: b.Hash}, nil
+		}
+	}
+	active[id] = version
+	raw, hash, err := s.buildBundle(tx, environment, active, nil)
+	if err != nil {
+		return nil, err
+	}
+	if dryRun {
+		return &PromotionView{ID: id, Version: version, Environment: environment}, nil
+	}
+	now := s.now()
+	if err := tx.AddDeployment(Deployment{Environment: environment, PolicyID: id, Version: version, At: now}); err != nil {
+		return nil, err
+	}
+	if err := tx.PutBundle(Bundle{Environment: environment, Hash: hash, Raw: raw, CreatedAt: now}); err != nil {
+		return nil, err
+	}
+	details := map[string]any{"version": version, "environment": environment, "bundle": hash, "mode": modeOf(v.Document)}
+	if previous != 0 {
+		details["previousVersion"] = previous
+	}
+	for k, v := range extra {
+		details[k] = v
+	}
+	if err := s.audit(ctx, tx, ActionPromote, id, details); err != nil {
+		return nil, err
+	}
+	return &PromotionView{ID: id, Version: version, Environment: environment, Bundle: hash}, nil
 }
 
 // Initialize prepares a Registry that was filled before environments

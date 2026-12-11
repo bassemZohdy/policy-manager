@@ -453,6 +453,17 @@
             }
           }
         },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "required": {
+              "description": "Every publish and every promotion waits for the approval of a second person with the review permission (FR-2.15, ADR-025): the request is stored, and approving it performs the change. The one who asked, and for a publish whoever wrote the draft, cannot approve. Needs auth.mode oidc, so that people can be told apart. A namespace can require review for itself in the namespaces file.",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
         "auth": {
           "description": "Authentication of the Studio API (FR-2.6, FR-2.14, ADR-019).",
           "type": "object",

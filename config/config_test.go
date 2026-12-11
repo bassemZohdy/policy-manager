@@ -121,6 +121,7 @@ func TestInvalidExamples(t *testing.T) {
 		"tls-without-certificate":      {Verdict, "required when TLS is enabled"},
 		"studio-postgres-without-url":  {Studio, "studio.registry.databaseUrl is required when studio.registry.store is postgres"},
 		"studio-token-missing":         {Studio, "needs a token of at least 16 characters"},
+		"studio-review-without-people": {Studio, "studio.review.required needs studio.auth.mode oidc"},
 		"studio-nothing-served":        {Studio, "all disabled"},
 		"unknown-top-level-key":        {Verdict, `unknown top-level key "gateway"`},
 		"unknown-empty-section":        {Verdict, "unknown option verdict.interfaces.grcp"},

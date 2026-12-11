@@ -26,7 +26,7 @@ const clientId = 'policy-studio';
 const shots = process.env.SCREENSHOT_DIR;
 
 // ---- the identity provider -------------------------------------------
-const users = { dana: ['author'], sam: ['publisher'], rae: ['reviewer'], nobody: [], sec: ['author@security', 'publisher@security'] };
+const users = { dana: ['author'], sam: ['publisher'], rae: ['reviewer'], nobody: [], sec: ['author@security', 'publisher@security'], pia: ['author@pricing', 'publisher@pricing'], rex: ['reviewer@pricing'] };
 let nextUser = 'dana'; // who "types their password" at the next sign-in
 const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const b64 = v => Buffer.from(v).toString('base64url');
@@ -81,7 +81,7 @@ await new Promise(r => idp.listen(idpPort, '127.0.0.1', r));
 
 // ---- Studio ------------------------------------------------------------
 const namespacesFile = join(dir, 'namespaces.yaml');
-writeFileSync(namespacesFile, 'namespaces:\n  - id: security\n    description: Guardrails of the security team\n    constraints: { defaultOutcome: [DENY], indeterminateOutcome: [DENY] }\n  - id: pricing\n');
+writeFileSync(namespacesFile, 'namespaces:\n  - id: security\n    description: Guardrails of the security team\n    constraints: { defaultOutcome: [DENY], indeterminateOutcome: [DENY] }\n  - id: pricing\n    review: required\n');
 execFileSync('go', ['build', '-o', bin, './studio-api/cmd/studio'], { cwd: repo, stdio: 'inherit' });
 const studio = spawn(bin, [], {
   env: {
@@ -233,8 +233,40 @@ try {
   const outside = await page.evaluate(async () => (await fetch('/v1/policies/email-guardrail', { headers: { Authorization: `Bearer ${sessionStorage.getItem('pm.studio.token')}` } })).status);
   assert.equal(outside, 403, 'the API keeps a namespace role inside its namespace');
 
+  // Review (FR-2.15): in the pricing namespace a publish waits for a
+  // second person. The one who asks cannot approve; a reviewer does.
+  await signOut();
+  await signInAs('pia');
+  await page.getByText('pia · author@pricing, publisher@pricing').waitFor();
+  await page.getByRole('button', { name: 'New policy' }).first().click();
+  await page.getByRole('radio', { name: /Guardrail/ }).check();
+  await page.getByLabel('Policy id').fill('price-guardrail');
+  await page.getByRole('button', { name: 'Create draft' }).click();
+  await page.getByRole('heading', { name: 'price-guardrail', level: 1 }).waitFor();
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByText('Review 1 asks to publish this draft.').waitFor();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByText('Not published yet.').waitFor();
+  await page.getByRole('row').filter({ hasText: 'Publish draft revision 1' }).getByText('Waiting for a second person').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Approve review 1' }).count(), 0, 'the requester has no approve button');
+  await shot('13-review-requested');
+  await signOut();
+  await signInAs('rex');
+  await page.getByText('rex · reviewer@pricing').waitFor();
+  await page.getByRole('link', { name: 'Reviews' }).click();
+  await page.getByRole('row').filter({ hasText: 'price-guardrail' }).getByText('pia').waitFor();
+  await shot('14-reviews');
+  await page.getByRole('button', { name: 'Approve review 1' }).click();
+  await page.getByText('Nothing is waiting for review.').waitFor();
+  await page.getByRole('link', { name: /Policy Manager/ }).click();
+  await page.getByRole('link', { name: /price-guardrail/ }).click();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByRole('row').filter({ hasText: 'Publish draft revision 1 (version 1)' }).getByText('Approved by rex').waitFor();
+  await page.getByRole('row', { name: /^v1/ }).waitFor();
+
   assert.deepEqual(problems.filter(p => !p.includes('403')), [], 'the page logged errors');
-  console.log('UI sign-in e2e passed: sign-in through an identity provider, and what an author, a publisher, a reviewer and a user without a role can do, a promotion from dev to prod, and a role limited to a namespace whose constraint stopped a publish until the default was corrected');
+  console.log('UI sign-in e2e passed: sign-in through an identity provider, and what an author, a publisher, a reviewer and a user without a role can do, a promotion from dev to prod, and a role limited to a namespace whose constraint stopped a publish until the default was corrected, and a publish that waited for a reviewer');
 } catch (e) {
   failed = true;
   console.error(e);

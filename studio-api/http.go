@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -569,7 +570,8 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			return 0, nil, e
 		}
 		var in struct {
-			Revision *int `json:"revision"`
+			Revision *int   `json:"revision"`
+			Comment  string `json:"comment"`
 		}
 		if e := decodeBody(w, r, o.MaxRequestBytes, true, &in); e != nil {
 			return 0, nil, e
@@ -577,8 +579,14 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		if in.Revision != nil && *in.Revision < 1 {
 			return 0, nil, errf(CodeMalformed, "revision must be at least 1")
 		}
-		v, e := s.Publish(r.Context(), id, in.Revision)
-		return 201, v, e
+		out, e := s.RequestPublish(r.Context(), id, in.Revision, in.Comment)
+		if e != nil {
+			return 0, nil, e
+		}
+		if out.Review != nil {
+			return 202, out.Review, nil // it waits for a review
+		}
+		return 201, out.Version, nil
 	})
 	api("GET /v1/policies/{id}/versions", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		id, e := pathID(r)
@@ -785,6 +793,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		var in struct {
 			Version     *int   `json:"version"`
 			Environment string `json:"environment"`
+			Comment     string `json:"comment"`
 		}
 		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
 			return 0, nil, e
@@ -792,8 +801,98 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		if in.Version == nil || *in.Version < 1 || in.Environment == "" {
 			return 0, nil, errf(CodeMalformed, "'version' (a positive integer) and 'environment' are required")
 		}
-		p, e := s.Promote(r.Context(), id, *in.Version, in.Environment)
-		return 200, p, e
+		out, e := s.RequestPromote(r.Context(), id, *in.Version, in.Environment, in.Comment)
+		if e != nil {
+			return 0, nil, e
+		}
+		if out.Review != nil {
+			return 202, out.Review, nil // it waits for a review
+		}
+		return 200, out.Promotion, nil
+	})
+
+	// Reviews (FR-2.15, ADR-025). A review belongs to its policy's
+	// namespace, and a role limited to a namespace reaches only those.
+	reviewOf := func(r *http.Request, permission string) (*Review, *Error) {
+		n, err := strconv.ParseInt(r.PathValue("review"), 10, 64)
+		if err != nil || n < 1 {
+			return nil, errf(CodeNotFound, "review '%s' does not exist", r.PathValue("review"))
+		}
+		rv, e := s.GetReview(r.Context(), n)
+		if e != nil {
+			return nil, e
+		}
+		if !identityOf(r.Context()).CanIn(permission, rv.Namespace) {
+			return nil, forbiddenIn(permission, rv.Namespace)
+		}
+		return rv, nil
+	}
+	api("GET /v1/reviews", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		q := r.URL.Query()
+		policy, status := q.Get("policy"), q.Get("status")
+		if policy != "" && !validID(policy) {
+			return 0, nil, errf(CodeMalformed, "'policy' is not a policy id")
+		}
+		if status != "" && !slices.Contains([]string{ReviewPending, ReviewApproved, ReviewRejected, ReviewWithdrawn, ReviewOutdated}, status) {
+			return 0, nil, errf(CodeMalformed, "'status' is one of pending, approved, rejected, withdrawn, outdated")
+		}
+		list, e := s.ListReviews(r.Context(), policy, status, 200)
+		if e != nil {
+			return 0, nil, e
+		}
+		caller := identityOf(r.Context())
+		visible := make([]Review, 0, len(list))
+		for _, rv := range list {
+			if caller.CanIn(PermRead, rv.Namespace) {
+				visible = append(visible, rv)
+			}
+		}
+		return 200, map[string]any{"reviews": visible, "required": s.ReviewRequiredAnywhere()}, nil
+	})
+	api("GET /v1/reviews/{review}", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		rv, e := reviewOf(r, PermRead)
+		return 200, rv, e
+	})
+	decision := func(w http.ResponseWriter, r *http.Request) (string, *Error) {
+		var in struct {
+			Reason string `json:"reason"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, true, &in); e != nil {
+			return "", e
+		}
+		return in.Reason, nil
+	}
+	api("POST /v1/reviews/{review}/approve", PermReview, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		rv, e := reviewOf(r, PermReview)
+		if e != nil {
+			return 0, nil, e
+		}
+		reason, e := decision(w, r)
+		if e != nil {
+			return 0, nil, e
+		}
+		out, e := s.ApproveReview(r.Context(), rv.ID, reason)
+		return 200, out, e
+	})
+	api("POST /v1/reviews/{review}/reject", PermReview, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		rv, e := reviewOf(r, PermReview)
+		if e != nil {
+			return 0, nil, e
+		}
+		reason, e := decision(w, r)
+		if e != nil {
+			return 0, nil, e
+		}
+		out, e := s.RejectReview(r.Context(), rv.ID, reason)
+		return 200, out, e
+	})
+	api("POST /v1/reviews/{review}/withdraw", PermPublish, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		rv, e := reviewOf(r, PermPublish)
+		if e != nil {
+			return 0, nil, e
+		}
+		out, e := s.WithdrawReview(r.Context(), rv.ID)
+		return 200, out, e
 	})
 
 	var files http.Handler

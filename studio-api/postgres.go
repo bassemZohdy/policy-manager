@@ -99,6 +99,16 @@ var migrations = []string{
 		poll_seconds integer NOT NULL,
 		last_seen    timestamptz NOT NULL
 	);`,
+	// Reviews (ADR-025). A review changes once, from pending to its
+	// outcome; the audit log keeps the steps.
+	`CREATE TABLE pm_reviews (
+		id        bigserial PRIMARY KEY,
+		policy_id text NOT NULL,
+		status    text NOT NULL,
+		document  text NOT NULL
+	);
+	CREATE INDEX pm_reviews_policy ON pm_reviews (policy_id, id);
+	CREATE INDEX pm_reviews_status ON pm_reviews (status, id);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -456,6 +466,68 @@ func (t *pgTx) History(environment, id string) ([]int, error) {
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) AddReview(r Review) (int64, error) {
+	var id int64
+	if err := t.tx.QueryRowContext(t.ctx, `INSERT INTO pm_reviews (policy_id, status, document) VALUES ($1, $2, '') RETURNING id`, r.PolicyID, r.Status).Scan(&id); err != nil {
+		return 0, err
+	}
+	r.ID = id
+	return id, t.UpdateReview(r)
+}
+
+func (t *pgTx) UpdateReview(r Review) error {
+	doc, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	res, err := t.tx.ExecContext(t.ctx, `UPDATE pm_reviews SET status = $2, document = $3 WHERE id = $1`, r.ID, r.Status, string(doc))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("review %d does not exist", r.ID)
+	}
+	return nil
+}
+
+func (t *pgTx) Review(id int64) (*Review, error) {
+	var doc string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT document FROM pm_reviews WHERE id = $1`, id).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r Review
+	if err := json.Unmarshal([]byte(doc), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (t *pgTx) Reviews(policyID, status string, limit int) ([]Review, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT document FROM pm_reviews
+		WHERE ($1 = '' OR policy_id = $1) AND ($2 = '' OR status = $2) ORDER BY id DESC LIMIT $3`, policyID, status, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Review{}
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var r Review
+		if err := json.Unmarshal([]byte(doc), &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

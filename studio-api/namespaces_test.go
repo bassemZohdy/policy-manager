@@ -288,3 +288,15 @@ func TestRoleLimitedToANamespace(t *testing.T) {
 		t.Errorf("roles: %v", m["roles"])
 	}
 }
+
+func appendFile(t *testing.T, file, text string) {
+	t.Helper()
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}

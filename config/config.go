@@ -794,6 +794,9 @@ func (c *Config) crossChecks() []string {
 		}
 	case Studio:
 		listen("interfaces.listen")
+		if c.Bool("review.required") && c.String("auth.mode") != "oidc" {
+			problems = append(problems, "studio.review.required needs studio.auth.mode oidc: a review is the approval of a second person, and with a shared token or without authentication Studio cannot tell people apart")
+		}
 		if c.String("auth.mode") == "oidc" {
 			problems = append(problems, c.tokenIssuer("studio.auth.oidc", "auth.oidc", "oidc")...)
 		}

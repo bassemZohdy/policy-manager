@@ -73,9 +73,9 @@ func TestRolesPerEndpoint(t *testing.T) {
 	grants := map[string][]string{
 		"viewer":    {"read"},
 		"author":    {"read", "write"},
-		"reviewer":  {"read", "audit"},
+		"reviewer":  {"read", "audit", "review"},
 		"publisher": {"read", "publish"},
-		"admin":     {"read", "write", "publish", "audit", "configure"},
+		"admin":     {"read", "write", "publish", "audit", "review", "configure"},
 	}
 	if fmt.Sprint(roleTable) != fmt.Sprint(grants) {
 		t.Fatalf("spec/roles.yaml is %v, this test expects %v", roleTable, grants)
@@ -89,7 +89,7 @@ func TestRolesPerEndpoint(t *testing.T) {
 		if op.permission == "" {
 			continue
 		}
-		path := strings.NewReplacer("{id}", "role-test", "{version}", "1").Replace(op.path)
+		path := strings.NewReplacer("{id}", "role-test", "{version}", "1", "{review}", "1").Replace(op.path)
 		var body any
 		if op.method != "GET" && op.method != "DELETE" {
 			body = map[string]any{}

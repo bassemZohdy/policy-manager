@@ -20,6 +20,9 @@ type Namespace struct {
 	ID          string                `json:"id"`
 	Description string                `json:"description,omitempty"`
 	Constraints *NamespaceConstraints `json:"constraints,omitempty"`
+	// Review "required": a publish or a promotion of a policy of this
+	// namespace waits for the approval of a second person (ADR-025).
+	Review string `json:"review,omitempty"`
 }
 
 // NamespaceConstraints are checked with every validation of a policy of

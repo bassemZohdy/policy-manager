@@ -115,6 +115,11 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-025 (D21), review and approval**, is Proposed. Open in it:
+  whether an emergency bypass is wanted, whether more than one approval or
+  review only for chosen environments is needed, and whether the
+  `reviewer` role should hold the new `review` permission by default (it
+  now does, so existing reviewers can approve once review is turned on).
 - **ADR-024 (D20), namespaces**, is Proposed. Open in it: whether
   constraints should also be checked at promotion, whether a Studio can
   require a namespace for every policy, and which further constraints are
@@ -235,4 +240,12 @@ invalid and cannot be published, and a role can be limited to one
 namespace as `role@namespace` (ADR-024). Constraints are checked at
 publish and not at promotion.
 
-Next in the backlog: FEAT-006.3 (review and approval).
+FEAT-006.3 is done: with `studio.review.required`, or `review: required`
+on a namespace, a publish or a promotion answers 202 with a review, and
+the approval of a second person with the `review` permission carries it
+out (`studio-api/reviews.go`, ADR-025). The approver is neither the one
+who asked nor an author of the draft; saving the draft makes the request
+outdated. Review needs `auth.mode: oidc`. Reviews are in `pm_reviews`
+(a new migration) and in the UI under History and Reviews.
+
+Next in the backlog: FEAT-006.4 (decision store and explorer).

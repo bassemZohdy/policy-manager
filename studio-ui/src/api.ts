@@ -30,7 +30,14 @@ export interface SignIn { authorizationEndpoint: string; clientId: string; scope
 export interface AuthInfo { mode: 'token' | 'oidc' | 'none'; signIn?: SignIn }
 export interface Session { token?: string; expiresAt?: string; actor: string; roles: string[]; permissions: string[]; namespacePermissions?: Record<string, string[]> }
 export interface Namespace { id: string; description?: string; constraints?: { defaultOutcome?: unknown[]; indeterminateOutcome?: unknown[]; modes?: string[] } }
-export type Permission = 'read' | 'write' | 'publish' | 'audit' | 'configure';
+export type Permission = 'read' | 'write' | 'publish' | 'audit' | 'review' | 'configure';
+export interface Review {
+  id: number; kind: 'publish' | 'promote'; policy: string; namespace?: string; revision?: number; version?: number; environment?: string;
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'outdated'; requestedBy: string; requestedAt: string; comment?: string;
+  authors?: string[]; decidedBy?: string; decidedAt?: string; reason?: string;
+}
+// A publish or a promotion answers with the change, or with the review it now waits for.
+export function isReview(v: unknown): v is Review { return typeof v === 'object' && v !== null && 'requestedBy' in v; }
 export interface Runtime {
   id: string; environment: string; status: 'healthy' | 'behind' | 'failing' | 'silent';
   bundle?: string; expectedBundle?: string; lastSeen: string; startedAt?: string; pollSeconds?: number;
@@ -114,7 +121,7 @@ export const api = {
   getDraft: (id: string) => call<Draft>('GET', `/v1/policies/${id}/draft`),
   saveDraft: (id: string, document: Doc, revision: number) => call<Draft>('PUT', `/v1/policies/${id}/draft`, { document, revision }),
   deleteDraft: (id: string) => call<void>('DELETE', `/v1/policies/${id}/draft`),
-  publish: (id: string, revision: number) => call<VersionSummary>('POST', `/v1/policies/${id}/publish`, { revision }),
+  publish: (id: string, revision: number, comment?: string) => call<VersionSummary | Review>('POST', `/v1/policies/${id}/publish`, { revision, ...(comment ? { comment } : {}) }),
   listVersions: (id: string) => call<{ versions: VersionSummary[] }>('GET', `/v1/policies/${id}/versions`).then(r => r.versions),
   getVersion: (id: string, version: number) => call<Version>('GET', `/v1/policies/${id}/versions/${version}`),
   validate: (document: Doc) => call<Validation>('POST', '/v1/validate', { document }),
@@ -126,7 +133,17 @@ export const api = {
   rollback: (id: string, version: number, revision?: number) => call<Draft>('POST', `/v1/policies/${id}/rollback`, revision === undefined ? { version } : { version, revision }),
   listAudit: (id: string) => call<{ entries: AuditEntry[] }>('GET', `/v1/audit?policy=${encodeURIComponent(id)}&limit=50`).then(r => r.entries),
   listEnvironments: () => call<{ environments: Environment[] }>('GET', '/v1/environments').then(r => r.environments),
-  promote: (id: string, version: number, environment: string) => call<{ bundle: string }>('POST', `/v1/policies/${id}/promote`, { version, environment }),
+  promote: (id: string, version: number, environment: string) => call<{ bundle: string } | Review>('POST', `/v1/policies/${id}/promote`, { version, environment }),
+  listReviews: (policy?: string, status?: string) => {
+    const params = new URLSearchParams();
+    if (policy) params.set('policy', policy);
+    if (status) params.set('status', status);
+    const query = params.toString();
+    return call<{ reviews: Review[]; required: boolean }>('GET', `/v1/reviews${query ? `?${query}` : ''}`);
+  },
+  approveReview: (id: number, reason?: string) => call<{ review: Review }>('POST', `/v1/reviews/${id}/approve`, reason ? { reason } : {}),
+  rejectReview: (id: number, reason: string) => call<Review>('POST', `/v1/reviews/${id}/reject`, { reason }),
+  withdrawReview: (id: number) => call<Review>('POST', `/v1/reviews/${id}/withdraw`),
   listRuntimes: () => call<{ runtimes: Runtime[] }>('GET', '/v1/runtimes').then(r => r.runtimes),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

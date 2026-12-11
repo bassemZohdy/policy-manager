@@ -1,8 +1,8 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, api, can, canAnywhere, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
+import { ApiError, api, can, canAnywhere, isReview, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, Environment, Namespace, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, SelectField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -375,9 +375,83 @@ function SavedTests({ id, refresh }: { id: string; refresh: number }) {
   );
 }
 
+// ---- reviews ---------------------------------------------------------
+
+// Reviews lists the requests to publish or promote: of one policy with
+// their outcome, or everything that waits when no policy is given.
+function Reviews(props: { policy?: string; refresh?: number; changed?: () => void; go?: (to: string) => void }) {
+  const [list, setList] = useState<Review[] | null>(null);
+  const [required, setRequired] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(0);
+  useEffect(() => {
+    api.listReviews(props.policy, props.policy ? undefined : 'pending').then(r => { setList(r.reviews); setRequired(r.required); }).catch(e => setError(message(e)));
+  }, [props.policy, props.refresh, done]);
+  const after = (p: Promise<unknown>) => { setError(''); p.then(() => { setDone(n => n + 1); props.changed?.(); }).catch(e => setError(message(e))); };
+  const asks = (r: Review) => (r.kind === 'promote' ? `Promote version ${r.version} to ${r.environment}` : (r.status === 'approved' ? `Publish draft revision ${r.revision} (version ${r.version})` : `Publish draft revision ${r.revision}`));
+  const state = (r: Review) => {
+    switch (r.status) {
+      case 'pending': return 'Waiting for a second person';
+      case 'approved': return `Approved by ${r.decidedBy}`;
+      case 'rejected': return `Rejected by ${r.decidedBy}: ${r.reason}`;
+      case 'withdrawn': return `Withdrawn by ${r.decidedBy}`;
+      default: return `Lapsed: ${r.reason}`;
+    }
+  };
+  const reject = (r: Review) => {
+    const reason = prompt(`Why is review ${r.id} rejected? The requester sees this.`);
+    if (reason && reason.trim()) after(api.rejectReview(r.id, reason.trim()));
+  };
+  if (props.policy && !required && (list ?? []).length === 0) return null;
+  const table = list && list.length > 0 && (
+    <table class="trace">
+      <thead><tr><th scope="col">Review</th>{!props.policy && <th scope="col">Policy</th>}<th scope="col">Asks to</th><th scope="col">Asked by</th><th scope="col">State</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+      <tbody>
+        {list.map(r => (
+          <tr key={r.id}>
+            <td>{r.id}</td>
+            {!props.policy && <td><a href={`/policies/${r.policy}`} onClick={e => { e.preventDefault(); props.go?.(`/policies/${r.policy}`); }}>{r.policy}</a></td>}
+            <td>{asks(r)}{r.comment && <span class="sub">{r.comment}</span>}</td>
+            <td>{r.requestedBy}<span class="sub">{when(r.requestedAt)}</span></td>
+            <td>{state(r)}</td>
+            <td>{r.status === 'pending' && <>
+              {canIn('review', r.namespace ?? '') && <button type="button" class="quiet" onClick={() => { if (confirm(`Approve review ${r.id}? This will ${asks(r).toLowerCase()} of ${r.policy} now.`)) after(api.approveReview(r.id)); }} aria-label={`Approve review ${r.id}`}>Approve</button>}
+              {canIn('review', r.namespace ?? '') && <button type="button" class="quiet danger" onClick={() => reject(r)} aria-label={`Reject review ${r.id}`}>Reject</button>}
+              {canIn('publish', r.namespace ?? '') && <button type="button" class="quiet" onClick={() => after(api.withdrawReview(r.id))} aria-label={`Withdraw review ${r.id}`}>Withdraw</button>}
+            </>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+  if (props.policy) {
+    return (
+      <>
+        <h3>Reviews</h3>
+        <p class="section-note">A publish or a promotion of this policy waits for the approval of a second person. Whoever asked for a change, or wrote the draft, cannot approve it.</p>
+        {error && <p class="field-error" role="alert">{error}</p>}
+        {list && list.length === 0 && <p class="empty">No review yet.</p>}
+        {table}
+      </>
+    );
+  }
+  return (
+    <main class="content">
+      <h1>Reviews</h1>
+      <p class="section-note">The publishes and promotions that wait for the approval of a second person. Whoever asked for a change, or wrote the draft, cannot approve it.</p>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      <section class="card">
+        {!list && !error && <p class="empty">Loading…</p>}
+        {list && list.length === 0 && <p class="empty">{required ? 'Nothing is waiting for review.' : 'This Studio does not require review, so nothing waits here.'}</p>}
+        {table}
+      </section>
+    </main>
+  );
+}
+
 // ---- history ---------------------------------------------------------
 
-function History({ id, refresh, draftRevision, restored, environments }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void; environments: Environment[] }) {
+function History({ id, refresh, draftRevision, restored, reviewed, environments }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void; reviewed: () => void; environments: Environment[] }) {
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [deployed, setDeployed] = useState<Record<string, number>>({});
   const [answering, setAnswering] = useState<Record<string, number>>({});
@@ -407,7 +481,7 @@ function History({ id, refresh, draftRevision, restored, environments }: { id: s
     const effect = shadow ? ' It is in shadow mode: it will be evaluated and logged there, and the version that answers callers stays.' : (now ? ` It replaces version ${now} there.` : '');
     if (!confirm(`Make version ${v} of ${id} active in ${to}?${effect} Runtimes of ${to} pick it up at their next poll.`)) return;
     setError(''); setNotice('');
-    api.promote(id, v, to).then(() => { setNotice(`Version ${v} is active in ${to}.`); setPromoted(n => n + 1); }).catch(e => setError(message(e)));
+    api.promote(id, v, to).then(r => { setNotice(isReview(r) ? `Review ${r.id} asks to promote version ${v} to ${to}. It happens when a second person approves it.` : `Version ${v} is active in ${to}.`); setPromoted(n => n + 1); }).catch(e => setError(message(e)));
   };
   const inMode = (m: unknown) => (m === 'shadow' || m === 'advisory' ? ` in ${m} mode` : '');
   // Where a shadow version is active, the version that still answers.
@@ -422,6 +496,11 @@ function History({ id, refresh, draftRevision, restored, environments }: { id: s
       case 'policy.publish': return `Published version ${d.version}${inMode(d.mode)}`;
       case 'policy.promote': return `Made version ${d.version} active in ${d.environment}${inMode(d.mode)}`;
       case 'policy.rollback': return `Restored version ${d.fromVersion} as the draft`;
+      case 'review.request': return `Asked for review ${d.review}: ${d.kind === 'promote' ? `promote version ${d.version} to ${d.environment}` : `publish draft revision ${d.revision}`}`;
+      case 'review.approve': return `Approved review ${d.review}, asked for by ${d.requestedBy}`;
+      case 'review.reject': return `Rejected review ${d.review}: ${d.reason}`;
+      case 'review.withdraw': return `Withdrew review ${d.review}`;
+      case 'review.outdated': return `Review ${d.review} lapsed: ${d.reason}`;
       case 'tests.replace': return `Saved ${d.testCases} test ${d.testCases === 1 ? 'case' : 'cases'}`;
       default: return e.action;
     }
@@ -481,6 +560,7 @@ function History({ id, refresh, draftRevision, restored, environments }: { id: s
         </>
       )}
       {open && <><h4>Version {open.version}</h4><pre>{JSON.stringify(open.document, null, 2)}</pre></>}
+      <Reviews policy={id} refresh={refresh + promoted + (draftRevision ?? 0)} changed={() => { setPromoted(n => n + 1); reviewed(); }} />
       {can('audit') && <>
       <h4>Activity</h4>
       <p class="section-note">Every change to this policy: who, what and when. Entries cannot be edited or removed.</p>
@@ -573,6 +653,11 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
     if (warnings.length > 0 && !confirm(`Publish with ${warnings.length === 1 ? 'this warning' : `these ${warnings.length} warnings`}?\n\n${warnings.slice(0, 5).map(w => `• ${w.message}`).join('\n')}${warnings.length > 5 ? `\n… and ${warnings.length - 5} more` : ''}`)) return;
     const d = dirty || !stored ? await save() : draft;
     const v = await api.publish(id, d.revision);
+    if (isReview(v)) {
+      await load(); setHistory(h => h + 1);
+      setNotice(`Review ${v.id} asks to publish this draft. It is published when a second person approves it; changing the draft takes the request back.`);
+      return;
+    }
     await load(); setHistory(h => h + 1); props.changed();
     const envs = props.environments;
     setNotice(envs.length > 1
@@ -644,6 +729,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
         )}
         {tab === 'test' && <TestConsole id={id} doc={doc} />}
         {tab === 'history' && <History id={id} refresh={history} environments={props.environments} draftRevision={stored ? draft.revision : undefined}
+          reviewed={() => { load(); props.changed(); }}
           restored={v => { load().then(() => { props.changed(); setTab('form'); setNotice(`Version ${v} is now the draft. Publish it to go back to it; the saved test cases run first.`); }); }} />}
       </div>
     </main>
@@ -778,6 +864,7 @@ function App() {
       <header class="topbar">
         <a href="/" class="brand" onClick={e => { e.preventDefault(); go('/'); }}>Policy Manager <span>Studio</span></a>
         <div class="row">
+          {canAnywhere('read') && <a href="/reviews" class={path === '/reviews' ? 'toplink current' : 'toplink'} aria-current={path === '/reviews' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/reviews'); }}>Reviews</a>}
           {canAnywhere('read') && <a href="/fleet" class={path === '/fleet' ? 'toplink current' : 'toplink'} aria-current={path === '/fleet' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/fleet'); }}>Runtimes</a>}
           {auth.mode === 'oidc' && <span class="who">{session.actor} · {session.roles.length ? session.roles.join(', ') : 'no role'}</span>}
           {auth.mode !== 'none' && <button type="button" class="quiet" onClick={signOut}>Sign out</button>}
@@ -788,7 +875,7 @@ function App() {
           <h1>No access yet</h1>
           <p>You are signed in as {session.actor}, but your account has no Studio role. Ask whoever manages access for one of these: viewer, author, reviewer, publisher, admin. Then sign out and in again.</p>
         </main>
-      ) : path === '/fleet' ? <Fleet /> : (
+      ) : path === '/fleet' ? <Fleet /> : path === '/reviews' ? <Reviews go={go} /> : (
         <div class="layout">
           <PolicyList go={go} selected={selected} refresh={refresh} />
           {path === '/new' && canAnywhere('write') ? <NewPolicy go={go} created={changed} />

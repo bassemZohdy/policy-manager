@@ -144,6 +144,7 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `studio.registry.databaseUrl` | `PM_STUDIO_REGISTRY_DATABASE_URL` | string | empty | yes | PostgreSQL connection URL. Required when store is postgres. |
 | `studio.registry.maxConnections` | `PM_STUDIO_REGISTRY_MAX_CONNECTIONS` | integer | `10` | no | Size of the database connection pool. |
 | `studio.registry.store` | `PM_STUDIO_REGISTRY_STORE` | `postgres`, `memory` | `postgres` | no | Adapter of the Registry repository. memory keeps nothing across restarts and is for tests and demos. |
+| `studio.review.required` | `PM_STUDIO_REVIEW_REQUIRED` | boolean | `false` | no | Every publish and every promotion waits for the approval of a second person with the review permission (FR-2.15, ADR-025): the request is stored, and approving it performs the change. The one who asked, and for a publish whoever wrote the draft, cannot approve. Needs auth.mode oidc, so that people can be told apart. A namespace can require review for itself in the namespaces file. |
 | `studio.signing.privateKey` | `PM_STUDIO_SIGNING_PRIVATE_KEY` | string | empty | yes | Ed25519 private key in PKCS#8 PEM. When set, the bundle endpoint signs every bundle it serves and sends the signature in the X-Bundle-Signature header. Normally given as a file through PM_STUDIO_SIGNING_PRIVATE_KEY_FILE. Empty serves unsigned bundles. The startup log shows the matching public key, which is what verdict.sync.trustedKeys takes. |
 
 ## Purpose profiles
