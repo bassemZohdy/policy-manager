@@ -419,3 +419,9 @@ is a module of its own, so `go test ./...` at the root does not reach
 it: `sdk/check.sh` (called by `.todo/check.sh`) runs each SDK's own
 tests. `PM_SDK_REQUIRE` turns a missing toolchain from a skip into a
 failure.
+
+FEAT-008.3 is done: `sdk/typescript` (fetch only; its tests and driver
+import the TypeScript source, which needs Node.js 22.18) and `sdk/java`
+(Java 11, `java.net.http`, its own JSON in `Json.java`; tests are a
+program with a main method, compiled by `build.sh` with javac alone,
+and `pom.xml` packages the jar). All four SDKs pass the harness.

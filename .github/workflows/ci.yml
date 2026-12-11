@@ -27,12 +27,20 @@ jobs:
     env:
       PM_TEST_DATABASE_URL: postgres://pm:ci-only-password@127.0.0.1:5432/pmtest?sslmode=disable
       # Every SDK is tested here: a missing toolchain fails the job.
-      PM_SDK_REQUIRE: go,python
+      PM_SDK_REQUIRE: all
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
+      # The TypeScript SDK's tests run its source directly (Node.js 22.18
+      # or later). The Java SDK needs only the JDK of the runner image.
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 22
+      - name: Compiler of the TypeScript SDK
+        run: npm ci
+        working-directory: sdk/typescript
       - name: Backlog lint, tests and spec validation
         run: bash .todo/check.sh
 

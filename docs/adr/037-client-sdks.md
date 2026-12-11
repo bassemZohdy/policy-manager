@@ -28,8 +28,8 @@ Forces:
 - **Only a decision is a decision.** A call returns a decision the runtime made, or an error in the language's own way, never both. Transport failures, timeouts, non-2xx answers, and 2xx answers without the shape of a decision are errors. There is no default outcome and no option to add one.
 - Errors carry the runtime's code (ADR-012) and the HTTP status. Two codes are added on the client side: `TRANSPORT` (no answer) and `BAD_RESPONSE` (an answer that is neither a decision nor an error of the runtime).
 - No retries and no caching inside an SDK. Redirects are not followed, so a key is not sent to another host. An answer is read up to 16 MiB. The default deadline is 2 seconds.
-- A helper compares the outcome so that a non-fired decision is never equal to anything, and typing differences of the language (Python's `True == 1`) do not leak in. Where a language lets a value be used as a condition, a decision refuses to be one.
-- Each SDK uses only its language's standard library at run time.
+- A helper compares the outcome so that a non-fired decision is never equal to anything, and typing differences of the language (Python's `True == 1`) do not leak in. Where a language lets a value be used as a condition and lets a type refuse that (Python), a decision refuses. Where the language has checked exceptions (Java), the error is one.
+- Each SDK uses only its language's standard library at run time. For Java, which has no JSON in its standard library, the SDK carries a small strict JSON reader and writer; it is covered by the vectors and by its own tests.
 - One harness (`sdk/harness_test.go`) starts a Verdict and runs the policy conformance vectors through every SDK by way of a driver program per SDK, over JSON lines on standard input and output. A driver may call a request not expressible in its types; the harness bounds how many.
 - The Go SDK is a module of its own (`sdk/go`), so that importing it does not bring the dependencies of the product.
 - SDK directories carry their version; publishing to registries is not part of this decision.
@@ -44,6 +44,6 @@ Forces:
 
 ## Open points for the owner
 
-- Whether and where to publish (Go module path as is; PyPI, npm and Maven Central names are not reserved).
+- Whether and where to publish (Go module path as is; PyPI, npm and Maven Central names are not reserved). The Java package and Maven group `io.github.bassemzohdy` follow the repository's address and are easy to change before a first release, and hard after.
 - Whether the SDKs should be versioned with the product or by themselves.
 - Whether an asyncio client for Python is wanted.

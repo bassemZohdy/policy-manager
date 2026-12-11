@@ -26,4 +26,25 @@ fi
 if have python python3; then
   (cd python && python3 -m unittest discover -s tests -q)
 fi
+if have typescript node; then
+  (
+    cd typescript
+    # The types are checked with the compiler of node_modules (npm ci) when
+    # it is there, otherwise with one on the PATH.
+    if [ -x node_modules/.bin/tsc ]; then
+      node_modules/.bin/tsc --noEmit -p .
+    elif command -v tsc >/dev/null 2>&1; then
+      tsc --noEmit -p .
+    elif required typescript; then
+      echo "sdk: there is no tsc and the typescript SDK must be tested: run npm ci in sdk/typescript" >&2
+      exit 1
+    else
+      echo "sdk: there is no tsc: the types of the typescript SDK are NOT checked"
+    fi
+    node --test --test-reporter=dot
+  )
+fi
+if have java javac; then
+  (cd java && bash build.sh && java -cp build/classes:build/test-classes io.github.bassemzohdy.policymanager.ClientTest)
+fi
 echo "sdk checks passed"

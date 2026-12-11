@@ -31,6 +31,8 @@ type sdkUnderTest struct {
 var sdks = []sdkUnderTest{
 	{name: "go", dir: "go", command: []string{"go", "run", "./cmd/conformance-driver"}, needs: "go"},
 	{name: "python", dir: "python", command: []string{"python3", "conformance_driver.py"}, needs: "python3"},
+	{name: "typescript", dir: "typescript", command: []string{"node", "conformance-driver.mjs"}, needs: "node"},
+	{name: "java", dir: "java", command: []string{"bash", "driver.sh"}, needs: "javac"},
 }
 
 // required says which SDKs must run. Without PM_SDK_REQUIRE an SDK whose

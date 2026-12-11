@@ -9,10 +9,10 @@
     - Done when: a Verdict that syncs from a mirror gets the same signed bundle as one that syncs from Studio, learns of a change without waiting for its poll, keeps getting the last bundle while the upstream is unreachable, and the mirror cannot change what a runtime accepts; `bash .todo/check.sh`
   - [x] **FEAT-008.2** · high · SDK conformance harness, and the Go and Python SDKs (FR-6.6)
     - Done when: a harness runs the policy conformance vectors through an SDK against a running Verdict, the Go and Python SDKs pass it, and each has a documented decide call that never reads an error as an allow; `bash .todo/check.sh`
-  - [/] **FEAT-008.3** · mid · TypeScript and Java SDKs (FR-6.6)
+  - [x] **FEAT-008.3** · mid · TypeScript and Java SDKs (FR-6.6)
     - Done when: both pass the SDK conformance harness and are documented like the first two; `bash .todo/check.sh`
     - Links: Depends: FEAT-008.2
-  - [ ] **FEAT-008.4** · mid · GitOps: a directory of policies in Git is synchronised into Studio (FR-6.7)
+  - [/] **FEAT-008.4** · mid · GitOps: a directory of policies in Git is synchronised into Studio (FR-6.7)
     - Done when: one command validates and tests every policy in a checkout, shows what would change, publishes what changed through the same gates as the UI with the commit as the note, and changes nothing when run again; `bash .todo/check.sh`
   - [ ] **FEAT-008.5** · mid · Kubernetes: a Policy custom resource and an operator that brings it into Studio (FR-6.8)
     - Done when: the CRD validates as a Kubernetes manifest, the operator publishes a created or changed Policy object and writes the result to its status, tested against an API server stand-in, and what is not verified on a real cluster is stated; `bash .todo/check.sh`
