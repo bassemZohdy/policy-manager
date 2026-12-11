@@ -93,6 +93,26 @@ policies:
     outcome: ALLOW
   onIndeterminate: fail-closed
   mode: enforce
+- id: anything
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema: {}
+  body:
+    kind: rule
+    id: computed
+    when: computed
+    then:
+      outcomeExpr: v
+  default: none
+  onIndeterminate: error
+  mode: enforce
+
 cases:
 - name: a computed number
   policy: fee
@@ -305,3 +325,38 @@ cases:
         indeterminate: {cause: INVALID_OUTCOME, rule: scored}
         evaluated:
         - {rule: scored, status: INDETERMINATE}
+- name: a computed null is not an outcome even when the outcome schema allows anything
+  policy: anything
+  conditions: {computed: true}
+  values: {v: null}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: anything
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: computed}
+        evaluated:
+        - {rule: computed, status: INDETERMINATE}
+- name: any other computed value conforms to an unconstrained outcome schema
+  policy: anything
+  conditions: {computed: true}
+  values: {v: {tier: gold, limit: 3}}
+  expect:
+    output:
+      status: FIRED
+      outcome: {tier: gold, limit: 3}
+      obligations: []
+      trace:
+        policy: anything
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: computed, status: FIRED}

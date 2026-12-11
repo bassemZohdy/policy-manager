@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"strconv"
@@ -266,10 +267,30 @@ func Load(component string, src Source) (*Config, error) {
 				fail("%s: unknown top-level key %q (expected verdict or studio)", file, key)
 			}
 		}
+		// The other component's section is not used here, but a file is
+		// checked as a whole: a misspelt key there is still reported.
+		for key, section := range top {
+			if key == component || (key != Verdict && key != Studio) {
+				continue
+			}
+			flat := map[string]any{}
+			flatten(key, section, flat)
+			for path := range flat {
+				if !knownSection(path, opts) {
+					fail("%s: unknown option %s", file, path)
+				}
+			}
+		}
 		if section, ok := top[component]; ok {
 			flat := map[string]any{}
 			flatten(component, section, flat)
 			for path, v := range flat {
+				if _, empty := v.(emptySection); empty {
+					if !knownSection(path, opts) {
+						fail("%s: unknown option %s", file, path)
+					}
+					continue
+				}
 				o, known := cfg.options[path]
 				if !known {
 					fail("%s: unknown option %s", file, path)
@@ -296,8 +317,20 @@ func Load(component string, src Source) (*Config, error) {
 		names = append(names, k)
 	}
 	sort.Strings(names)
+	allEnv := map[string]bool{"PM_CONFIG_FILE": true}
+	for _, o := range opts {
+		allEnv[o.Env()] = true
+		if o.Secret {
+			allEnv[o.Env()+"_FILE"] = true
+		}
+	}
 	for _, name := range names {
 		if !strings.HasPrefix(name, prefix) {
+			// Every PM_ name is ours: one that matches no option of any
+			// component is a mistake, not something to skip (FR-7.2).
+			if strings.HasPrefix(name, "PM_") && !allEnv[name] {
+				fail("unknown environment variable %s (no such option)", name)
+			}
 			continue
 		}
 		value := env[name]
@@ -376,7 +409,7 @@ func (c *Config) validate() []string {
 	}
 	err := compiled[c.component].Validate(c.Tree())
 	if err == nil {
-		return nil
+		return c.crossChecks()
 	}
 	var ve *jsonschema.ValidationError
 	if !errors.As(err, &ve) {
@@ -449,12 +482,34 @@ func normalize(v any) any {
 
 func flatten(prefix string, v any, out map[string]any) {
 	if m, ok := v.(map[string]any); ok {
+		if len(m) == 0 {
+			out[prefix] = emptySection{}
+		}
 		for k, child := range m {
 			flatten(prefix+"."+k, child, out)
 		}
 		return
 	}
+	if v == nil {
+		// "log:" with nothing under it.
+		out[prefix] = emptySection{}
+		return
+	}
 	out[prefix] = v
+}
+
+// emptySection marks a file key with no value or an empty mapping. It sets
+// nothing, but its name must still be a known section or option.
+type emptySection struct{}
+
+// knownSection reports whether path is an option or a prefix of one.
+func knownSection(path string, opts []Option) bool {
+	for _, o := range opts {
+		if o.Path == path || strings.HasPrefix(o.Path, path+".") {
+			return true
+		}
+	}
+	return false
 }
 
 // coerce checks a value that came from a file, where types are explicit.
@@ -591,6 +646,59 @@ func (c *Config) Warnings() []string {
 			out = append(out, fmt.Sprintf("%s is true: unauthenticated access may be exposed beyond this host", path))
 		}
 	}
+	if c.component == Verdict && c.Bool("interfaces.management.enabled") && !isLoopback(c.String("interfaces.management.listen")) {
+		out = append(out, "interfaces.management.listen is not a loopback address: /healthz, /readyz and /metrics have no authentication in Phase 1; restrict access to this port at the network level")
+	}
 	sort.Strings(out)
 	return out
+}
+
+func isLoopback(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// crossChecks are the rules that span several options (FR-8.4, FR-8.6).
+func (c *Config) crossChecks() []string {
+	var problems []string
+	listeners := map[string]string{} // address -> option
+	listen := func(path string) {
+		addr := c.String(path)
+		_, port, err := net.SplitHostPort(addr)
+		p, perr := strconv.Atoi(port)
+		if err != nil || perr != nil || p < 0 || p > 65535 {
+			problems = append(problems, fmt.Sprintf("%s.%s: %q is not a host:port address with a port between 0 and 65535", c.component, path, addr))
+			return
+		}
+		if other, dup := listeners[addr]; dup && p != 0 {
+			problems = append(problems, fmt.Sprintf("%s.%s and %s.%s both listen on %s; each interface needs its own address", c.component, other, c.component, path, addr))
+			return
+		}
+		listeners[addr] = path
+	}
+	switch c.component {
+	case Verdict:
+		for _, i := range []string{"http", "grpc", "management"} {
+			if c.Bool("interfaces." + i + ".enabled") {
+				listen("interfaces." + i + ".listen")
+			}
+		}
+		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") {
+			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide is false and verdict.interfaces.grpc is off")
+		}
+	case Studio:
+		listen("interfaces.listen")
+		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" &&
+			!isLoopback(c.String("interfaces.listen")) && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
+			problems = append(problems, "studio.interfaces.bundles: the bundle endpoint is open (no apiKey) on a non-loopback address; set studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true")
+		}
+	}
+	return problems
 }

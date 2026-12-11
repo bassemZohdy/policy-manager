@@ -368,11 +368,20 @@ func (t *outcomeType) check(v any) string {
 func compileSchema(doc map[string]any) (*jsonschema.Schema, error) {
 	c := jsonschema.NewCompiler()
 	c.DefaultDraft(jsonschema.Draft2020)
+	// Self-contained schemas only: nothing is read from a file or a URL
+	// (spec/policy.md, "Input schema").
+	c.UseLoader(noLoader{})
 	const url = "urn:policy-manager:inline"
 	if err := c.AddResource(url, doc); err != nil {
 		return nil, err
 	}
 	return c.Compile(url)
+}
+
+type noLoader struct{}
+
+func (noLoader) Load(url string) (any, error) {
+	return nil, fmt.Errorf("a $ref may only point inside the same schema, not to %s", url)
 }
 
 type schemaLeaf struct{ path, message string }

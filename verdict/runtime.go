@@ -1,0 +1,322 @@
+// Package verdict is the decision runtime (data plane, ADR-002): it pulls
+// immutable bundles, keeps the last good one, and answers decide requests
+// from memory. Its interfaces are thin adapters over core/service, each
+// switched on or off by configuration (ADR-016).
+package verdict
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+
+	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core"
+	"github.com/bassemZohdy/policy-manager/core/bundle"
+	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/registry"
+	"github.com/bassemZohdy/policy-manager/core/service"
+)
+
+// Interface names, as they appear in metrics and decision records (FR-8.9).
+const (
+	InterfaceHTTP       = "http"
+	InterfaceGRPC       = "grpc"
+	InterfaceManagement = "management"
+)
+
+// Options are the ports of the runtime (ADR-015). Zero values select the
+// real adapters named by the configuration.
+type Options struct {
+	Engines   engine.Resolver // default: the built-in registry with the configured implementations
+	Source    BundleSource    // default: HTTP pull from sync.url
+	Decisions DecisionSink    // default: decisionLog.sink
+	Log       io.Writer       // default: stderr
+	Now       func() time.Time
+}
+
+// Runtime is one Verdict instance.
+type Runtime struct {
+	cfg     *config.Config
+	svc     *service.Service
+	engines engine.Resolver
+	source  BundleSource
+	log     *slog.Logger
+	metrics *metrics
+	dlog    *decisionLog
+	now     func() time.Time
+
+	loadOptions  bundle.LoadOptions
+	syncInterval time.Duration
+	syncTimeout  time.Duration
+	sync         syncState
+	syncDone     chan struct{}
+	cancel       context.CancelFunc
+
+	mu        sync.Mutex
+	listeners map[string]net.Listener
+	httpSrvs  []*http.Server
+	grpcSrv   *grpc.Server
+	serveErr  chan error
+}
+
+// New builds a runtime from a validated configuration. It binds nothing.
+func New(cfg *config.Config, opts Options) (*Runtime, error) {
+	r := &Runtime{
+		cfg: cfg, svc: service.New(), metrics: newMetrics(), now: opts.Now,
+		listeners: map[string]net.Listener{}, serveErr: make(chan error, 4), syncDone: make(chan struct{}),
+		syncInterval: cfg.Duration("sync.interval"), syncTimeout: cfg.Duration("sync.timeout"),
+		loadOptions: bundle.LoadOptions{
+			MaxBytes: cfg.Int("limits.maxBundleBytes"),
+			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy"))},
+		},
+	}
+	if r.now == nil {
+		r.now = time.Now
+	}
+	w := opts.Log
+	if w == nil {
+		w = os.Stderr
+	}
+	var level slog.Level
+	level.UnmarshalText([]byte(cfg.String("log.level")))
+	ho := &slog.HandlerOptions{Level: level}
+	if cfg.String("log.format") == "text" {
+		r.log = slog.New(slog.NewTextHandler(w, ho))
+	} else {
+		r.log = slog.New(slog.NewJSONHandler(w, ho))
+	}
+	r.log = r.log.With("component", "verdict")
+
+	r.engines = opts.Engines
+	if r.engines == nil {
+		reg, err := registry.Default()
+		if err != nil {
+			return nil, fmt.Errorf("the built-in engines failed the conformance gate: %w", err)
+		}
+		// Choosing an implementation is operational: only implementations
+		// that passed the gate can be named (FR-6.12).
+		if err := reg.Select("cel@1", cfg.String("engines.cel.implementation")); err != nil {
+			return nil, fmt.Errorf("engines.cel.implementation: %w", err)
+		}
+		r.engines = reg
+	}
+	r.source = opts.Source
+	if r.source == nil {
+		r.source = &HTTPSource{
+			URL: cfg.String("sync.url"), APIKey: cfg.String("sync.apiKey"), MaxBytes: cfg.Int("limits.maxBundleBytes"),
+			Client: &http.Client{Timeout: r.syncTimeout},
+		}
+	}
+	sink := opts.Decisions
+	if sink == nil {
+		if cfg.String("decisionLog.sink") == "discard" {
+			sink = Discard{}
+		} else {
+			sink = &JSONLines{W: os.Stdout}
+		}
+	}
+	r.dlog = newDecisionLog(sink, cfg.Bool("decisionLog.includeInput"), func() { r.metrics.inc("verdict_decision_log_dropped_total", "") })
+	r.metrics.set("verdict_ready", "", 0)
+	return r, nil
+}
+
+// Service is the transport-neutral decision service the interfaces adapt.
+func (r *Runtime) Service() *service.Service { return r.svc }
+
+// Addr is the address an interface is bound to, or empty when it is
+// disabled. It reports the real port when the configuration asked for 0.
+func (r *Runtime) Addr(iface string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if l := r.listeners[iface]; l != nil {
+		return l.Addr().String()
+	}
+	return ""
+}
+
+func (r *Runtime) tlsConfig(prefix string) (*tls.Config, error) {
+	if !r.cfg.Bool(prefix + ".tls.enabled") {
+		return nil, nil
+	}
+	cert, err := tls.LoadX509KeyPair(r.cfg.String(prefix+".tls.certFile"), r.cfg.String(prefix+".tls.keyFile"))
+	if err != nil {
+		return nil, fmt.Errorf("%s.tls: %w", prefix, err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
+}
+
+// Start binds every enabled interface and starts synchronization. A
+// disabled interface is not bound: it has no port and no route (FR-8.3).
+// Any interface that cannot be bound fails the start and releases the
+// others.
+func (r *Runtime) Start(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil {
+			r.closeListeners()
+		}
+	}()
+	r.log.Info("effective configuration", "config", r.cfg.Masked())
+	for _, w := range r.cfg.Warnings() {
+		r.log.Warn(w)
+	}
+	bind := func(name, prefix string) (net.Listener, error) {
+		l, err := net.Listen("tcp", r.cfg.String(prefix+".listen"))
+		if err != nil {
+			return nil, fmt.Errorf("%s.listen: %w", prefix, err)
+		}
+		r.mu.Lock()
+		r.listeners[name] = l
+		r.mu.Unlock()
+		return l, nil
+	}
+
+	type pending struct {
+		name  string
+		serve func() error
+	}
+	var start []pending
+	if r.cfg.Bool("interfaces.http.enabled") {
+		tc, err := r.tlsConfig("interfaces.http")
+		if err != nil {
+			return err
+		}
+		l, err := bind(InterfaceHTTP, "interfaces.http")
+		if err != nil {
+			return err
+		}
+		if tc != nil {
+			l = tls.NewListener(l, tc)
+		}
+		srv := &http.Server{Handler: r.decideHandler(), ReadHeaderTimeout: 5 * time.Second, ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelDebug)}
+		r.httpSrvs = append(r.httpSrvs, srv)
+		start = append(start, pending{InterfaceHTTP, func() error { return srv.Serve(l) }})
+	}
+	if r.cfg.Bool("interfaces.grpc.enabled") {
+		tc, err := r.tlsConfig("interfaces.grpc")
+		if err != nil {
+			return err
+		}
+		l, err := bind(InterfaceGRPC, "interfaces.grpc")
+		if err != nil {
+			return err
+		}
+		r.grpcSrv = r.newGRPCServer(tc)
+		start = append(start, pending{InterfaceGRPC, func() error { return r.grpcSrv.Serve(l) }})
+	}
+	if r.cfg.Bool("interfaces.management.enabled") {
+		l, err := bind(InterfaceManagement, "interfaces.management")
+		if err != nil {
+			return err
+		}
+		srv := &http.Server{Handler: r.managementHandler(), ReadHeaderTimeout: 5 * time.Second}
+		r.httpSrvs = append(r.httpSrvs, srv)
+		start = append(start, pending{InterfaceManagement, func() error { return srv.Serve(l) }})
+	}
+	for _, p := range start {
+		r.log.Info("interface listening", "interface", p.name, "address", r.Addr(p.name))
+		go func(p pending) {
+			if err := p.serve(); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
+				r.serveErr <- fmt.Errorf("%s interface: %w", p.name, err)
+			}
+		}(p)
+	}
+	sctx, cancel := context.WithCancel(context.Background())
+	r.cancel = cancel
+	go r.syncLoop(sctx)
+	return nil
+}
+
+func (r *Runtime) closeListeners() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for n, l := range r.listeners {
+		l.Close()
+		delete(r.listeners, n)
+	}
+}
+
+// Errors reports an interface that stopped serving unexpectedly.
+func (r *Runtime) Errors() <-chan error { return r.serveErr }
+
+// Shutdown stops synchronization, drains the interfaces and flushes the
+// decision log.
+func (r *Runtime) Shutdown(ctx context.Context) error {
+	if r.cancel != nil {
+		r.cancel()
+		<-r.syncDone
+	}
+	var errs []string
+	for _, s := range r.httpSrvs {
+		if err := s.Shutdown(ctx); err != nil {
+			errs = append(errs, err.Error())
+		}
+	}
+	if r.grpcSrv != nil {
+		done := make(chan struct{})
+		go func() { r.grpcSrv.GracefulStop(); close(done) }()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			r.grpcSrv.Stop()
+		}
+	}
+	r.closeListeners()
+	r.dlog.close()
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// decide is the one path every decision interface takes: the service
+// answers, and the result is measured and logged with the interface name.
+func (r *Runtime) decide(iface, caller string, request func() (service.Request, *service.Error)) (core.Output, *service.Error) {
+	start := time.Now()
+	req, perr := request()
+	var out core.Output
+	if perr == nil {
+		out, perr = r.svc.Decide(req)
+	}
+	took := time.Since(start)
+	r.metrics.observe("verdict_decision_duration_seconds", labels("interface", iface), took.Seconds())
+	if perr != nil {
+		r.requestError(iface, perr.Code)
+		return out, perr
+	}
+	r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", out.Trace.Policy, "status", out.Status))
+	r.dlog.log(iface, caller, req.Input, out, took, r.now())
+	return out, nil
+}
+
+func (r *Runtime) requestError(iface, code string) {
+	r.metrics.inc("verdict_request_errors_total", labels("interface", iface, "code", code))
+}
+
+// withTimeout runs fn and gives up waiting after the interface's request
+// timeout. Evaluation is bounded by the engine's cost limit, so an
+// abandoned fn still ends.
+func withTimeout[T any](ctx context.Context, d time.Duration, fn func() T) (T, bool) {
+	ch := make(chan T, 1)
+	go func() { ch <- fn() }()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case v := <-ch:
+		return v, true
+	case <-t.C:
+	case <-ctx.Done():
+	}
+	var zero T
+	return zero, false
+}

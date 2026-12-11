@@ -32,6 +32,7 @@ these. Core reports each with a stable code. The files under
 
 | Code | Rule |
 |---|---|
+| `SCHEMA` | The document matches `policy.schema.json`. Reported once per violation, with the JSON pointer of the offending value. |
 | `UNSUPPORTED_LANGUAGE` | An engine must be registered for `language` (FR-6.11). |
 | `UNSUPPORTED_MODE` | Phase 1 accepts `mode: enforce` only (FR-1.2). |
 | `UNSUPPORTED_ON_INDETERMINATE` | Phase 1 does not accept `escalate` (FR-4.8). |
@@ -50,6 +51,23 @@ The schema itself enforces that `fail-closed` needs a decision enum with
 `closed`, that `fail-open` needs one with `open`, and that `deny-overrides`
 needs one with `closed`.
 
+## Input schema
+
+`inputSchema` is JSON Schema, draft 2020-12, with these limits, so that
+every implementation validates the same inputs the same way:
+
+- **Self-contained.** `$ref` may point inside the same schema only
+  (`#/$defs/...`). A reference to anything else, a file or a URL, is refused
+  at validation with `INVALID_INPUT_SCHEMA`; nothing is ever fetched.
+- **`format` is an annotation**, as the draft defines by default. It never
+  fails an input: `{ type: string, format: date-time }` accepts
+  `"tomorrow"`. A rule that needs a real timestamp converts the string in
+  its condition, and a failed conversion is `EXPRESSION_ERROR`.
+- **`pattern` uses RE2 syntax** (no backreferences or lookaround), the same
+  dialect as `matches` in `cel@1`. A pattern outside it is refused with
+  `INVALID_INPUT_SCHEMA`.
+- `contentEncoding`, `contentMediaType` and `contentSchema` are annotations.
+
 ## Input value model
 
 Values reach the condition language as plain data: null, boolean, integer,
@@ -59,9 +77,16 @@ here and is the same on every interface:
 
 1. A number in a field that `inputSchema` declares `type: number` is a
    double, also when its value is integral.
-2. A number in a field declared `type: integer` is an integer.
-3. Any other number is an integer when its value is integral and within
-   ±2^53, and a double otherwise.
+2. A number in a field declared `type: integer` is an integer when its
+   value fits a signed 64-bit integer. (A value that does not fit, or is
+   not integral, already fails input validation or falls under rule 3.)
+3. Any other number is an integer when its value is integral and its
+   magnitude is at most 2^53 (9007199254740992, inclusive), and a double
+   otherwise.
+
+A `type` written as a list counts as `number` when the list contains
+`number`, and otherwise as `integer` when it contains `integer`:
+`type: [number, "null"]` is rule 1.
 
 The schema is followed through `properties` and `items` only. Composition
 keywords (`$ref`, `allOf`, `oneOf`, …) do not type a field, so rule 3
@@ -105,9 +130,11 @@ Evaluation stops at the first `F(closed)`, since nothing outranks it.
 Otherwise every child is evaluated, then:
 
 - any `I` child: `I`, reporting the first one;
-- else, any `F(x)`: the one whose outcome ranks highest. The rank is the
-  order of `outcomeType.values`, with `open` moved to the end. Children with
-  equal outcomes keep the first;
+- else, any `F(x)`: the one whose outcome ranks highest. A value earlier in
+  `outcomeType.values` outranks a later one, except that `closed` always
+  ranks first and `open` always ranks last. With `values: [LOW, HIGH]` and
+  neither declared, `LOW` wins over `HIGH`. Children with equal outcomes
+  keep the first;
 - else `N`.
 
 With `onChildIndeterminate: skip`, an `I` child counts as `N` in both

@@ -2,36 +2,18 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors
-  - Done when: all six deliverables reviewed and validated by CI; `bash .todo/check.sh`
-  - Links: Depends: TASK-001, TASK-002
-  - [ ] **TASK-003.1** · mid · Policy JSON Schema with valid/invalid examples, `default` required
-    - Done when: valid and invalid samples under `spec/examples/` pass or fail as expected, including a policy with no `default`; `bash .todo/check.sh`
-  - [ ] **TASK-003.2** · mid · Output contract and decide API: `spec/output.schema.json` and OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` with the error model
-    - Done when: error model covers unknown policy, unknown version, no bundle, malformed request, oversize, bad credentials and disabled endpoint, mapped to HTTP and gRPC codes; `bash .todo/check.sh`
-  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, option list and per-option env names under ADR-007 derivation, interface flags, profile format and three built-in profiles
-    - Done when: samples validate, the generated `docs/configuration.md` lists every option, and a fourth profile file needs no code change; `bash .todo/check.sh`
-  - [ ] **TASK-003.4** · high · Conformance vectors, two layers, at least 50 transport-neutral cases
-    - Done when: negative and boundary cases present (missing field, wrong type, expression error, default ALLOW and DENY with `defaultApplied`, every ADR-011 truth-table row), format documented and reviewed; `bash .todo/check.sh`
-  - [ ] **TASK-003.5** · mid · Studio API contract: OpenAPI for drafts CRUD, validate, test-run, publish, versions, profiles and the bundle endpoint with ETag
-    - Done when: reviewed against the Phase 1 Studio UI tasks; `bash .todo/check.sh`
-  - [ ] **TASK-003.6** · mid · Engine interface spec `spec/engine-interface.md`
-    - Done when: compile/evaluate contract, capabilities, errors as values, thread-safety and determinism, registry and conformance-gate rules consistent with ADR-015; `bash .todo/check.sh`
 - [ ] **TASK-009** · P0 · mid · Review ADR-017 runtime flavors, performance budget and Cedar
   - Done when: ADR-017 reviewed, including a cedar-go maturity and conformance spike and the two conditions for a second runtime, with README section 5.10 and D13 consistent; `bash .todo/check.sh`
   - Links: Ref: docs/adr/017-runtime-flavors-and-performance-budget.md · Depends: TASK-001
   - State: next: decompose
 - [ ] **FEAT-004** · P1 · mid · XL · Phase 1 MVP: prove the loop end to end
   - Done when: the nine Phase 1 exit criteria in the README are demonstrable; `bash .todo/check.sh`
-  - Links: Depends: TASK-003
-  - [ ] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test
+  - [x] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test
     - Done when: all conformance vectors pass and a default result is distinguishable in the trace; `bash .todo/check.sh`
-    - State: next: decompose
-  - [ ] **FEAT-004.2** · mid · Bundles: deterministic content-addressed builder, loader rejects corrupt or invalid bundles atomically
+  - [x] **FEAT-004.2** · mid · Bundles: deterministic content-addressed builder, loader rejects corrupt or invalid bundles atomically
     - Done when: same inputs give the same hash and a bad bundle changes no state; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
-    - State: next: decompose
-  - [ ] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container
+  - [/] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container
     - Done when: contract tests pass and a bad bundle keeps the old one serving; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1, FEAT-004.2
     - State: next: decompose
@@ -55,10 +37,9 @@
     - Done when: conformance outputs are identical under different operational settings, automated in CI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
     - State: next: decompose
-  - [ ] **FEAT-004.9** · high · Engines and ports: interface and registry, scripted test engine, reference engine adapter, conformance runner and gate, differential runner, in-memory ports, language refusal
+  - [x] **FEAT-004.9** · high · Engines and ports: interface and registry, scripted test engine, reference engine adapter, conformance runner and gate, differential runner, in-memory ports, language refusal
     - Done when: a deliberately broken implementation cannot be registered and differential runner reports its differences; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
-    - State: next: decompose
   - [ ] **FEAT-004.10** · high · Interfaces and feature flags: transport-neutral decision service, HTTP and gRPC unary adapters, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
     - Done when: a disabled interface has no open port, unknown flags stop startup, and gRPC passes the same conformance vectors as HTTP with none and API-key authentication; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3

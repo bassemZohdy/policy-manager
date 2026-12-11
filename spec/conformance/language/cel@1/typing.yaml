@@ -33,3 +33,7 @@ cases:
   - { name: an integral double result is a plain number, expr: input.amount * 2.0, input: { amount: 5 }, expect: { value: 10 } }
   - { name: strings stay strings, expr: type(input.s) == string, input: { s: "5" }, expect: { value: true } }
   - { name: booleans stay booleans, expr: type(input.b) == bool, input: { b: false }, expect: { value: true } }
+  - { name: a type list containing number is a double, expr: type(input.x) == double, inputSchema: { type: object, properties: { x: { type: [number, "null"] } } }, input: { x: 5 }, expect: { value: true } }
+  - { name: a type list containing integer is an integer, expr: type(input.x) == int, inputSchema: { type: object, properties: { x: { type: [integer, "null"] } } }, input: { x: 5.0 }, expect: { value: true } }
+  - { name: exactly two to the power of 53 is still an integer, expr: type(input.other) == int, input: { other: 9007199254740992 }, expect: { value: true } }
+  - { name: a format does not fail an input, expr: input.when, inputSchema: { type: object, properties: { when: { type: string, format: date-time } } }, input: { when: tomorrow }, expect: { value: tomorrow } }

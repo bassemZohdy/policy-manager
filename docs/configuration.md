@@ -28,9 +28,11 @@ A secret can also be read from a file: append `_FILE` to its variable and set it
 ## Validation
 
 The effective configuration is validated at startup against `config/config.schema.json`. An unknown option, file key,
-`PM_VERDICT_*` or `PM_STUDIO_*` variable or flag, a value of the wrong type, a missing required option, or an option of a
+`PM_*` variable or flag, a value of the wrong type, a missing required option, or an option of a
 later phase that is switched on stops the process with a message that names the option. Nothing is ignored
-silently. The effective configuration is logged at startup with secrets masked.
+silently: the whole config file is checked, including the section of the other component, and the prefix
+`PM_` is reserved, so a variable with that prefix that names no option of either component is an error. Two
+interfaces cannot share a listen address. The effective configuration is logged at startup with secrets masked.
 
 Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `host:port`.
 
@@ -85,9 +87,10 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `studio.auth.mode` | `PM_STUDIO_AUTH_MODE` | `token`, `none` | `token` | no | token expects Authorization: Bearer <token> on every API call. |
 | `studio.auth.token` | `PM_STUDIO_AUTH_TOKEN` | string | empty | yes | The shared token. Required when mode is token. |
 | `studio.distribution.push.sse.enabled` | `PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED` | boolean | `false` | no | Bundle-change notification over SSE (FR-8.13). Phase 2: the option is reserved and must keep its default. |
+| `studio.engines.cel.implementation` | `PM_STUDIO_ENGINES_CEL_IMPLEMENTATION` | `cel-go` | `cel-go` | no | Implementation of cel@1. |
 | `studio.environment` | `PM_STUDIO_ENVIRONMENT` | string | `default` | no | Name of the environment the bundle is built for. Environments and promotion arrive in Phase 2 (FR-2.11). |
 | `studio.interfaces.api.enabled` | `PM_STUDIO_INTERFACES_API_ENABLED` | boolean | `true` | no | Serve the management REST API. |
-| `studio.interfaces.bundles.apiKey` | `PM_STUDIO_INTERFACES_BUNDLES_API_KEY` | string | empty | yes | API key Verdict must send as a bearer token. Empty leaves the bundle endpoint open. |
+| `studio.interfaces.bundles.apiKey` | `PM_STUDIO_INTERFACES_BUNDLES_API_KEY` | string | empty | yes | API key Verdict must send as a bearer token. Empty leaves the bundle endpoint open, which on a non-loopback address needs studio.auth.allowUnauthenticatedNonLoopback. |
 | `studio.interfaces.bundles.enabled` | `PM_STUDIO_INTERFACES_BUNDLES_ENABLED` | boolean | `true` | no | Serve the bundle endpoint that Verdict pulls from. |
 | `studio.interfaces.listen` | `PM_STUDIO_INTERFACES_LISTEN` | string | `127.0.0.1:8081` | no | Listen address of Studio as host:port. |
 | `studio.interfaces.maxRequestBytes` | `PM_STUDIO_INTERFACES_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request body accepted. |

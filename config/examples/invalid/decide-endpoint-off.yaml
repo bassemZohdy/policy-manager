@@ -1,0 +1,5 @@
+# HTTP is on but its decide endpoint is off, and gRPC is off (FR-8.4).
+verdict:
+  sync: { url: http://studio-api:8081/v1/bundles/latest }
+  interfaces:
+    http: { endpoints: { decide: false } }

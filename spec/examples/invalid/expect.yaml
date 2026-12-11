@@ -106,3 +106,6 @@ cases:
 - file: value-outcome-not-conforming.yaml
   layer: semantic
   reason: a literal outcome must validate against outcomeType.schema
+- file: input-schema-external-ref.yaml
+  layer: semantic
+  reason: inputSchema must be self-contained; a $ref to a file or URL is refused and never fetched

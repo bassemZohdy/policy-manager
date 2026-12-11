@@ -44,9 +44,11 @@ A secret can also be read from a file: append ` + "`_FILE`" + ` to its variable 
 ## Validation
 
 The effective configuration is validated at startup against ` + "`config/config.schema.json`" + `. An unknown option, file key,
-` + "`PM_VERDICT_*` or `PM_STUDIO_*`" + ` variable or flag, a value of the wrong type, a missing required option, or an option of a
+` + "`PM_*`" + ` variable or flag, a value of the wrong type, a missing required option, or an option of a
 later phase that is switched on stops the process with a message that names the option. Nothing is ignored
-silently. The effective configuration is logged at startup with secrets masked.
+silently: the whole config file is checked, including the section of the other component, and the prefix
+` + "`PM_`" + ` is reserved, so a variable with that prefix that names no option of either component is an error. Two
+interfaces cannot share a listen address. The effective configuration is logged at startup with secrets masked.
 
 Durations are a number and a unit: ` + "`ms`, `s`, `m` or `h`" + `. Listen addresses are ` + "`host:port`" + `.
 `)

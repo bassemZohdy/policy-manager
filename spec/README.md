@@ -12,6 +12,7 @@ validates; the components check their behaviour against it.
 | `decide-request.schema.json` | The transport-neutral decide request |
 | `error.schema.json`, `error-model.yaml` | The one error model and its mapping to HTTP and gRPC |
 | `decision-api.openapi.yaml` | OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` |
+| `decision-api.proto`, `decisionpb/` | The gRPC envelope of the same decision contract, and its generated Go code |
 | `studio-api.openapi.yaml` | OpenAPI for the Studio API and the bundle endpoint |
 | `engine-interface.md` | Compile/evaluate contract, capabilities, registry and conformance-gate rules |
 | `conformance/` | Conformance vectors in two layers, with their format in `conformance/README.md` |

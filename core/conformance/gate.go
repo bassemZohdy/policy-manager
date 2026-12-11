@@ -121,7 +121,7 @@ func Differential(a, b engine.Engine, extra ...Expression) DifferentialReport {
 	exprs := append(languageExpressions(ca.Language), extra...)
 	for _, x := range exprs {
 		rep.Compared++
-		xa, xb := EvaluateExpression(a, x.Expr, x.InputSchema, x.Input), EvaluateExpression(b, x.Expr, x.InputSchema, x.Input)
+		xa, xb := EvaluateAs(a, x.Kind, x.Expr, x.InputSchema, x.Input), EvaluateAs(b, x.Kind, x.Expr, x.InputSchema, x.Input)
 		same := xa.Kind() == xb.Kind() && (xa.Kind() != "value" || reflect.DeepEqual(canonical(xa.Value), canonical(xb.Value)))
 		if !same {
 			rep.Differences = append(rep.Differences, Difference{Layer: "language", Suite: x.Suite, Case: x.Name, A: xa.String(), B: xb.String()})
@@ -150,6 +150,7 @@ func describeDecision(out map[string]any, code string, err error) string {
 // Expression is one expression with an input, for differential runs.
 type Expression struct {
 	Suite, Name string
+	Kind        engine.ResultKind
 	Expr        string
 	InputSchema map[string]any
 	Input       map[string]any
@@ -175,8 +176,55 @@ func languageExpressions(language string) []Expression {
 				schema = map[string]any{"type": "object"}
 			}
 			input, _ := cs["input"].(map[string]any)
-			out = append(out, Expression{Suite: suite["suite"].(string), Name: cs["name"].(string), Expr: cs["expr"].(string), InputSchema: schema, Input: input})
+			kind := engine.Value
+			if cs["kind"] == "condition" {
+				kind = engine.Condition
+			}
+			out = append(out, Expression{Suite: suite["suite"].(string), Name: cs["name"].(string), Kind: kind, Expr: cs["expr"].(string), InputSchema: schema, Input: input})
 		}
 	}
 	return out
+}
+
+// Compare runs every policy vector through two targets and reports where
+// their answers differ. It is the check that two deployments (different
+// operational settings, different interfaces) decide identically
+// (FR-7.5, FR-8.8). Both targets are loaded with the same policies,
+// rendered in language.
+func Compare(a, b Target, language string) DifferentialReport {
+	rep := DifferentialReport{A: "a", B: "b"}
+	r, err := RendererFor(language)
+	if err != nil {
+		rep.Differences = append(rep.Differences, Difference{Layer: "policy", Case: err.Error()})
+		return rep
+	}
+	files, _ := listSuites("conformance/policy")
+	for _, f := range files {
+		doc, err := spec.ReadDoc(f)
+		if err != nil {
+			continue
+		}
+		suite := doc.(map[string]any)
+		name := suite["suite"].(string)
+		var policies []map[string]any
+		for _, p := range suite["policies"].([]any) {
+			policies = append(policies, r.Policy(p.(map[string]any)))
+		}
+		noBundle := suite["noBundle"] == true
+		la, lb := a.Load(policies, noBundle), b.Load(policies, noBundle)
+		if la != nil || lb != nil {
+			rep.Compared++
+			rep.Differences = append(rep.Differences, Difference{Layer: "policy", Suite: name, Case: "(loading the suite's policies)", A: errText(la), B: errText(lb)})
+			continue
+		}
+		for _, c := range suite["cases"].([]any) {
+			cs := c.(map[string]any)
+			rep.Compared++
+			da, db := describeDecision(a.Decide(Request(cs))), describeDecision(b.Decide(Request(cs)))
+			if da != db {
+				rep.Differences = append(rep.Differences, Difference{Layer: "policy", Suite: name, Case: cs["name"].(string), A: da, B: db})
+			}
+		}
+	}
+	return rep
 }

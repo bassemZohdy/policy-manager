@@ -632,14 +632,14 @@ components:
       required: [document]
       properties:
         document: { $ref: '#/components/schemas/Document' }
-        revision: { type: integer, minimum: 0, description: The revision this change is based on. Required by saveDraft, ignored by createPolicy. }
+        revision: { type: integer, minimum: 0, description: The revision this change is based on. saveDraft answers 400 MALFORMED_REQUEST without it when a draft exists, and accepts its absence or 0 when it creates the draft. Ignored by createPolicy. }
     Issue:
       type: object
       additionalProperties: false
       required: [severity, code, path, message]
       properties:
         severity: { enum: [error, warning] }
-        code: { type: string, description: Stable code from spec/policy.md, for example SCHEMA or EXPRESSION. }
+        code: { type: string, description: Stable code. SCHEMA for a violation of spec/policy.schema.json, otherwise a semantic rule code from spec/policy.md such as EXPRESSION. }
         path: { type: string, description: JSON pointer into the document. Empty for the document itself. }
         message: { type: string }
         line: { type: integer, description: Line in the expression at path, when known. }

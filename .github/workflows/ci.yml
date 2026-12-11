@@ -29,4 +29,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Conformance suite
-        run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/
+        run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/ ./verdict/

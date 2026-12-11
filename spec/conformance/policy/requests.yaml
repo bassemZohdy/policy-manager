@@ -29,6 +29,52 @@ policies:
     outcome: DENY
   onIndeterminate: error
   mode: enforce
+- id: pinned
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: rule
+    id: r1
+    when: r1
+    then:
+      outcome: ALLOW
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: pinned
+  version: 2
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: rule
+    id: r1
+    when: r1
+    then:
+      outcome: DENY
+  default: none
+  onIndeterminate: error
+  mode: enforce
 cases:
 - name: the active version answers when no version is given
   policy: known
@@ -135,3 +181,42 @@ cases:
     policy: unknown
   expect:
     error: MALFORMED_REQUEST
+- name: with two versions in the bundle the highest is the active one
+  policy: pinned
+  conditions: {r1: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: pinned
+        version: 2
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}
+- name: an older version in the bundle can be pinned
+  policy: pinned
+  version: 1
+  conditions: {r1: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: pinned
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}
+- name: a version between none and the ones in the bundle is not found
+  policy: pinned
+  version: 3
+  conditions: {r1: true}
+  expect:
+    error: VERSION_NOT_FOUND

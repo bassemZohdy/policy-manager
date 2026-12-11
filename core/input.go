@@ -27,6 +27,12 @@ func typesOf(schema map[string]any) *typeNode {
 	switch t := schema["type"].(type) {
 	case string:
 		n.number, n.integer = t == "number", t == "integer"
+	case []any:
+		for _, e := range t {
+			n.number = n.number || e == "number"
+			n.integer = n.integer || e == "integer"
+		}
+		n.integer = n.integer && !n.number
 	}
 	if props, ok := schema["properties"].(map[string]any); ok {
 		for name, sub := range props {

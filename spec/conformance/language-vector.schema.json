@@ -25,6 +25,7 @@
         "properties": {
           "name": { "type": "string", "minLength": 1 },
           "expr": { "description": "Source text in the language.", "type": "string", "minLength": 1 },
+          "kind": { "description": "How the expression is compiled: as a value (the default) or as the condition of a rule.", "enum": ["value", "condition"] },
           "inputSchema": { "type": "object" },
           "input": { "type": "object" },
           "expect": {

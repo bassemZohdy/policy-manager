@@ -29,7 +29,7 @@ Reports, without side effects:
 | `language` | The language and major version implemented. |
 | `implementation`, `implementationVersion` | Name, unique per language, and an informational version. |
 | `typedInputs` | Compile uses the input schema to type-check field access. |
-| `staticResultCheck` | Compile rejects a condition whose type is known not to be boolean. |
+| `staticResultCheck` | Informational: the language has static types, so compile can reject a condition whose type is known not to be boolean. Whether a given source is refused is part of the language, fixed by its language vectors (`kind: condition` cases), never a per-implementation choice. |
 | `costLimit` | The evaluation budget in the language's units, 0 when evaluation is bounded by construction. |
 | `fieldDependencies` | Compiled expressions report the input fields they read. |
 | `serializableProgram` | The compiled form can be serialized. |
@@ -57,9 +57,19 @@ once per decision; the result is passed to every expression of the policy
 and is opaque to Core. It must not keep or modify the input. Its cost is
 reported separately from evaluation (NFR-14).
 
+`prepare` receives values that already passed input validation and typing,
+so it has nothing of its own to refuse. It may still return an error as a
+value, for an input its representation cannot carry; Core then reports
+`INDETERMINATE` with cause `INVALID_INPUT` and the standard reason of that
+cause, exactly as for an input that fails `inputSchema`.
+
 ### `evaluate(compiled, prepared)`
 
-Evaluates one compiled expression.
+Evaluates one compiled expression. ADR-015 sketches this call as
+`evaluate(input, context)`. Version 1 of the interface has no separate
+context argument: a Phase 1 expression reads the input and nothing else,
+so there is nothing to pass. Request context (caller identity, time
+source) would arrive as a new interface version, not as a hidden global.
 
 - Returns a plain value or an error. **Errors are values**: nothing is
   thrown, and an engine fault must not escape as a crash. Core maps an

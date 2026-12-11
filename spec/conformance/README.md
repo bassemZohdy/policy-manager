@@ -74,10 +74,17 @@ must be equal; numbers compare by value. `expect.error` is an error code of
 `../error-model.yaml` with scope `decision`. How a code is carried (an HTTP
 status and body, a gRPC status) is the transport's mapping in that file.
 
+**Typed transports.** A transport with a typed envelope cannot send some
+malformed requests at all: protobuf has no way to carry a policy id that is
+a number. A runner may count such a case as not expressible, but only when
+the case expects `MALFORMED_REQUEST`; every request that must be answered
+has to be expressible on every interface.
+
 **Coverage.** `covers` tags tie cases to requirements, and CI fails when a
 tag has no case: every row of the ADR-011 tables
 (`adr-011/deny-overrides/1` to `4`, `adr-011/first-match/1` to `3`,
-`adr-011/root/default`, `adr-011/root/on-indeterminate`), the default
+`adr-011/root/default`, `adr-011/root/on-indeterminate`, and `adr-011/skip`
+for `onChildIndeterminate: skip`), the default
 postures (`default/allow`, `default/deny`, `default/none`) and the boundary
 cases (`boundary/missing-field`, `boundary/wrong-type`,
 `boundary/expression-error`).
@@ -99,7 +106,10 @@ cases:
     expect: { error: true }     # or { value: ... } or { compileError: true }
 ```
 
-The expression is compiled as a value expression and evaluated against the
+A case with `kind: condition` is compiled as the `when` of a rule, so that
+what an implementation refuses as a condition is pinned down too: every
+implementation of a language must accept and refuse the same policies. All
+other cases are compiled as a value expression. The expression is evaluated against the
 input, after the input has been typed by `inputSchema` as `../policy.md`
 describes ("Input value model"). `value` is the plain result, `error` an
 evaluation error, `compileError` a refusal to compile.

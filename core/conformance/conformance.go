@@ -8,6 +8,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -47,6 +48,8 @@ type Report struct {
 	Language string
 	Cases    int
 	Failures []Failure
+	// Skipped counts malformed-request cases the transport cannot express.
+	Skipped int
 }
 
 // Passed reports whether every vector passed and at least one ran.
@@ -156,6 +159,13 @@ func Request(c map[string]any) any {
 
 // RunPolicyVectors runs every policy-layer suite against target, with the
 // policies rendered in the given language.
+// ErrNotExpressible is returned by a Target whose transport has a typed
+// envelope that cannot carry a request at all, for example a policy id
+// that is a number in protobuf. The caller's own library refuses such a
+// request, so the server is never asked. It is accepted only for cases
+// that expect MALFORMED_REQUEST, and counted in Report.Skipped.
+var ErrNotExpressible = errors.New("the request cannot be expressed on this transport")
+
 func RunPolicyVectors(target Target, language string) Report {
 	rep := Report{Language: language}
 	fail := func(suite, name, format string, a ...any) {
@@ -195,11 +205,21 @@ func RunPolicyVectors(target Target, language string) Report {
 			rep.Cases++
 			caseName := cs["name"].(string)
 			out, code, err := target.Decide(Request(cs))
+			expect := cs["expect"].(map[string]any)
+			if errors.Is(err, ErrNotExpressible) {
+				// Only a request the vectors expect to be refused as
+				// malformed may be impossible to send.
+				if expect["error"] == "MALFORMED_REQUEST" {
+					rep.Skipped++
+				} else {
+					fail(name, caseName, "the transport cannot express a request that must be answered")
+				}
+				continue
+			}
 			if err != nil {
 				fail(name, caseName, "%v", err)
 				continue
 			}
-			expect := cs["expect"].(map[string]any)
 			if want, ok := expect["error"].(string); ok {
 				if code != want {
 					got := code

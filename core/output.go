@@ -5,6 +5,8 @@
 // its acceptance test.
 package core
 
+import "encoding/json"
+
 // Statuses of an evaluation (FR-1.3).
 const (
 	Fired         = "FIRED"
@@ -71,4 +73,18 @@ type TraceNode struct {
 	Status  string `json:"status"`
 	Skipped bool   `json:"skipped,omitempty"`
 	Error   string `json:"error,omitempty"`
+}
+
+// PlainJSON converts a value to the plain JSON value model (maps, slices,
+// float64, string, bool, nil), as a round trip through JSON would.
+func PlainJSON(v any) any {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	var out any
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil
+	}
+	return out
 }

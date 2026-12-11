@@ -81,6 +81,7 @@ policies:
   mode: enforce
 cases:
 - name: 'deny-overrides: a skipped child does not make the result indeterminate'
+  covers: [adr-011/skip]
   policy: skip-do
   conditions: {a: error, m: true, d: false}
   expect:
@@ -100,6 +101,7 @@ cases:
         - {rule: m, status: FIRED}
         - {rule: d, status: NOT_APPLICABLE}
 - name: 'deny-overrides: only skipped children leaves the default'
+  covers: [adr-011/skip]
   policy: skip-do
   conditions: {a: error, m: error, d: error}
   expect:
@@ -118,6 +120,7 @@ cases:
         - {rule: m, status: INDETERMINATE, skipped: true}
         - {rule: d, status: INDETERMINATE, skipped: true}
 - name: 'first-match: a skipped child is passed over'
+  covers: [adr-011/skip]
   policy: skip-fm
   conditions: {r1: error, r2: true}
   expect:
@@ -136,6 +139,7 @@ cases:
         - {rule: r1, status: INDETERMINATE, skipped: true}
         - {rule: r2, status: FIRED}
 - name: 'first-match: a skipped child and no match is not applicable'
+  covers: [adr-011/skip]
   policy: skip-fm
   conditions: {r1: error, r2: false}
   expect:
@@ -151,3 +155,43 @@ cases:
         evaluated:
         - {rule: r1, status: INDETERMINATE, skipped: true}
         - {rule: r2, status: NOT_APPLICABLE}
+- name: 'deny-overrides: a skipped child does not hide a later deny'
+  covers: [adr-011/skip]
+  policy: skip-do
+  conditions: {a: error, m: false, d: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations:
+      - {type: log}
+      trace:
+        policy: skip-do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: INDETERMINATE, skipped: true}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: FIRED}
+- name: 'deny-overrides: a skipped deny rule falls through to the default, which is why skip is explicit'
+  covers: [adr-011/skip]
+  policy: skip-do
+  conditions: {a: false, m: false, d: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: skip-do
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: INDETERMINATE, skipped: true}

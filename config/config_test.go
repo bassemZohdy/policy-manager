@@ -82,7 +82,7 @@ func TestValidExamples(t *testing.T) {
 	}{
 		{"examples/verdict.yaml", Verdict, []string{"PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY_FILE=" + keyFile}},
 		{"examples/verdict-sidecar.json", Verdict, nil},
-		{"examples/studio.yaml", Studio, []string{"PM_STUDIO_REGISTRY_DATABASE_URL=postgres://u:p@db:5432/pm", "PM_STUDIO_AUTH_TOKEN_FILE=" + keyFile}},
+		{"examples/studio.yaml", Studio, []string{"PM_STUDIO_REGISTRY_DATABASE_URL=postgres://u:p@db:5432/pm", "PM_STUDIO_AUTH_TOKEN_FILE=" + keyFile, "PM_STUDIO_INTERFACES_BUNDLES_API_KEY_FILE=" + keyFile}},
 	}
 	for _, c := range cases {
 		cfg, err := Load(c.component, Source{File: c.file, Env: c.env})
@@ -115,6 +115,12 @@ func TestInvalidExamples(t *testing.T) {
 		"studio-token-missing":         {Studio, "needs a token of at least 16 characters"},
 		"studio-nothing-served":        {Studio, "all disabled"},
 		"unknown-top-level-key":        {Verdict, `unknown top-level key "gateway"`},
+		"unknown-empty-section":        {Verdict, "unknown option verdict.interfaces.grcp"},
+		"unknown-key-other-component":  {Verdict, "unknown option studio.nonsense"},
+		"decide-endpoint-off":          {Verdict, "no decision interface is enabled"},
+		"port-out-of-range":            {Verdict, "port between 0 and 65535"},
+		"same-listen-address":          {Verdict, "both listen on 127.0.0.1:8080"},
+		"studio-open-bundle-endpoint":  {Studio, "the bundle endpoint is open"},
 	}
 	files, _ := filepath.Glob("examples/invalid/*.yaml")
 	if len(files) != len(want) {
@@ -142,7 +148,7 @@ func TestPrecedence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "c.yaml")
 	os.WriteFile(file, []byte("verdict:\n  sync: { url: http://file/b, interval: 20s, timeout: 7s }\n  log: { level: warn }\n"), 0o600)
 	cfg, err := Load(Verdict, Source{
-		Env:  []string{"PM_CONFIG_FILE=" + file, "PM_VERDICT_SYNC_INTERVAL=30s", "PM_VERDICT_LOG_LEVEL=error", "PM_UNRELATED=1", "PM_STUDIO_AUTH_TOKEN=x"},
+		Env:  []string{"PM_CONFIG_FILE=" + file, "PM_VERDICT_SYNC_INTERVAL=30s", "PM_VERDICT_LOG_LEVEL=error", "UNRELATED=1", "PM_STUDIO_AUTH_TOKEN=x"},
 		Args: []string{"--verdict.log.level=debug"},
 	})
 	if err != nil {
@@ -175,11 +181,37 @@ func TestNothingIsIgnoredSilently(t *testing.T) {
 		"not available in this build (planned for Phase 4)":     {Env: []string{base, "PM_VERDICT_INTERFACES_GRPC_ENABLED=true", "PM_VERDICT_INTERFACES_GRPC_ADAPTERS_EXT_AUTHZ=true"}},
 		"no decision interface is enabled":                      {Env: []string{base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"}},
 		"unknown environment variable PM_VERDICT_SYNC_URL_FILE": {Env: []string{base, "PM_VERDICT_SYNC_URL_FILE=/x"}},
+		"unknown environment variable PM_VERDIKT_LOG_LEVEL":     {Env: []string{base, "PM_VERDIKT_LOG_LEVEL=debug"}},
+		"unknown environment variable PM_LOG_LEVEL":             {Env: []string{base, "PM_LOG_LEVEL=debug"}},
+		"unknown environment variable PM_STUDIO_NONSENSE":       {Env: []string{base, "PM_STUDIO_NONSENSE=1"}},
 	} {
 		_, err := Load(Verdict, src)
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("want an error containing %q, got %v", name, err)
 		}
+	}
+}
+
+func TestOtherComponentAndEmptySectionsAreAccepted(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "c.yaml")
+	os.WriteFile(f, []byte("verdict:\n  log:\n  sync: { url: http://s/v1/bundles/latest }\nstudio:\n  log: { level: debug }\n"), 0o600)
+	c, err := Load(Verdict, Source{File: f, Env: []string{"PM_STUDIO_LOG_LEVEL=warn"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.String("log.level") != "info" {
+		t.Errorf("an empty section must leave defaults: %s", c.String("log.level"))
+	}
+	var managementWarned bool
+	c, err = Load(Verdict, Source{Env: []string{"PM_VERDICT_SYNC_URL=http://s/b", "PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN=0.0.0.0:9090"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range c.Warnings() {
+		managementWarned = managementWarned || strings.Contains(w, "interfaces.management.listen")
+	}
+	if !managementWarned {
+		t.Error("a non-loopback operations listener must warn")
 	}
 }
 

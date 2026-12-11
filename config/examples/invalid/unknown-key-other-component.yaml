@@ -1,0 +1,5 @@
+# The file is checked as a whole, also the section of the other component.
+verdict:
+  sync: { url: http://studio-api:8081/v1/bundles/latest }
+studio:
+  nonsense: 1

@@ -48,7 +48,11 @@ func RunLanguageVectors(e engine.Engine) Report {
 			}
 			input, _ := cs["input"].(map[string]any)
 			expect := cs["expect"].(map[string]any)
-			got := EvaluateExpression(e, cs["expr"].(string), schema, input)
+			kind := engine.Value
+			if cs["kind"] == "condition" {
+				kind = engine.Condition
+			}
+			got := EvaluateAs(e, kind, cs["expr"].(string), schema, input)
 			switch {
 			case expect["compileError"] == true:
 				if got.CompileErrors == nil {
@@ -101,7 +105,14 @@ func (r ExpressionResult) Kind() string {
 // EvaluateExpression compiles one expression as a value and evaluates it
 // against input, typed by inputSchema as Core does for a decision.
 func EvaluateExpression(e engine.Engine, expr string, inputSchema, input map[string]any) ExpressionResult {
-	compiled, errs := e.Compile(expr, engine.Value, inputSchema)
+	return EvaluateAs(e, engine.Value, expr, inputSchema, input)
+}
+
+// EvaluateAs is EvaluateExpression for either kind of expression. A
+// condition that does not evaluate to a boolean is an evaluation error, as
+// it is in a rule (spec/policy.md).
+func EvaluateAs(e engine.Engine, kind engine.ResultKind, expr string, inputSchema, input map[string]any) ExpressionResult {
+	compiled, errs := e.Compile(expr, kind, inputSchema)
 	if len(errs) > 0 {
 		return ExpressionResult{CompileErrors: errs}
 	}
@@ -112,6 +123,9 @@ func EvaluateExpression(e engine.Engine, expr string, inputSchema, input map[str
 	v, err := compiled.Evaluate(prepared)
 	if err != nil {
 		return ExpressionResult{Err: err}
+	}
+	if _, isBool := v.(bool); kind == engine.Condition && !isBool {
+		return ExpressionResult{Err: fmt.Errorf("the condition is not a boolean")}
 	}
 	return ExpressionResult{Value: v}
 }
