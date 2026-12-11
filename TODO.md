@@ -2,9 +2,6 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-011** · P2 · low · A bundle key per environment
-  - Done when: a key configured for one environment is refused for the bundle, the notification stream and the fleet reports of another; `bash .todo/check.sh`
-  - Links: Ref: docs/security-review.md (finding 12), docs/adr/020-environments-and-promotion.md
 - [ ] **FEAT-006** · P2 · mid · Phase 3 governance and lifecycle: rollout, review, decision data and namespaces
   - Done when: a policy runs in shadow mode, compares against live traffic, promotes through review, rolls out gradually and rolls back with a full audit trail, and a namespace constraint blocks a publish with the wrong default; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md · Depends: FEAT-005

@@ -59,7 +59,7 @@ A promotion needs the `publish` permission (ADR-019) and is written to the audit
 - `studio.environment` is replaced by `studio.environments`. The old name stops startup with a message, as every unknown setting does.
 - The bundle hash in a version's record is the bundle of the first environment at publish.
 - Removing an environment from the list hides it; its deployments stay in the Registry and return if the name is added again.
-- One bundle key opens every environment's bundle. A runtime of dev that holds the key can read prod's policies. Per-environment keys are an open point for FEAT-005.11.
+- One bundle key opens every environment's bundle. A runtime of dev that holds the key can read prod's policies. Since TASK-011 an environment can have keys of its own (`studio.interfaces.bundles.environmentKeys`), and then takes no other.
 - Whoever may publish may also promote to the last environment. A separate permission for promotion to production is an open point for the review workflow in Phase 3.
 - A policy cannot be removed from an environment yet; there is no policy deletion at all so far.
 - Percentage rollout and instant rollback to the previous bundle (FR-3.6) remain Phase 3; this record gives them the per-environment bundle to work on.

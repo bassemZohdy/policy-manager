@@ -808,11 +808,11 @@ func (c *Config) crossChecks() []string {
 		if k := c.String("interfaces.bundles.apiKey"); k != "" && len(k) < 16 {
 			problems = append(problems, fmt.Sprintf("studio.interfaces.bundles.apiKey needs at least 16 characters (%s or %s_FILE)", EnvName("studio.interfaces.bundles.apiKey"), EnvName("studio.interfaces.bundles.apiKey")))
 		}
-		if open := c.String("auth.mode") == "none" || (c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == ""); open &&
+		if open := c.String("auth.mode") == "none" || (c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" && c.String("interfaces.bundles.environmentKeys") == ""); open &&
 			c.openSocket("interfaces.listen") && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
 			problems = append(problems, fmt.Sprintf("studio.interfaces: unauthenticated access on a Unix socket that every local user can open (studio.interfaces.socketMode %s); use a mode that ends in 0, set studio.auth.mode and studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true", c.String("interfaces.socketMode")))
 		}
-		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" &&
+		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" && c.String("interfaces.bundles.environmentKeys") == "" &&
 			!isLoopback(c.String("interfaces.listen")) && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
 			problems = append(problems, "studio.interfaces.bundles: the bundle endpoint is open (no apiKey) on a non-loopback address; set studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true")
 		}

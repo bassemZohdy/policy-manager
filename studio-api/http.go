@@ -49,14 +49,17 @@ var httpStatus = func() map[string]int {
 // HandlerOptions are the interface switches and credentials (FR-8.10).
 type HandlerOptions struct {
 	API, UI, Bundles bool
-	Token            string       // mode token: the shared token
-	OIDC             *OIDC        // mode oidc; nil with Token empty is mode none
-	BundleKey        string       // empty: the bundle endpoint is open
-	Signer           *sign.Signer // nil: bundles are served unsigned
-	Push             *Notifier    // nil: the notification stream is switched off
-	MaxRequestBytes  int64
-	UIFiles          fs.FS // the built UI; nil serves a notice instead
-	Log              *slog.Logger
+	Token            string // mode token: the shared token
+	OIDC             *OIDC  // mode oidc; nil with Token empty is mode none
+	BundleKey        string // empty: the bundle endpoint is open
+	// EnvironmentKeys are bundle keys that are each good for one
+	// environment. An environment with keys of its own takes no other.
+	EnvironmentKeys map[string][]string
+	Signer          *sign.Signer // nil: bundles are served unsigned
+	Push            *Notifier    // nil: the notification stream is switched off
+	MaxRequestBytes int64
+	UIFiles         fs.FS // the built UI; nil serves a notice instead
+	Log             *slog.Logger
 	// LocalOnly: the management API answers only requests addressed to a
 	// loopback name. Set when nobody is authenticated and Studio listens
 	// on loopback: a web page the user visits can otherwise point a name
@@ -206,13 +209,50 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	})
 
+	// bundleCaller checks the key of a request for the bundle, the
+	// notification stream or a fleet report of the environment it names.
+	// The environment is not validated yet: an unknown one is answered
+	// after authentication, with the general key.
+	bundleCaller := func(r *http.Request) bool {
+		environment := r.URL.Query().Get("environment")
+		if environment == "" {
+			if envs := s.environments(); len(envs) == 1 {
+				environment = envs[0]
+			}
+		}
+		header := r.Header.Get("Authorization")
+		if keys := o.EnvironmentKeys[environment]; len(keys) > 0 {
+			ok := false
+			for _, key := range keys {
+				if bearerOK(header, key) {
+					ok = true
+				}
+			}
+			return ok
+		}
+		if o.BundleKey == "" && len(o.EnvironmentKeys) > 0 {
+			// No environment, or one that does not exist: the holder of
+			// any key may be told so, and nobody else.
+			ok := false
+			for _, keys := range o.EnvironmentKeys {
+				for _, key := range keys {
+					if bearerOK(header, key) {
+						ok = true
+					}
+				}
+			}
+			return ok
+		}
+		return o.BundleKey == "" || bearerOK(header, o.BundleKey)
+	}
+
 	// The bundle endpoint has its own switch and its own key.
 	mux.HandleFunc("GET /v1/bundles/latest", func(w http.ResponseWriter, r *http.Request) {
 		if !o.Bundles {
 			fail(w, errf(CodeDisabled, "the bundle endpoint is disabled"))
 			return
 		}
-		if o.BundleKey != "" && !bearerOK(r.Header.Get("Authorization"), o.BundleKey) {
+		if !bundleCaller(r) {
 			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
 			return
 		}
@@ -262,7 +302,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			fail(w, errf(CodeDisabled, "bundle-change notification is disabled (studio.distribution.push.sse.enabled)"))
 			return
 		}
-		if o.BundleKey != "" && !bearerOK(r.Header.Get("Authorization"), o.BundleKey) {
+		if !bundleCaller(r) {
 			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
 			return
 		}

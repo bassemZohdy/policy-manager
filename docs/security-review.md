@@ -7,7 +7,7 @@
 
 ## Result
 
-No finding lets a caller without credentials read or change policies in a Studio that has authentication switched on, and none lets a bundle that fails verification become active. The findings are about missing limits, defaults that are open until configured, and one design gap (rollback protection). Of the thirteen, nine were fixed with this review and one shortly after it, one is mitigated with a warning, one is tracked as a task and one is accepted with the reason; seven smaller observations are recorded without a change.
+No finding lets a caller without credentials read or change policies in a Studio that has authentication switched on, and none lets a bundle that fails verification become active. The findings are about missing limits, defaults that are open until configured, and one design gap (rollback protection). Of the thirteen, nine were fixed with this review and two shortly after it, one is mitigated with a warning and one is accepted with the reason; seven smaller observations are recorded without a change.
 
 ## Findings
 
@@ -26,7 +26,7 @@ Severity is the reviewer's judgment: **medium** needs a position on the network 
 | 9 | low | **Unbounded unpacking after the archive.** Data that follows the archive inside the compressed stream was unpacked without counting against the size limit. Reachable only where bundles are not verified, because the signature is checked first. | Fixed (`bundle.TestDataAfterTheArchiveCountsAgainstTheLimit`). |
 | 10 | low | **A slow issuer could hold up every caller.** A token with an unknown key id started a key download while holding the verifier's lock, so one such token per minute could delay all authentication by up to the download timeout. | Fixed: one download at a time, outside the lock (`authn.TestSlowIssuerDoesNotHoldUpKnownKeys`). |
 | 11 | low | **No limit on open notification streams.** | Fixed: `studio.distribution.push.sse.maxStreams`, default 1,000; one more is refused with `OVERLOADED` and that Verdict keeps polling (`studio.TestNotificationStreamLimit`). |
-| 12 | low | **One bundle key for every environment.** A Verdict of `dev` can pull the bundle of `prod` with the same key. | Tracked: TASK-011. |
+| 12 | low | **One bundle key for every environment.** A Verdict of `dev` can pull the bundle of `prod` with the same key. | Fixed after the review (TASK-011): `studio.interfaces.bundles.environmentKeys` gives an environment keys of its own, and it then takes no other (`studio.TestBundleKeyPerEnvironment`). The general key still opens every environment that has none. |
 | 13 | low | **Any holder of the bundle key writes fleet reports.** The fleet view shows what an instance says about itself. | Accepted (ADR-021): the fleet view is information for operators and decides nothing. Values are checked and bounded, and finding 8 bounds what invented reports can do. |
 
 Recorded without a change:

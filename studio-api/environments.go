@@ -3,11 +3,13 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core"
@@ -63,6 +65,35 @@ func ParseEnvironments(setting string) ([]string, error) {
 			return nil, fmt.Errorf("the environment %q is listed twice", name)
 		}
 		out = append(out, name)
+	}
+	return out, nil
+}
+
+// ParseEnvironmentKeys reads studio.interfaces.bundles.environmentKeys:
+// environment=key entries separated by commas or white space. An
+// environment may be listed more than once, to rotate its key. When there
+// is no general key, every environment needs one of its own: otherwise the
+// environments left out would be open without anyone having said so.
+func ParseEnvironmentKeys(setting string, environments []string, generalKey bool) (map[string][]string, error) {
+	out := map[string][]string{}
+	for _, entry := range strings.FieldsFunc(setting, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+		name, key, ok := strings.Cut(entry, "=")
+		switch {
+		case !ok || name == "":
+			return nil, errors.New("every entry has the form environment=key")
+		case !slices.Contains(environments, name):
+			return nil, fmt.Errorf("'%s' is not an environment of this Studio; the environments are: %s", name, strings.Join(environments, ", "))
+		case len(key) < 16:
+			return nil, fmt.Errorf("the key of '%s' needs at least 16 characters", name)
+		}
+		out[name] = append(out[name], key)
+	}
+	if len(out) > 0 && !generalKey {
+		for _, name := range environments {
+			if len(out[name]) == 0 {
+				return nil, fmt.Errorf("'%s' has no key, and there is no interfaces.bundles.apiKey for it to fall back on", name)
+			}
+		}
 	}
 	return out, nil
 }

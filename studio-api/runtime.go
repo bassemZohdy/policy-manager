@@ -135,8 +135,13 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		r.push = NewNotifier(r.svc, cfg.Duration("distribution.push.sse.keepAlive"))
 		r.push.Max = int(cfg.Int("distribution.push.sse.maxStreams"))
 	}
+	environmentKeys, err := ParseEnvironmentKeys(cfg.String("interfaces.bundles.environmentKeys"), r.svc.environments(), cfg.String("interfaces.bundles.apiKey") != "")
+	if err != nil {
+		return nil, fmt.Errorf("interfaces.bundles.environmentKeys: %w", err)
+	}
 	r.handler = Handler(r.svc, HandlerOptions{
-		Signer: signer, Push: r.push, Log: r.log, LocalOnly: token == "" && oidc == nil && localTCP(cfg.String("interfaces.listen")),
+		EnvironmentKeys: environmentKeys,
+		Signer:          signer, Push: r.push, Log: r.log, LocalOnly: token == "" && oidc == nil && localTCP(cfg.String("interfaces.listen")),
 		API: cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
 		Token: token, OIDC: oidc, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
 	})

@@ -1169,7 +1169,7 @@ components:
     bundleKey:
       type: http
       scheme: bearer
-      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`.
+      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`. An environment that has keys of its own in `studio.interfaces.bundles.environmentKeys` accepts only those, for its bundle, its notification stream and its fleet reports.
   parameters:
     PolicyId:
       name: id

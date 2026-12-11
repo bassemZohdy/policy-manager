@@ -6,8 +6,7 @@ Snapshot: 2026-12-11.
 
 - **Phases 0, 1 and 2 are complete** and recorded in `CHANGELOG.md`
   (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). The backlog in
-  `TODO.md` holds one task from the security review (TASK-011)
-  and Phases 3 to 5 (FEAT-006 to FEAT-008), each waiting to be decomposed
+  `TODO.md` holds Phases 3 to 5 (FEAT-006 to FEAT-008), each waiting to be decomposed
   from its plan in `docs/plans/`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
@@ -66,7 +65,7 @@ Snapshot: 2026-12-11.
   Registry through `PUT` and `DELETE /v1/profiles/{id}`. To know:
   `studio.environment` was replaced by `studio.environments`, which stops a
   Studio that still sets the old name; custom profiles have an API and no
-  editor in the UI; one bundle key opens every environment's bundle; and
+  editor in the UI; one bundle key opens every environment's bundle unless the environment has keys of its own (TASK-011); and
   the Compose quickstart still has one environment. FEAT-005.9, distribution
   and operations: Studio offers `GET /v1/bundles/events` (SSE, off by
   default) and Verdict listens with `sync.push.enabled`, then pulls as
@@ -88,7 +87,7 @@ Snapshot: 2026-12-11.
   condition with `||` stays an expression in the UI; nested rule sets are
   edited in the raw view. FEAT-005.11, the security review:
   `docs/security-review.md` lists thirteen findings (nine fixed, one
-  mitigated with a startup warning, two tracked as TASK-010 and TASK-011,
+  mitigated with a startup warning, two fixed afterwards as TASK-010 and TASK-011,
   one accepted) and names the tests that verify NFR-3, NFR-4, NFR-5 and
   NFR-7. Behaviour that changed with it: Studio wants
   `Content-Type: application/json` on a request body, refuses
@@ -205,6 +204,8 @@ know: Studio now writes manifest version 2, which Verdicts of earlier
 builds do not read, so Verdicts are upgraded first; a Verdict that never
 saw the newer bundle still accepts an old one.
 
-Next in the backlog: TASK-011 (a bundle key per environment), then FEAT-006
-(Phase 3), which has to be decomposed from
+TASK-011 is finished too: `studio.interfaces.bundles.environmentKeys` gives
+an environment bundle keys of its own.
+
+Next in the backlog: FEAT-006 (Phase 3), which has to be decomposed from
 `docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md` first.

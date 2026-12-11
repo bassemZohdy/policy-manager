@@ -186,6 +186,14 @@ Studio refuses a version that was never active in the environment before, and
 a Verdict refuses a bundle built for another environment. To put prod back to
 an earlier version, promote that version again.
 
+One bundle key opens the bundle of every environment. To give an environment
+a key that is good for nothing else, list it in
+`PM_STUDIO_INTERFACES_BUNDLES_ENVIRONMENT_KEYS` (or the `_FILE` form), for
+example `dev=<key of dev>,prod=<key of prod>`, and give each Verdict the key
+of its environment in `PM_VERDICT_SYNC_API_KEY`. An environment listed there
+no longer takes the general key. To rotate, list the environment twice, with
+the old and the new key, move the Verdicts, then remove the old entry.
+
 ## Faster updates, the fleet view and Unix sockets
 
 By default a Verdict learns of a new bundle at its next poll, every 10

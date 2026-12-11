@@ -624,6 +624,12 @@
                   "type": "string",
                   "default": "",
                   "x-secret": true
+                },
+                "environmentKeys": {
+                  "description": "API keys that are each good for one environment only, as environment=key entries separated by commas or white space, for example dev=...,prod=... (ADR-020). An environment listed here accepts only its own keys for its bundle, its notification stream and its fleet reports; apiKey is then not accepted for it, and still serves the environments not listed. List an environment twice to rotate its key. Each key has at least 16 characters. Without apiKey, every environment needs an entry.",
+                  "type": "string",
+                  "default": "",
+                  "x-secret": true
                 }
               }
             },
