@@ -28,6 +28,9 @@ const (
 
 // Capabilities is what an engine reports about itself.
 type Capabilities struct {
+	// InterfaceVersion is the version of this contract the engine was
+	// built against; set it to engine.InterfaceVersion.
+	InterfaceVersion int `json:"interfaceVersion"`
 	// Language and major version the engine implements, for example cel@1.
 	Language string `json:"language"`
 	// Implementation name, unique per language, for example cel-go.

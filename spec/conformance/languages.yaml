@@ -3,6 +3,10 @@
 # A rendered condition must evaluate to input.conditions.<name>, a rendered
 # value to input.values.<name>, and both must be an evaluation error when
 # the name is absent from the input.
+#
+# languageVectors says whether the conformance gate requires language
+# vectors under language/<language>/ (the default), or whether the language
+# has none by design.
 languages:
   cel@1:
     condition: 'input.conditions.{name}'
@@ -10,3 +14,4 @@ languages:
   scripted@1:
     condition: 'conditions.{name}'
     value: 'values.{name}'
+    languageVectors: none

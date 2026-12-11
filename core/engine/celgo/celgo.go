@@ -62,6 +62,7 @@ func MustNew() *Engine {
 // Capabilities implements engine.Engine.
 func (*Engine) Capabilities() engine.Capabilities {
 	return engine.Capabilities{
+		InterfaceVersion:      engine.InterfaceVersion,
 		Language:              Language,
 		Implementation:        "cel-go",
 		ImplementationVersion: "0.30.0",

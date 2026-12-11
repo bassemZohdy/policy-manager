@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: planning.** This repository currently holds requirements, architecture decision records and a phased plan only. See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: Phase 0 specifications are written and the evaluation core runs them; Verdict, Studio and the UI are not built yet.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -136,33 +136,40 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `id`, `description`, `owner` | Identity and ownership |
 | `scope` | What the policy applies to, so callers know when to ask it |
 | `inputSchema` | The facts it needs (JSON Schema) |
-| `outcomeType` | An enum (ALLOW/DENY/MODIFY) or a typed value |
+| `outcomeType` | `{ kind: enum, values, closed?, open? }` for a decision enum such as ALLOW/DENY/MODIFY, or `{ kind: value, schema }` for a typed value |
 | `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
 | `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
 | `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
 
-Illustrative example. The condition syntax is a placeholder until the expression language is chosen in Phase 0.
+The schema is [spec/policy.schema.json](spec/policy.schema.json) and the semantics are in [spec/policy.md](spec/policy.md). The two examples below are shortened from [spec/examples/valid](spec/examples/valid), which CI validates.
 
 ```yaml
 id: agent-tool-guardrail
 description: Block risky tool calls made by agents
 scope: { kind: agent-action }
-inputSchema: ref://schemas/agent-action
-language: cel@1                  # illustrative until ADR-009 is accepted
-outcomeType: Decision            # ALLOW | DENY | MODIFY
-combinator: deny-overrides
+inputSchema:
+  type: object
+  required: [tool]
+  properties:
+    tool: { type: string }
+    recipientDomain: { type: string }
+language: cel@1
+outcomeType: { kind: enum, values: [ALLOW, DENY, MODIFY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+    - id: block-external-email
+      when: input.tool == "send_email" && input.recipientDomain != "example.org"
+      then:
+        outcome: DENY
+        reason: External email is not allowed
+        obligations: [{ type: log }]
 default: { outcome: ALLOW }
-onIndeterminate: fail-closed
+onIndeterminate: fail-closed     # alias for { outcome: DENY }, the closed value
 mode: enforce
-rules:
-  - id: block-external-email
-    when: input.tool == "send_email" && input.recipientDomain != "example.org"
-    then:
-      outcome: DENY
-      reason: External email is not allowed
-      obligations: [{ type: log }]
 ```
 
 A security policy uses the same model with a different default. Nothing is allowed unless a rule says so:
@@ -171,17 +178,25 @@ A security policy uses the same model with a different default. Nothing is allow
 id: records-access
 description: Who may read a record
 scope: { kind: data-access }
-inputSchema: ref://schemas/data-access
+inputSchema:
+  type: object
+  required: [action, user, resource]
+  properties:
+    action: { type: string }
+    user: { type: string }
+    resource: { type: object, required: [owner], properties: { owner: { type: string } } }
 language: cel@1
-outcomeType: Decision            # ALLOW | DENY
-combinator: first-match
+outcomeType: { kind: enum, values: [ALLOW, DENY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: owner-can-read
+      when: input.action == "read" && input.user == input.resource.owner
+      then: { outcome: ALLOW }
 default: { outcome: DENY, reason: No rule allows this access }
 onIndeterminate: fail-closed
 mode: enforce
-rules:
-  - id: owner-can-read
-    when: input.action == "read" && input.user == input.resource.owner
-    then: { outcome: ALLOW }
 ```
 
 ### Output contract (identical for every purpose)
@@ -198,12 +213,13 @@ rules:
     "bundle": "sha256:...",
     "mode": "enforce",
     "defaultApplied": false,
-    "evaluated": [{ "rule": "block-external-email", "fired": true }]
+    "onIndeterminateApplied": false,
+    "evaluated": [{ "rule": "block-external-email", "status": "FIRED" }]
   }
 }
 ```
 
-`status` is `FIRED`, `NOT_APPLICABLE` or `INDETERMINATE`. `outcome` is present only when `FIRED`. `trace.defaultApplied` is true when no rule fired and the policy's `default` produced the result, so an audit can tell a rule that denied from a default that denied.
+`status` is `FIRED`, `NOT_APPLICABLE` or `INDETERMINATE`. `outcome` is present only when `FIRED`. `trace.defaultApplied` is true when no rule fired and the policy's `default` produced the result, so an audit can tell a rule that denied from a default that denied. `trace.onIndeterminateApplied` says the same for a result produced by `onIndeterminate`, and `trace.indeterminate` then names the cause. Each entry of `trace.evaluated` carries the status of one rule. The schema is [spec/output.schema.json](spec/output.schema.json).
 
 ### Purposes are profiles, not different systems
 
@@ -417,7 +433,7 @@ These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to val
 
 ---
 
-## 6. Decision API (sketch)
+## 6. Decision API
 
 ```
 POST /v1/decide
@@ -428,7 +444,7 @@ POST /v1/decide
 }
 ```
 
-The response is the output contract from section 4. The final request and response shapes are fixed in Phase 0 (spec) and covered by the conformance vectors.
+The response is the output contract from section 4. The request and response shapes are fixed in [spec/decision-api.openapi.yaml](spec/decision-api.openapi.yaml), the errors in [spec/error-model.yaml](spec/error-model.yaml), and both are covered by the conformance vectors in [spec/conformance](spec/conformance/README.md).
 
 The same contract is offered through other interfaces as they are added (gRPC, Unix socket listeners, standards adapters), as described in the Interfaces section of section 3 and in FR-8.1 to FR-8.14. A decision of any status is a successful response on every interface. Errors are for requests that cannot be answered, such as an unknown policy.
 
@@ -502,18 +518,18 @@ ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.
 
 ---
 
-## 9. Proposed repository layout
+## 9. Repository layout
 
 Per D1 (ADR-008); created by TASK-002.1.
 
 ```
 /spec          policy JSON Schema, output contract, decision API, engine interface, conformance vectors
-/core          evaluation core shared by Studio and Verdict
-/verdict       decision runtime
-/studio-api    control-plane backend
-/studio-ui     web interface
+/core          evaluation core shared by Studio and Verdict: engines, registry, bundles, decision service, conformance runner
+/verdict       decision runtime (not built yet)
+/studio-api    control-plane backend (not built yet)
+/studio-ui     web interface (not built yet)
 /bench         benchmark harness and baseline results
-/config        example configuration files and built-in purpose profiles
+/config        configuration schema and loader, example files and built-in purpose profiles
 /deploy        Docker Compose, later Helm and manifests
 /docs/adr      decision records
 /docs          configuration reference (generated from the configuration schema)

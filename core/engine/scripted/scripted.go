@@ -30,7 +30,7 @@ func New() Engine { return Engine{} }
 
 // Capabilities implements engine.Engine.
 func (Engine) Capabilities() engine.Capabilities {
-	return engine.Capabilities{Language: Language, Implementation: "scripted", ImplementationVersion: "1", FieldDependencies: true}
+	return engine.Capabilities{InterfaceVersion: engine.InterfaceVersion, Language: Language, Implementation: "scripted", ImplementationVersion: "1", FieldDependencies: true}
 }
 
 type compiled struct{ group, name string }

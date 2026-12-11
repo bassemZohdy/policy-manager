@@ -25,6 +25,7 @@ Reports, without side effects:
 
 | Field | Meaning |
 |---|---|
+| `interfaceVersion` | The version of this contract the engine was built against. |
 | `language` | The language and major version implemented. |
 | `implementation`, `implementationVersion` | Name, unique per language, and an informational version. |
 | `typedInputs` | Compile uses the input schema to type-check field access. |
