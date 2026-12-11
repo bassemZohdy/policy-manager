@@ -129,6 +129,8 @@ func TestInvalidExamples(t *testing.T) {
 		"port-out-of-range":            {Verdict, "port between 0 and 65535"},
 		"same-listen-address":          {Verdict, "both listen on 127.0.0.1:8080"},
 		"studio-open-bundle-endpoint":  {Studio, "the bundle endpoint is open"},
+		"open-socket":                  {Verdict, "a Unix socket that every local user can open"},
+		"studio-short-bundle-key":      {Studio, "studio.interfaces.bundles.apiKey needs at least 16 characters"},
 	}
 	files, _ := filepath.Glob("examples/invalid/*.yaml")
 	if len(files) != len(want) {
@@ -235,8 +237,39 @@ func TestAcknowledgedUnauthenticatedAccessWarns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Warnings()) != 1 {
-		t.Errorf("expected one warning, got %v", cfg.Warnings())
+	if w := cfg.Warnings(); len(w) != 2 || !strings.Contains(w[1], "allowUnauthenticatedNonLoopback is true") {
+		t.Errorf("expected the acknowledgment and the plain HTTP address to be warned about, got %v", w)
+	}
+}
+
+// A bundle address without TLS is allowed and warned about: without
+// trusted keys whoever answers for it decides the policies, and a key sent
+// to it travels in the clear. Loopback and https addresses are quiet.
+func TestPlainHTTPBundleAddressWarns(t *testing.T) {
+	for _, tc := range []struct {
+		env  []string
+		want []string
+	}{
+		{[]string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest"}, []string{"sync.trustedKeys is empty"}},
+		{[]string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest", "PM_VERDICT_SYNC_API_KEY=0123456789abcdef0123"}, []string{"sync.trustedKeys is empty", "sent to it unencrypted"}},
+		{[]string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest", "PM_VERDICT_SYNC_TRUSTED_KEYS=ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, nil},
+		{[]string{"PM_VERDICT_SYNC_URL=https://studio.example.com/v1/bundles/latest", "PM_VERDICT_SYNC_API_KEY=0123456789abcdef0123"}, nil},
+		{[]string{"PM_VERDICT_SYNC_URL=http://127.0.0.1:8081/v1/bundles/latest", "PM_VERDICT_SYNC_API_KEY=0123456789abcdef0123"}, nil},
+	} {
+		cfg, err := Load(Verdict, Source{Env: tc.env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Warnings()
+		if len(got) != len(tc.want) {
+			t.Errorf("%v: warnings %v, want %d", tc.env, got, len(tc.want))
+			continue
+		}
+		for i, w := range tc.want {
+			if !strings.Contains(got[i], w) {
+				t.Errorf("%v: warning %q should contain %q", tc.env, got[i], w)
+			}
+		}
 	}
 }
 

@@ -4,9 +4,10 @@ Snapshot: 2026-12-11.
 
 ## Status
 
-- **Phase 0 and Phase 1 are complete** and recorded in `CHANGELOG.md`
-  (TASK-001 to TASK-003, TASK-009, FEAT-004). The backlog in `TODO.md` now
-  holds Phases 2 to 5 (FEAT-005 to FEAT-008), each waiting to be decomposed
+- **Phases 0, 1 and 2 are complete** and recorded in `CHANGELOG.md`
+  (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). The backlog in
+  `TODO.md` holds two tasks from the security review (TASK-010, TASK-011)
+  and Phases 3 to 5 (FEAT-006 to FEAT-008), each waiting to be decomposed
   from its plan in `docs/plans/`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
@@ -16,8 +17,7 @@ Snapshot: 2026-12-11.
 - The nine Phase 1 exit criteria are each covered by an automated test or, for
   the benchmark, by `bench/BASELINE.md`.
 
-- Phase 2 (FEAT-005) is decomposed into eleven tasks in `TODO.md`. Done so
-  far: FEAT-005.1, Verdict starting from a local bundle file
+- Phase 2 (FEAT-005) was eleven tasks. FEAT-005.1, Verdict starting from a local bundle file
   (`verdict.sync.bundleFile`, `verdict.sync.saveBundle`) and batch decide over
   HTTP and gRPC (off by default, `...endpoints.batch`). FEAT-005.2, the combinators
   permit-overrides, priority, sum and max. Their semantics were chosen in
@@ -30,8 +30,8 @@ Snapshot: 2026-12-11.
   expression in the policy language, `priority` is a number on the row (not
   an order over output values, as in DMN), `collect` returns the list of
   outcomes with no built-in aggregation, and an ambiguous `unique` table is
-  INDETERMINATE with the new cause `AMBIGUOUS_MATCH`. The Studio form shows a
-  table read-only; the table editor is FEAT-005.10. FEAT-005.4, saved test
+  INDETERMINATE with the new cause `AMBIGUOUS_MATCH`. The Studio form edits a
+  table cell by cell since FEAT-005.10. FEAT-005.4, saved test
   cases that gate a publish (`TESTS_FAILED`), version diff and rollback in
   the Studio API and UI, and the `pm` command line (`cli/README.md`). Choices
   to confirm: test cases are stored per policy beside it, not per version and
@@ -86,7 +86,19 @@ Snapshot: 2026-12-11.
   cell (`studio-ui/src/builder.tsx`). To know: the analysis only reads such
   comparisons over fields with a declared type, so silence is not proof; a
   condition with `||` stays an expression in the UI; nested rule sets are
-  edited in the raw view.
+  edited in the raw view. FEAT-005.11, the security review:
+  `docs/security-review.md` lists thirteen findings (nine fixed, one
+  mitigated with a startup warning, two tracked as TASK-010 and TASK-011,
+  one accepted) and names the tests that verify NFR-3, NFR-4, NFR-5 and
+  NFR-7. Behaviour that changed with it: Studio wants
+  `Content-Type: application/json` on a request body, refuses
+  state-changing requests that a browser sends for another site, and with
+  `auth.mode: none` on loopback answers only requests addressed to
+  `localhost` or a loopback address; an internal error no longer carries
+  its cause to the caller (the log has it); a bundle key is at least 16
+  characters; a Unix socket open to every local user needs authentication
+  or the acknowledgment; Verdict cuts off stalled and idle connections;
+  notification streams are limited (`...push.sse.maxStreams`).
 
 ## Not verified
 
@@ -102,6 +114,11 @@ Snapshot: 2026-12-11.
   same process. It is a baseline to compare against, not a sizing figure.
 
 ## For the owner to decide
+
+- **Signatures are optional by default.** A Verdict without
+  `sync.trustedKeys` accepts unsigned bundles and only warns
+  (`docs/security-review.md`, finding 2). Requiring them would break every
+  existing setup, the quickstart included, so it was left as a decision.
 
 - **ADR-021 (D17), fleet view and bundle notification**, is Proposed.
   Choices in it: the fleet is fed by headers on the bundle request, on by
@@ -176,7 +193,9 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.11, the security review, is the next and last task of Phase 2;
-candidates noted so far for it: no limit
-on open notification streams, one bundle key for all environments, and
-fleet reports that any holder of the bundle key can write.
+Phase 2 is finished. Next in the backlog: TASK-010 (rollback protection for
+bundles, the one medium finding of the security review that is still open;
+it needs an ADR because it changes what a bundle signature covers),
+TASK-011 (a bundle key per environment), then FEAT-006 (Phase 3), which has
+to be decomposed from `docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md`
+first.

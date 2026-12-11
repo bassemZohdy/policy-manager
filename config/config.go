@@ -661,8 +661,32 @@ func (c *Config) Warnings() []string {
 			}
 		}
 	}
+	if c.component == Verdict {
+		for _, k := range []string{"sync.url", "sync.push.url"} {
+			u := c.String(k)
+			if !strings.HasPrefix(u, "http://") || loopbackURL(u) {
+				continue
+			}
+			if c.String("sync.trustedKeys") == "" {
+				out = append(out, fmt.Sprintf("%s is a plain HTTP address and sync.trustedKeys is empty: whoever can answer for that address decides the policies; use https, or sign the bundles", k))
+			}
+			if c.String("sync.apiKey") != "" {
+				out = append(out, fmt.Sprintf("%s is a plain HTTP address: sync.apiKey is sent to it unencrypted; use https", k))
+			}
+		}
+	}
 	sort.Strings(out)
 	return out
+}
+
+// openSocket reports a listen address that is a Unix domain socket whose
+// mode lets every local user connect.
+func (c *Config) openSocket(listenPath string) bool {
+	if _, ok := SocketPath(c.String(listenPath)); !ok {
+		return false
+	}
+	mode, err := strconv.ParseUint(c.String("interfaces.socketMode"), 8, 32)
+	return err == nil && mode&0o007 != 0
 }
 
 func loopbackURL(raw string) bool {
@@ -740,6 +764,12 @@ func (c *Config) crossChecks() []string {
 				}
 			}
 		}
+		for _, i := range []string{"http", "grpc"} {
+			p := "interfaces." + i
+			if c.Bool(p+".enabled") && c.String(p+".auth.mode") == "none" && c.openSocket(p+".listen") && !c.Bool(p+".auth.allowUnauthenticatedNonLoopback") {
+				problems = append(problems, fmt.Sprintf("verdict.%s: authentication mode none on a Unix socket that every local user can open (verdict.interfaces.socketMode %s); use a mode that ends in 0, choose an authentication mode, or acknowledge with verdict.%s.auth.allowUnauthenticatedNonLoopback: true", p, c.String("interfaces.socketMode"), p))
+			}
+		}
 		url, file := c.String("sync.url"), c.String("sync.bundleFile")
 		if url == "" && file == "" {
 			o := c.options[Verdict+".sync.url"]
@@ -774,6 +804,13 @@ func (c *Config) crossChecks() []string {
 			if c.Duration("distribution.push.sse.keepAlive") < time.Second {
 				problems = append(problems, "studio.distribution.push.sse.keepAlive must be at least 1s")
 			}
+		}
+		if k := c.String("interfaces.bundles.apiKey"); k != "" && len(k) < 16 {
+			problems = append(problems, fmt.Sprintf("studio.interfaces.bundles.apiKey needs at least 16 characters (%s or %s_FILE)", EnvName("studio.interfaces.bundles.apiKey"), EnvName("studio.interfaces.bundles.apiKey")))
+		}
+		if open := c.String("auth.mode") == "none" || (c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == ""); open &&
+			c.openSocket("interfaces.listen") && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
+			problems = append(problems, fmt.Sprintf("studio.interfaces: unauthenticated access on a Unix socket that every local user can open (studio.interfaces.socketMode %s); use a mode that ends in 0, set studio.auth.mode and studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true", c.String("interfaces.socketMode")))
 		}
 		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" &&
 			!isLoopback(c.String("interfaces.listen")) && !c.Bool("auth.allowUnauthenticatedNonLoopback") {

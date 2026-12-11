@@ -2,35 +2,12 @@
 
 ## 🌳 Task Tree
 
-- [ ] **FEAT-005** · P1 · mid · Phase 2 production core: security, environments, auditability, authoring quality and CLI
-  - Done when: NFR-3 to NFR-5 and NFR-7 verified in tests, a policy change reviews in a pull request through the CLI, and the security review of the control plane and bundle path is done; `bash .todo/check.sh`
-  - Links: Ref: docs/plans/FEAT-005-phase-2-production-core.md · Depends: FEAT-004
-  - [x] **FEAT-005.1** · mid · Offline start and batch decide: Verdict starts from a local bundle file; batch decide over HTTP and gRPC (FR-3.5, FR-4.6, FR-8.11)
-    - Done when: a Verdict with no reachable Studio answers from a bundle file, and a batch answers every item exactly as single decides do, through HTTP and gRPC; `bash .todo/check.sh`
-  - [x] **FEAT-005.2** · mid · Remaining combinators: permit-overrides, priority, sum, max (FR-1.4)
-    - Done when: policy vectors for each new combinator pass on both built-in engines and through both interfaces; `bash .todo/check.sh`
-  - [x] **FEAT-005.3** · high · Decision tables with hit policies unique, first, priority, collect (FR-1.8)
-    - Done when: table vectors pass on both engines and an ambiguous unique table is INDETERMINATE, never a silent pick; `bash .todo/check.sh`
-    - Links: Depends: FEAT-005.2
-  - [x] **FEAT-005.4** · mid · CLI and test cases: validate, test, publish, diff; saved test cases run before publish; version diff and rollback (FR-6.1, FR-2.7, FR-2.8)
-    - Done when: a failing saved test case blocks a publish, and the CLI validates, tests and diffs a policy file with exit codes usable in CI; `bash .todo/check.sh`
-  - [x] **FEAT-005.5** · mid · Auditability: audit log of every Studio change, per-policy redaction in the decision log (FR-2.13, FR-5.3)
-    - Done when: every change in the authoring loop has an audit entry with who, what and when, and a redacted field never reaches a decision sink; `bash .todo/check.sh`
-  - [x] **FEAT-005.6** · high · Signed bundles: ADR for the signing scheme, signing in Studio, verification in Verdict (FR-3.3)
-    - Done when: Verdict refuses an unsigned or wrongly signed bundle and keeps the one it has; `bash .todo/check.sh`
-  - [x] **FEAT-005.7** · high · Authentication: OIDC and roles for Studio, mTLS and JWT for the decision interfaces (FR-2.14, FR-8.6)
-    - Done when: each role can do exactly what its row in the role table allows, verified per endpoint, and both new decision modes pass the interface conformance run; `bash .todo/check.sh`
-  - [x] **FEAT-005.8** · mid · Environments and promotion, bundles per environment, custom profiles in the Registry (FR-2.11, FR-7.7)
-    - Done when: a version promoted from dev to prod reaches only Verdicts of that environment, byte for byte the version that was tested; `bash .todo/check.sh`
-    - Links: Depends: FEAT-005.5
-  - [x] **FEAT-005.9** · mid · Distribution and operations: SSE bundle notification with polling fallback, fleet view, Unix domain sockets (FR-3.4, FR-8.13, FR-2.12, FR-8.12)
-    - Done when: a publish is active within 5 s with push and within the poll interval when push is cut, measured in a test; `bash .todo/check.sh`
-  - [x] **FEAT-005.10** · mid · Authoring quality in the UI: static analysis warnings, visual rule builder, table editor (FR-2.10, FR-2.9)
-    - Done when: an unreachable rule and an overlap are reported before publish, and a table can be edited without writing an expression; `bash .todo/check.sh`
-    - Links: Depends: FEAT-005.3
-  - [/] **FEAT-005.11** · mid · Security review of the control plane and bundle path; NFR-3, NFR-4, NFR-5 and NFR-7 verified in tests
-    - Done when: the review is written with every finding fixed or tracked, and each of the four requirements names the test that verifies it; `bash .todo/check.sh`
-    - Links: Depends: FEAT-005.6, FEAT-005.7, FEAT-005.9
+- [ ] **TASK-010** · P2 · mid · Rollback protection for bundles: a signed, increasing sequence that Verdict remembers
+  - Done when: a Verdict that has activated a bundle rejects an older bundle signed for the same environment, from the endpoint and from the bundle file, also after a restart, and an ADR records the scheme; `bash .todo/check.sh`
+  - Links: Ref: docs/security-review.md (finding 1), docs/adr/018-bundle-signing.md
+- [ ] **TASK-011** · P2 · low · A bundle key per environment
+  - Done when: a key configured for one environment is refused for the bundle, the notification stream and the fleet reports of another; `bash .todo/check.sh`
+  - Links: Ref: docs/security-review.md (finding 12), docs/adr/020-environments-and-promotion.md
 - [ ] **FEAT-006** · P2 · mid · Phase 3 governance and lifecycle: rollout, review, decision data and namespaces
   - Done when: a policy runs in shadow mode, compares against live traffic, promotes through review, rolls out gradually and rolls back with a full audit trail, and a namespace constraint blocks a publish with the wrong default; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md · Depends: FEAT-005

@@ -11,6 +11,16 @@ info:
     (`studio.interfaces.bundles`). A part that is switched off answers
     `ENDPOINT_DISABLED`.
 
+    **Requests from browsers.** A request body is sent with
+    `Content-Type: application/json`; anything else is `MALFORMED_REQUEST`.
+    A request that changes something and that a browser marks as coming
+    from another site (`Origin` of another host, or
+    `Sec-Fetch-Site: cross-site`) is refused with `FORBIDDEN`. With
+    `studio.auth.mode: none` on a loopback address, the management API
+    answers only requests addressed to a loopback name (`localhost`,
+    `127.0.0.1`, `::1`), and `FORBIDDEN` otherwise. An `INTERNAL` error
+    carries no detail; the Studio log does.
+
     **Lifecycle.** A policy is edited as a *draft*. A draft may be incomplete
     or invalid; it is saved with its validation findings. Publishing a valid
     draft creates the next immutable *version*, makes it active in the first

@@ -1,0 +1,7 @@
+# INVALID: a Unix socket that every local user can open, with no
+# authentication, needs the same acknowledgment as a network address (FR-8.6)
+verdict:
+  sync: { url: "https://studio.example.com/v1/bundles/latest" }
+  interfaces:
+    socketMode: "0666"
+    http: { listen: "unix:/run/verdict/decide.sock", auth: { mode: none } }

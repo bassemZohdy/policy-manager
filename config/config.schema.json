@@ -323,7 +323,7 @@
               }
             },
             "socketMode": {
-              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect.",
+              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect. A mode that lets every local user connect (a last digit other than 0) counts as a non-loopback address: without authentication it needs the acknowledgment.",
               "type": "string",
               "pattern": "^0[0-7]{3}$",
               "default": "0660"
@@ -615,7 +615,7 @@
                   "default": true
                 },
                 "apiKey": {
-                  "description": "API key Verdict must send as a bearer token. Empty leaves the bundle endpoint open, which on a non-loopback address needs studio.auth.allowUnauthenticatedNonLoopback.",
+                  "description": "API key Verdict must send as a bearer token. At least 16 characters. Empty leaves the bundle endpoint open, which on a non-loopback address needs studio.auth.allowUnauthenticatedNonLoopback.",
                   "type": "string",
                   "default": "",
                   "x-secret": true
@@ -623,7 +623,7 @@
               }
             },
             "socketMode": {
-              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect.",
+              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect. A mode that lets every local user connect (a last digit other than 0) counts as a non-loopback address: without authentication it needs the acknowledgment.",
               "type": "string",
               "pattern": "^0[0-7]{3}$",
               "default": "0660"
