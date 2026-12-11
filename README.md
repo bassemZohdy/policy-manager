@@ -327,7 +327,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-5.3 | Per-policy field redaction or masking in logs: `log.redact` in the policy ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-5.4 | Log shipping to a store, with retention settings. | 3 |
 | FR-5.5 | Replay: re-run historical inputs against another policy version (what-if). | 3 |
-| FR-5.6 | Feedback analytics: rules that fire often, conflict, or are overridden by humans, feeding reviewed changes. Changes are never applied automatically. | 5 |
+| FR-5.6 | Feedback analytics: rules that fire often, conflict, or are overridden by humans, feeding reviewed changes. Changes are never applied automatically. Studio reports, from the stored decisions of a policy, how often each rule decided and which never did, where shadow versions disagreed and which decisions a person overrode; an override is a note recorded on a stored decision ([docs/analytics.md](docs/analytics.md), ADR-040). | 5 |
 
 ### 5.6 Evaluators and integration
 
@@ -521,6 +521,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D33 | Client SDKs | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: hand-written thin HTTP clients without dependencies, in which a failure is always an error and never a decision, all tested by one harness against a running Verdict ([ADR-037](docs/adr/037-client-sdks.md)). |
 | D34 | GitOps | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Git is brought into Studio by a command that the pipeline runs and that uses the same API and gates as a person; Studio does not read Git, and nothing is retired because a file is gone ([ADR-038](docs/adr/038-gitops-sync.md)). |
 | D35 | Kubernetes operator | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a `Policy` custom resource whose operator is a client of Studio's API and of nothing else; it holds no state and is not in the decision path, and it calls the Kubernetes API directly instead of through client-go ([ADR-039](docs/adr/039-kubernetes-operator.md)). |
+| D36 | Feedback analytics | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a report computed from the stored decisions, exact because the evaluator names the rules that decided beside the output and outside the output contract; an override is a note on a stored decision; nothing changes a policy by itself ([ADR-040](docs/adr/040-feedback-analytics.md)). |
 
 Where each decision is recorded:
 
@@ -558,6 +559,7 @@ Where each decision is recorded:
 | D33 | ADR-037 |
 | D34 | ADR-038 |
 | D35 | ADR-039 |
+| D36 | ADR-040 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

@@ -620,6 +620,10 @@ func TestDecisionLog(t *testing.T) {
 		if r.Policy != "agent-tool-guardrail" || r.Version != 3 || !strings.HasPrefix(r.Bundle, "sha256:") || r.Output.Outcome != "DENY" || r.Input["tool"] != "send_email" || r.Time == "" || r.Caller == "" {
 			t.Errorf("incomplete record: %+v", r)
 		}
+		// FR-5.6: the record names the rule the answer came from.
+		if strings.Join(r.DecidedBy, " ") != "block-external-email" {
+			t.Errorf("%s: decided by %v", r.Interface, r.DecidedBy)
+		}
 	}
 	if !seen["http"] || !seen["grpc"] {
 		t.Errorf("records must name the interface: %v", seen)

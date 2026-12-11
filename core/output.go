@@ -73,6 +73,13 @@ type Output struct {
 	Reason      string           `json:"reason,omitempty"`
 	Obligations []map[string]any `json:"obligations"`
 	Trace       Trace            `json:"trace"`
+	// DecidedBy names the rules of the policy the outcome comes from: the
+	// one rule that decided, or every rule a sum or a collecting table put
+	// together. It is empty when no rule gave the outcome: the default or
+	// onIndeterminate did, or there is none. It is not part of the output
+	// contract and not sent to a caller; the decision log records it
+	// (FR-5.6).
+	DecidedBy []string `json:"-"`
 }
 
 // Trace explains an Output.

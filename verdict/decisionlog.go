@@ -26,6 +26,10 @@ type Record struct {
 	Input     map[string]any `json:"input,omitempty"`
 	Output    core.Output    `json:"output"`
 	LatencyUs int64          `json:"latencyMicros"`
+	// DecidedBy names the rules the outcome comes from (core.Output). A
+	// reader that finds none on a record whose rules answered is reading
+	// a record written before this field.
+	DecidedBy []string `json:"decidedBy,omitempty"`
 	// Shadow marks the record of a shadow version (ADR-023): Output is
 	// what that version said, and the caller did not receive it.
 	Shadow bool `json:"shadow,omitempty"`
@@ -114,7 +118,7 @@ func (l *decisionLog) write(iface, caller string, input map[string]any, out core
 	r := Record{
 		Time: now.UTC().Format(time.RFC3339Nano), Interface: iface, Caller: caller,
 		Policy: out.Trace.Policy, Version: out.Trace.Version, Bundle: out.Trace.Bundle,
-		Output: out, LatencyUs: took.Microseconds(), redact: redact, Shadow: shadow, Answered: answered,
+		Output: out, LatencyUs: took.Microseconds(), redact: redact, Shadow: shadow, Answered: answered, DecidedBy: out.DecidedBy,
 	}
 	if l.includeInput {
 		r.Input = input

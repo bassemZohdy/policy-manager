@@ -148,6 +148,16 @@ var migrations = []string{
 		document   text NOT NULL,
 		updated_at timestamptz NOT NULL DEFAULT now()
 	);`,
+	// Overrides (FR-5.6, ADR-040): a note on a stored decision, removed
+	// with it.
+	`CREATE TABLE pm_overrides (
+		decision_id   text PRIMARY KEY,
+		decision_time timestamptz NOT NULL,
+		policy_id     text NOT NULL,
+		environment   text NOT NULL,
+		document      text NOT NULL
+	);
+	CREATE INDEX pm_overrides_policy ON pm_overrides (policy_id, decision_time DESC, decision_id DESC);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -384,8 +394,87 @@ func (s *PostgresStore) PurgeDecisions(ctx context.Context, before time.Time) (i
 	if err != nil {
 		return 0, err
 	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM pm_overrides WHERE decision_time < $1`, before); err != nil {
+		return 0, err
+	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+func (s *PostgresStore) PutOverride(ctx context.Context, o Override) error {
+	doc, err := json.Marshal(o)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO pm_overrides (decision_id, decision_time, policy_id, environment, document) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (decision_id) DO UPDATE SET decision_time = EXCLUDED.decision_time, policy_id = EXCLUDED.policy_id, environment = EXCLUDED.environment, document = EXCLUDED.document`,
+		o.Decision, o.DecisionTime, o.Policy, o.Environment, string(doc))
+	return err
+}
+
+func (s *PostgresStore) DeleteOverride(ctx context.Context, decision string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM pm_overrides WHERE decision_id = $1`, decision)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *PostgresStore) Override(ctx context.Context, decision string) (*Override, error) {
+	var doc string
+	err := s.db.QueryRowContext(ctx, `SELECT document FROM pm_overrides WHERE decision_id = $1`, decision).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var o Override
+	return &o, json.Unmarshal([]byte(doc), &o)
+}
+
+func (s *PostgresStore) Overrides(ctx context.Context, f OverrideFilter) ([]Override, error) {
+	where, args := []string{"true"}, []any{}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.Policy != "" {
+		add("policy_id = ?", f.Policy)
+	}
+	if f.Environment != "" {
+		add("environment = ?", f.Environment)
+	}
+	if !f.From.IsZero() {
+		add("decision_time >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		add("decision_time < ?", f.To)
+	}
+	query := `SELECT document FROM pm_overrides WHERE ` + strings.Join(where, " AND ") + ` ORDER BY decision_time DESC, decision_id DESC`
+	if f.Limit > 0 {
+		args = append(args, f.Limit)
+		query += ` LIMIT $` + strconv.Itoa(len(args))
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Override{}
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var o Override
+		if err := json.Unmarshal([]byte(doc), &o); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 func (s *PostgresStore) Runtimes(ctx context.Context) ([]RuntimeStatus, error) {

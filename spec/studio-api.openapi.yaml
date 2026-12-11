@@ -646,6 +646,97 @@ paths:
               schema: { $ref: 'error.schema.json' }
         '413': { $ref: '#/components/responses/RequestTooLarge' }
         '422': { $ref: '#/components/responses/InvalidPolicy' }
+  /v1/policies/{id}/analytics:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [operations]
+      operationId: getAnalytics
+      x-permission: audit
+      summary: Feedback analytics, what the rules of a policy did in its stored decisions
+      description: |
+        A report on the stored decisions of a policy (FR-5.6, ADR-040): how
+        often each rule gave the answer and which rules never did, where a
+        shadow version said something else than the caller got, and which
+        decisions a person overrode. It reads the newest 50,000 decisions
+        that match and says so in `truncated` when there were more.
+
+        A rule `decided` a decision when the answer came from it: alone, or
+        put together with other rules by a sum or a collecting table. The
+        runtime writes this on the record (`decidedBy`). A record without
+        it, written by an older runtime, is attributed when exactly one
+        rule fired and counted under `unattributed` otherwise.
+
+        `neverDecided` names rules of the version in `rulesOf`: the one
+        asked for with `version`, or the latest published. Without
+        `version` the decisions of every version are counted, so a rule
+        that was added lately has had less time to decide; `versions`
+        says how many decisions each version made.
+
+        This is a report. It changes no policy, draft, test case or
+        deployment: a person reads it and changes the policy the way every
+        change is made.
+      parameters:
+        - { name: environment, in: query, schema: { type: string }, description: Only decisions made in this environment. }
+        - { name: version, in: query, schema: { type: integer, minimum: 1 }, description: 'Only decisions of this version, and list the rules of this version.' }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: Only decisions made at or after this time. }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: Only decisions made before this time. }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Analytics' }
+              examples:
+                week:
+                  value:
+                    policy: agent-tool-guardrail
+                    environment: prod
+                    from: '2026-12-04T00:00:00Z'
+                    rulesOf: 4
+                    decisions: 1200
+                    truncated: false
+                    oldest: '2026-12-04T00:00:12Z'
+                    newest: '2026-12-11T09:58:40Z'
+                    statuses: { FIRED: 1200 }
+                    versions: [{ version: 4, decisions: 900 }, { version: 3, decisions: 300 }]
+                    byRules: 180
+                    byDefault: 1020
+                    byOnIndeterminate: 0
+                    unanswered: 0
+                    unattributed: 0
+                    rules:
+                      - { rule: block-external-email, inVersion: true, evaluated: 1200, fired: 170, decided: 170, overruled: 0, indeterminate: 0, overridden: 12 }
+                      - { rule: redact-large-transfers, inVersion: true, evaluated: 1030, fired: 10, decided: 10, overruled: 0, indeterminate: 0, overridden: 0 }
+                      - { rule: block-wire, inVersion: true, evaluated: 1030, fired: 0, decided: 0, overruled: 0, indeterminate: 0, overridden: 0 }
+                    neverDecided: [block-wire]
+                    shadow:
+                      decisions: 400
+                      differs: 9
+                      versions: [{ version: 5, decisions: 400, differs: 9 }]
+                      transitions: [{ from: DENY, to: ALLOW, count: 9 }]
+                    overrides:
+                      count: 12
+                      recent:
+                        - decision: 9f2c1a7b3d4e5f60-17
+                          policy: agent-tool-guardrail
+                          version: 4
+                          environment: prod
+                          decisionTime: '2026-12-11T09:32:00.120Z'
+                          recorded: { status: FIRED, outcome: DENY, reason: External email is not allowed }
+                          decidedBy: [block-external-email]
+                          outcome: ALLOW
+                          reason: The partner is under contract
+                          actor: dana@example.org
+                          time: '2026-12-11T09:40:00Z'
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No such policy or version (`NOT_FOUND`), or the decision store is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
   /v1/policies/{id}/rollback:
     parameters:
       - $ref: '#/components/parameters/PolicyId'
@@ -1798,6 +1889,61 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/decisions/{decision}/override:
+    parameters:
+      - name: decision
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$' }
+    put:
+      tags: [operations]
+      operationId: putOverride
+      x-permission: audit
+      summary: Record that a person decided otherwise than a stored decision says
+      description: |
+        The record of an override (FR-5.6, ADR-040): a note on a stored
+        decision that says a person decided otherwise, why, and what they
+        decided when that is known. There is one per decision; recording it
+        again replaces it. It is removed with the decision when the
+        retention ends, is written to the audit log, and is counted in the
+        analytics of the policy under the rules that decided.
+
+        It changes no policy and no answer: the caller got what the policy
+        said. The record of a shadow version cannot be overridden, since no
+        caller received it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OverrideInput' }
+            examples:
+              allowed: { value: { outcome: ALLOW, reason: The partner is under contract } }
+      responses:
+        '200':
+          description: The record as stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Override' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The decision is the record of a shadow version (`CONFLICT`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [operations]
+      operationId: deleteOverride
+      x-permission: audit
+      summary: Take back the record of an override
+      responses:
+        '204': { description: The record is removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 components:
   securitySchemes:
     token:
@@ -2149,6 +2295,100 @@ components:
         latencyMicros: { type: integer, minimum: 0 }
         receivedAt: { type: string, format: date-time }
         record: { type: object, description: 'The record as the runtime sent it, with `input`, `output` and its trace.' }
+        override: { $ref: '#/components/schemas/Override' }
+    OverrideInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        outcome: { description: What the person decided instead, when that is known. At most 16 KiB. }
+        reason: { type: string, minLength: 1, maxLength: 2000, description: Why the person decided otherwise. }
+        person: { type: string, maxLength: 200, description: 'Who overrode, when somebody else records it for them.' }
+    Override:
+      type: object
+      additionalProperties: false
+      required: [decision, policy, version, environment, decisionTime, recorded, decidedBy, reason, actor, time]
+      properties:
+        decision: { type: string, description: The id of the stored decision. }
+        policy: { type: string }
+        version: { type: integer, minimum: 0 }
+        environment: { type: string }
+        decisionTime: { type: string, format: date-time }
+        recorded: { $ref: '#/components/schemas/ReplayAnswer', description: What the policy answered. }
+        decidedBy: { type: array, items: { type: string }, description: 'The rules that answer came from, when the record says so.' }
+        outcome: { description: What the person decided instead. }
+        reason: { type: string }
+        person: { type: string }
+        actor: { type: string, description: Who recorded the override. }
+        time: { type: string, format: date-time }
+    ReplayTransition:
+      type: object
+      additionalProperties: false
+      required: [from, to, count]
+      properties:
+        from: { type: string, description: 'An answer as text: the outcome, or the status when there is none.' }
+        to: { type: string }
+        count: { type: integer, minimum: 1 }
+    VersionCount:
+      type: object
+      additionalProperties: false
+      required: [version, decisions]
+      properties:
+        version: { type: integer, minimum: 0 }
+        decisions: { type: integer, minimum: 0 }
+        differs: { type: integer, minimum: 0, description: 'For a shadow version: how many of its decisions are not what the caller got.' }
+    RuleStats:
+      type: object
+      additionalProperties: false
+      required: [rule, inVersion, evaluated, fired, decided, overruled, indeterminate, overridden]
+      properties:
+        rule: { type: string, description: 'The id of a rule, a table row, a reference or an evaluator leaf of the policy.' }
+        inVersion: { type: boolean, description: 'A rule of the version in `rulesOf`. False for a rule that only other versions have.' }
+        evaluated: { type: integer, minimum: 0, description: Decisions in which the rule was reached. }
+        fired: { type: integer, minimum: 0, description: Decisions in which its condition held. }
+        decided: { type: integer, minimum: 0, description: 'Decisions whose answer came from this rule, alone or put together with other rules.' }
+        overruled: { type: integer, minimum: 0, description: Decisions in which the rule fired and other rules gave the answer. }
+        indeterminate: { type: integer, minimum: 0, description: Decisions in which the rule could not be evaluated. }
+        overridden: { type: integer, minimum: 0, description: Decisions this rule decided that a person overrode. }
+    Analytics:
+      type: object
+      additionalProperties: false
+      required: [policy, rulesOf, decisions, truncated, statuses, versions, byRules, byDefault, byOnIndeterminate, unanswered, unattributed, rules, neverDecided, shadow, overrides]
+      properties:
+        policy: { type: string }
+        environment: { type: string }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        rulesOf: { type: integer, minimum: 0, description: 'The version whose rules are listed; 0 when the policy has no version.' }
+        decisions: { type: integer, minimum: 0, description: 'The answers callers got: `byRules` + `byDefault` + `byOnIndeterminate` + `unanswered`. Shadow records are counted under `shadow` only.' }
+        truncated: { type: boolean, description: More decisions matched than one report reads; the newest were read. }
+        oldest: { type: string, format: date-time }
+        newest: { type: string, format: date-time }
+        statuses: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        versions: { type: array, items: { $ref: '#/components/schemas/VersionCount' } }
+        byRules: { type: integer, minimum: 0, description: Decisions a rule answered. }
+        byDefault: { type: integer, minimum: 0, description: Decisions the default answered. }
+        byOnIndeterminate: { type: integer, minimum: 0, description: Decisions onIndeterminate answered. }
+        unanswered: { type: integer, minimum: 0, description: 'Decisions with status NOT_APPLICABLE, INDETERMINATE or ESCALATE.' }
+        unattributed: { type: integer, minimum: 0, description: Decisions the rules answered whose record does not say which rule did. }
+        rules: { type: array, items: { $ref: '#/components/schemas/RuleStats' }, description: 'The rules of `rulesOf` in the order of the policy, then other rules the decisions name.' }
+        neverDecided: { type: array, items: { type: string }, description: 'The rules of `rulesOf` that decided nothing in these decisions.' }
+        shadow:
+          type: object
+          additionalProperties: false
+          required: [decisions, differs, versions, transitions]
+          properties:
+            decisions: { type: integer, minimum: 0 }
+            differs: { type: integer, minimum: 0 }
+            versions: { type: array, items: { $ref: '#/components/schemas/VersionCount' } }
+            transitions: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ReplayTransition' }, description: 'The disagreements, from what the caller got to what the shadow version said, the most frequent first.' }
+        overrides:
+          type: object
+          additionalProperties: false
+          required: [count, recent]
+          properties:
+            count: { type: integer, minimum: 0 }
+            recent: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Override' }, description: The overrides of the newest decisions. }
     ReplayAnswer:
       type: object
       additionalProperties: false

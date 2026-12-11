@@ -144,6 +144,14 @@ type Store interface {
 	// PurgeDecisions removes the records of decisions made before the
 	// given time and returns how many.
 	PurgeDecisions(ctx context.Context, before time.Time) (int, error)
+	// Overrides (FR-5.6): the record that a person decided otherwise than
+	// a stored decision says. One per decision; PutOverride replaces.
+	// PurgeDecisions removes the overrides of the decisions it removes.
+	PutOverride(ctx context.Context, o Override) error
+	DeleteOverride(ctx context.Context, decision string) (bool, error)
+	Override(ctx context.Context, decision string) (*Override, error) // nil when there is none
+	// Overrides returns matching overrides, of the newest decisions first.
+	Overrides(ctx context.Context, f OverrideFilter) ([]Override, error)
 	Close() error
 }
 
@@ -251,6 +259,7 @@ type MemoryStore struct {
 	decisionMu sync.RWMutex
 	decisions  []StoredDecision // sorted oldest first
 	decisionID map[string]bool
+	overrides  map[string]Override // by decision id
 }
 
 // newer orders decisions for listing: by time, then by id.
@@ -340,7 +349,60 @@ func (m *MemoryStore) PurgeDecisions(_ context.Context, before time.Time) (int, 
 		n++
 	}
 	m.decisions = slices.Clone(m.decisions[n:])
+	for id, o := range m.overrides {
+		if o.DecisionTime.Before(before) {
+			delete(m.overrides, id)
+		}
+	}
 	return n, nil
+}
+
+func (m *MemoryStore) PutOverride(_ context.Context, o Override) error {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	if m.overrides == nil {
+		m.overrides = map[string]Override{}
+	}
+	m.overrides[o.Decision] = o
+	return nil
+}
+
+func (m *MemoryStore) DeleteOverride(_ context.Context, decision string) (bool, error) {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	_, had := m.overrides[decision]
+	delete(m.overrides, decision)
+	return had, nil
+}
+
+func (m *MemoryStore) Override(_ context.Context, decision string) (*Override, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	if o, ok := m.overrides[decision]; ok {
+		return &o, nil
+	}
+	return nil, nil
+}
+
+func (m *MemoryStore) Overrides(_ context.Context, f OverrideFilter) ([]Override, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	out := []Override{}
+	for _, o := range m.overrides {
+		if f.matches(&o) {
+			out = append(out, o)
+		}
+	}
+	slices.SortFunc(out, func(a, b Override) int {
+		if c := b.DecisionTime.Compare(a.DecisionTime); c != 0 {
+			return c
+		}
+		return strings.Compare(b.Decision, a.Decision)
+	})
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
 }
 
 func (m *MemoryStore) ReportRuntime(_ context.Context, r RuntimeStatus) error {

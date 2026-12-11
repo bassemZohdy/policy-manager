@@ -54,10 +54,24 @@ export interface DecisionSummary {
   mode?: string; shadow: boolean; differs: boolean; interface?: string; caller?: string; latencyMicros: number;
 }
 export interface DecisionRecord {
-  input?: Record<string, unknown>; output: Output; bundle?: string;
+  input?: Record<string, unknown>; output: Output; bundle?: string; decidedBy?: string[];
   answered?: { version: number; status: string; outcome?: unknown; differs: boolean };
 }
-export interface StoredDecision extends DecisionSummary { receivedAt: string; record: DecisionRecord }
+export interface Override {
+  decision: string; policy: string; version: number; environment: string; decisionTime: string; recorded: ReplayAnswer; decidedBy: string[];
+  outcome?: unknown; reason: string; person?: string; actor: string; time: string;
+}
+export interface StoredDecision extends DecisionSummary { receivedAt: string; record: DecisionRecord; override?: Override }
+export interface RuleStats { rule: string; inVersion: boolean; evaluated: number; fired: number; decided: number; overruled: number; indeterminate: number; overridden: number }
+export interface VersionCount { version: number; decisions: number; differs?: number }
+export interface Analytics {
+  policy: string; rulesOf: number; decisions: number; truncated: boolean; oldest?: string; newest?: string;
+  statuses: Record<string, number>; versions: VersionCount[];
+  byRules: number; byDefault: number; byOnIndeterminate: number; unanswered: number; unattributed: number;
+  rules: RuleStats[]; neverDecided: string[];
+  shadow: { decisions: number; differs: number; versions: VersionCount[]; transitions: { from: string; to: string; count: number }[] };
+  overrides: { count: number; recent: Override[] };
+}
 export interface DecisionFilter { policy?: string; status?: string; outcome?: string; shadow?: boolean; differs?: boolean; from?: string; to?: string; before?: string; limit?: number }
 export interface ReplayAnswer { version?: number; status: string; outcome?: unknown; reason?: string }
 export interface ReplayReport {
@@ -179,6 +193,14 @@ export const api = {
     return call<{ decisions: DecisionSummary[]; enabled: boolean; retentionSeconds: number }>('GET', `/v1/decisions?${params}`);
   },
   getDecision: (id: string) => call<StoredDecision>('GET', `/v1/decisions/${encodeURIComponent(id)}`),
+  putOverride: (decision: string, body: { reason: string; outcome?: unknown }) => call<Override>('PUT', `/v1/decisions/${encodeURIComponent(decision)}/override`, body),
+  deleteOverride: (decision: string) => call<void>('DELETE', `/v1/decisions/${encodeURIComponent(decision)}/override`),
+  analytics: (id: string, f: { version?: number; from?: string }) => {
+    const params = new URLSearchParams();
+    if (f.version) params.set('version', String(f.version));
+    if (f.from) params.set('from', f.from);
+    return call<Analytics>('GET', `/v1/policies/${id}/analytics?${params}`);
+  },
   replay: (id: string, target: { version: number } | { document: Doc }) => call<ReplayReport>('POST', `/v1/policies/${id}/replay`, target),
   listRuntimes: () => call<{ runtimes: Runtime[] }>('GET', '/v1/runtimes').then(r => r.runtimes),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),

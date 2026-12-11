@@ -1123,6 +1123,66 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		}
 		return 200, d, nil
 	})
+	// Feedback analytics (FR-5.6, ADR-040). An override is a note on a
+	// stored decision; whoever may read the decision may write the note.
+	// None of these writes a policy.
+	api("PUT /v1/decisions/{decision}/override", PermAudit, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		d, e := s.GetDecision(r.Context(), r.PathValue("decision"))
+		if e != nil {
+			return 0, nil, e
+		}
+		if e := decisionsOf(r, d.Policy); e != nil {
+			return 0, nil, e
+		}
+		var in OverrideInput
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		out, e := s.PutOverride(r.Context(), d.ID, in)
+		return 200, out, e
+	})
+	api("DELETE /v1/decisions/{decision}/override", PermAudit, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		d, e := s.GetDecision(r.Context(), r.PathValue("decision"))
+		if e != nil {
+			return 0, nil, e
+		}
+		if e := decisionsOf(r, d.Policy); e != nil {
+			return 0, nil, e
+		}
+		if e := s.DeleteOverride(r.Context(), d.ID); e != nil {
+			return 0, nil, e
+		}
+		return 204, nil, nil
+	})
+	api("GET /v1/policies/{id}/analytics", PermAudit, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		q := r.URL.Query()
+		req := AnalyticsRequest{Environment: q.Get("environment")}
+		if v := q.Get("version"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 {
+				return 0, nil, errf(CodeMalformed, "'version' must be a positive integer")
+			}
+			req.Version = n
+		}
+		for name, at := range map[string]*time.Time{"from": &req.From, "to": &req.To} {
+			if v := q.Get(name); v != "" {
+				t, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					return 0, nil, errf(CodeMalformed, "'%s' must be a time in RFC 3339 form, for example 2026-12-11T08:00:00Z", name)
+				}
+				*at = t
+			}
+		}
+		if e := decisionsOf(r, id); e != nil {
+			return 0, nil, e
+		}
+		out, e := s.Analyze(r.Context(), id, req)
+		return 200, out, e
+	})
 
 	var files http.Handler
 	if o.UI && o.UIFiles != nil {

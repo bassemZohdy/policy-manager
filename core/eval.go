@@ -25,6 +25,8 @@ type result struct {
 	reason      string
 	obligations []map[string]any
 	scores      map[string]float64 // of a classifier leaf
+	// by: for FIRED, the ids of the rules the outcome comes from.
+	by []string
 	// for INDETERMINATE
 	cause   string
 	rule    string
@@ -70,6 +72,7 @@ func (p *Policy) EvaluateContext(ctx context.Context, input map[string]any) Outp
 	switch res.status {
 	case Fired:
 		out.Status, out.Outcome, out.Reason = Fired, res.outcome, res.reason
+		out.DecidedBy = res.by
 		if res.obligations != nil {
 			out.Obligations = res.obligations
 		}
@@ -178,6 +181,9 @@ func evalReference(n *node, in evalInput, trace *[]TraceNode) result {
 	if res.status == Indeterminate {
 		tn.Error = res.message
 	}
+	if res.status == Fired {
+		res.by = []string{n.id}
+	}
 	*trace = append(*trace, tn)
 	return res
 }
@@ -193,6 +199,9 @@ func (p *Policy) evalLeaf(n *node, in evalInput, trace *[]TraceNode) result {
 	res := p.askLeaf(n, in)
 	tn := TraceNode{Rule: n.id, Status: res.status, Error: res.message, Evaluator: l.name, EvaluatorType: l.typ, Scores: res.scores}
 	*trace = append(*trace, tn)
+	if res.status == Fired {
+		res.by = []string{n.id}
+	}
 	return res
 }
 
@@ -348,6 +357,9 @@ func (p *Policy) eval(n *node, in evalInput, trace *[]TraceNode, root bool) resu
 	if !n.set {
 		res := p.evalRule(n, in)
 		*trace = append(*trace, TraceNode{Rule: n.id, Status: res.status, Error: res.message})
+		if res.status == Fired {
+			res.by = []string{n.id}
+		}
 		return res
 	}
 	switch n.hitPolicy {
@@ -490,6 +502,7 @@ func (p *Policy) sum(n *node, fired []result) result {
 			reasons = append(reasons, f.reason)
 		}
 		out.obligations = append(out.obligations, f.obligations...)
+		out.by = append(out.by, f.by...)
 	}
 	invalid := func(format string, a ...any) result {
 		return result{status: Indeterminate, cause: CauseInvalidOutcome, rule: n.id, message: fmt.Sprintf(format, a...)}
@@ -552,6 +565,7 @@ func (p *Policy) tableAll(n *node, in evalInput, trace *[]TraceNode) result {
 			reasons = append(reasons, f.reason)
 		}
 		out.obligations = append(out.obligations, f.obligations...)
+		out.by = append(out.by, f.by...)
 	}
 	if msg := p.outcome.check(list); msg != "" {
 		return result{status: Indeterminate, cause: CauseInvalidOutcome, rule: n.id, message: "the collected list does not conform to the outcome type: " + msg}

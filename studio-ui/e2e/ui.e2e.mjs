@@ -354,6 +354,18 @@ try {
   await page.getByLabel('From').fill('2020-01-01T00:00');
   await apply.click();
   await page.getByText('2 decisions.').waitFor();
+  // An override (FR-5.6): a person decided otherwise than tool-access did.
+  await page.getByRole('button', { name: /Trace of the decision of tool-access/ }).click();
+  await decision.getByText(/The answer came from rule/).waitFor();
+  await decision.getByRole('button', { name: 'Record an override' }).click();
+  await decision.getByRole('button', { name: 'Save the record' }).click();
+  await decision.getByText('Say why the person decided otherwise.').waitFor();
+  await decision.getByLabel('What the person decided (optional)').fill('ALLOW');
+  await decision.getByLabel('Why').fill('Approved by the team lead');
+  await decision.getByRole('button', { name: 'Save the record' }).click();
+  await decision.getByText('A person decided otherwise').waitFor();
+  await decision.getByText('Approved by the team lead').waitFor();
+  await shot('17-override');
 
   // What if (FR-5.5): the recorded decisions of tool-access replayed
   // against its shadow version, which denies the search the runtime allowed.
@@ -376,13 +388,32 @@ try {
   await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
   await page.getByText('1 of 2 answers would change.').waitFor();
 
+  // Feedback analytics (FR-5.6): what the rules of tool-access did, where
+  // its shadow version disagreed, and the override. The policy stays as
+  // it is.
+  const versionsBefore = await (await fetch(`${base}/v1/policies/tool-access/versions`, { headers: { Authorization: `Bearer ${token}` } })).text();
+  await page.getByRole('tab', { name: 'Analytics' }).click();
+  await page.getByText('2 decisions', { exact: true }).waitFor();
+  const ruleRows = page.locator('table.analytics tbody tr');
+  assert.ok(await ruleRows.count() >= 2, 'the rules of the policy are listed');
+  assert.equal(await ruleRows.filter({ hasText: '50% of the decisions' }).count(), 2, 'each of the two decisions was decided by one rule');
+  await page.getByText('Version 3 said something else than the caller got in 1 of 2 decisions.').waitFor();
+  await page.getByRole('list', { name: 'Disagreements by answer' }).getByText('ALLOW').waitFor();
+  const overridden = page.getByRole('row', { name: /Approved by the team lead/ });
+  await overridden.getByText('"ALLOW"').waitFor();
+  await overridden.getByText('"DENY"').waitFor();
+  await shot('18-analytics');
+  await page.getByLabel('Decisions of').selectOption({ label: 'Version 1' });
+  await page.getByText('No decision of this policy is recorded for this period.').waitFor();
+  assert.equal(await (await fetch(`${base}/v1/policies/tool-access/versions`, { headers: { Authorization: `Bearer ${token}` } })).text(), versionsBefore, 'analytics changed the policy');
+
   // Back to the policies.
   await page.getByRole('link', { name: /Policy Manager/ }).click();
   await page.getByRole('link', { name: /email-guardrail/ }).waitFor();
   await page.getByRole('link', { name: /tool-access/ }).waitFor();
 
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, the fleet view showed the runtimes, and the decisions of a runtime were found by policy, outcome and time with the trace of one and replayed against a shadow version');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, the fleet view showed the runtimes, and the decisions of a runtime were found by policy, outcome and time with the trace of one replayed against a shadow version, and an override was recorded and shown in the analytics of the policy');
 } catch (e) {
   failed = true;
   console.error(e);

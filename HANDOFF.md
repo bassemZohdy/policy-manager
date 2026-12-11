@@ -447,3 +447,16 @@ kube-apiserver and etcd when `PM_TEST_KUBE_APISERVER` and
 `PM_TEST_ETCD` name them (CI job `kubernetes`; etcd is built from
 `operator/testdata/etcd`, a module of its own). The operator has never
 run as a pod.
+
+FEAT-008.6 is done (ADR-040, D36, Proposed): feedback analytics
+(`studio-api/analytics.go`, guide `docs/analytics.md`). The evaluator
+names the rules an outcome comes from in `core.Output.DecidedBy`, which
+is not serialised with the output; Verdict writes it on the decision
+record as `decidedBy`. `GET /v1/policies/{id}/analytics` counts from
+the stored records; `PUT` and `DELETE /v1/decisions/{decision}/override`
+keep the note that a person decided otherwise (store methods
+`PutOverride`, `Override`, `Overrides`, `DeleteOverride`; PostgreSQL
+table `pm_overrides`, removed with the decisions by `PurgeDecisions`).
+The UI has an Analytics tab on a policy and an override form on a
+decision. Records of runtimes before this change have no `decidedBy`
+and are attributed only when one rule fired.

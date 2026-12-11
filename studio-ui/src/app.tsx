@@ -3,7 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, can, canAnywhere, isReview, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, TraceNode, DecisionFilter, DecisionSummary, ReplayAnswer, ReplayReport, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, TraceNode, DecisionFilter, DecisionSummary, Analytics, Override, ReplayAnswer, ReplayReport, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, SelectField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -690,8 +690,8 @@ function History({ id, refresh, draftRevision, restored, reviewed, environments 
 
 // ---- editor ----------------------------------------------------------
 
-type Tab = 'form' | 'raw' | 'test' | 'history';
-const TABS: { id: Tab; label: string }[] = [{ id: 'form', label: 'Edit' }, { id: 'raw', label: 'Raw JSON' }, { id: 'test', label: 'Test' }, { id: 'history', label: 'History' }];
+type Tab = 'form' | 'raw' | 'test' | 'history' | 'analytics';
+const TABS: { id: Tab; label: string }[] = [{ id: 'form', label: 'Edit' }, { id: 'raw', label: 'Raw JSON' }, { id: 'test', label: 'Test' }, { id: 'history', label: 'History' }, { id: 'analytics', label: 'Analytics' }];
 
 function Editor(props: { id: string; go: (to: string) => void; changed: () => void; environments: Environment[] }) {
   const { id } = props;
@@ -811,7 +811,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
         {validation === null ? 'Checking…' : errors ? `${errors} ${errors === 1 ? 'error' : 'errors'} to fix before publishing` : (warnings.length ? `Valid, with ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'} to review before publishing` : 'Valid')}
       </p>
       <div class="tabs" role="tablist" aria-label="Policy views">
-        {TABS.map(t => (
+        {TABS.filter(t => t.id !== 'analytics' || can('audit')).map(t => (
           <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls="tabpanel" class={tab === t.id ? 'tab selected' : 'tab'} onClick={() => setTab(t.id)}>{t.label}</button>
         ))}
       </div>
@@ -842,6 +842,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
         )}
         {tab === 'test' && <TestConsole id={id} doc={doc} />}
         {tab === 'test' && can('audit') && <WhatIf id={id} doc={doc} />}
+        {tab === 'analytics' && can('audit') && <AnalyticsView id={id} go={props.go} />}
         {tab === 'history' && <History id={id} refresh={history} environments={props.environments} draftRevision={stored ? draft.revision : undefined}
           reviewed={() => { load(); props.changed(); }}
           restored={v => { load().then(() => { props.changed(); setTab('form'); setNotice(`Version ${v} is now the draft. Publish it to go back to it; the saved test cases run first.`); }); }} />}
@@ -866,6 +867,206 @@ function ago(iso: string, now: number): string {
   if (s < 5400) return `${Math.round(s / 60)} minutes ago`;
   if (s < 129600) return `${Math.round(s / 3600)} hours ago`;
   return when(iso);
+}
+
+// AnalyticsView is the feedback analytics of a policy (FR-5.6): what its
+// rules did in the decisions the runtimes recorded, where a shadow version
+// disagreed, and what people overrode. It is a report: nothing here
+// changes the policy.
+const PERIODS: { id: string; label: string; hours: number }[] = [
+  { id: 'all', label: 'All stored decisions', hours: 0 }, { id: 'day', label: 'The last 24 hours', hours: 24 },
+  { id: 'week', label: 'The last 7 days', hours: 168 }, { id: 'month', label: 'The last 30 days', hours: 720 },
+];
+function AnalyticsView({ id, go }: { id: string; go: (to: string) => void }) {
+  const [versions, setVersions] = useState<VersionSummary[]>([]);
+  const [version, setVersion] = useState('');
+  const [period, setPeriod] = useState('all');
+  const [report, setReport] = useState<Analytics | null>(null);
+  const [error, setError] = useState('');
+  const [off, setOff] = useState(false);
+  useEffect(() => { api.listVersions(id).then(setVersions).catch(() => setVersions([])); }, [id]);
+  useEffect(() => {
+    let live = true;
+    setError('');
+    const hours = PERIODS.find(p => p.id === period)?.hours ?? 0;
+    api.analytics(id, { version: version ? Number(version) : undefined, from: hours ? new Date(Date.now() - hours * 3600e3).toISOString() : undefined })
+      .then(r => { if (live) { setReport(r); setOff(false); } })
+      .catch(e => { if (!live) return; setReport(null); if (e instanceof ApiError && e.code === 'ENDPOINT_DISABLED') setOff(true); else setError(message(e)); });
+    return () => { live = false; };
+  }, [id, version, period]);
+  const n = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+  const share = (count: number) => (report && report.decisions > 0 ? `${Math.round((count / report.decisions) * 100)}%` : '');
+  return (
+    <section class="card">
+      <h3>What the rules did</h3>
+      <p class="section-note">Counted from the decisions the runtimes recorded. This is a report: it changes nothing. To act on it, edit the policy and publish it as any other change.</p>
+      {off ? (
+        <p class="empty" role="status">Studio does not keep decisions. To see analytics, set <code>studio.decisions.enabled</code> on Studio and <code>verdict.decisionLog.ship.enabled</code> on the runtimes.</p>
+      ) : (
+        <>
+          <div class="row end">
+            <div class="field">
+              <label for="analytics-period">Period</label>
+              <select id="analytics-period" value={period} onChange={e => setPeriod((e.target as HTMLSelectElement).value)}>
+                {PERIODS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+              </select>
+            </div>
+            <div class="field">
+              <label for="analytics-version">Decisions of</label>
+              <select id="analytics-version" value={version} onChange={e => setVersion((e.target as HTMLSelectElement).value)}>
+                <option value="">Every version</option>
+                {versions.map(v => <option key={v.version} value={String(v.version)}>Version {v.version}{v.mode !== 'enforce' ? ` (${v.mode})` : ''}</option>)}
+              </select>
+            </div>
+          </div>
+          {error && <p class="field-error" role="alert">{error}</p>}
+          {report && (
+            <div aria-live="polite">
+              {report.decisions === 0 ? (
+                <p class="empty" role="status">No decision of this policy is recorded for this period.</p>
+              ) : (
+                <>
+                  <p role="status">
+                    <strong>{n(report.decisions, 'decision', 'decisions')}</strong> between {exactTime(report.oldest!)} and {exactTime(report.newest!)}:{' '}
+                    {[
+                      `${report.byRules} answered by a rule`,
+                      report.byDefault > 0 ? `${report.byDefault} by the default` : '',
+                      report.byOnIndeterminate > 0 ? `${report.byOnIndeterminate} by the answer for rules that cannot be evaluated` : '',
+                      report.unanswered > 0 ? `${report.unanswered} without an answer` : '',
+                    ].filter(Boolean).join(', ')}.
+                  </p>
+                  {report.truncated && <p class="section-note">More decisions are recorded than one report reads; these are the newest.</p>}
+                  {report.versions.length > 1 && <p class="section-note">{report.versions.map(v => `Version ${v.version} made ${v.decisions}`).join(', ')}. A rule that was added in a later version has had less time to decide.</p>}
+                  {report.unattributed > 0 && <p class="section-note">{n(report.unattributed, 'decision was', 'decisions were')} recorded by a runtime that does not say which rule gave the answer when several fired. They are not counted for any rule.</p>}
+                </>
+              )}
+              {report.rules.length > 0 && (
+                <div class="scroll-x">
+                  <table class="fleet analytics">
+                    <caption>Rules of version {report.rulesOf}, in the order of the policy</caption>
+                    <thead><tr><th scope="col">Rule</th><th scope="col">Decided</th><th scope="col">Fired</th><th scope="col">Overruled</th><th scope="col">Could not be evaluated</th><th scope="col">Overridden by a person</th></tr></thead>
+                    <tbody>
+                      {report.rules.map(r => (
+                        <tr key={r.rule}>
+                          <th scope="row"><code>{r.rule}</code>{!r.inVersion && <span class="sub">not in version {report.rulesOf}</span>}{r.inVersion && r.decided === 0 && <span class="sub">never decided</span>}</th>
+                          <td>{r.decided}{r.decided > 0 && <span class="sub">{share(r.decided)} of the decisions</span>}</td>
+                          <td>{r.fired}</td>
+                          <td>{r.overruled}</td>
+                          <td>{r.indeterminate}</td>
+                          <td>{r.overridden}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {report.decisions > 0 && report.neverDecided.length > 0 && (
+                <p class="aside">{n(report.neverDecided.length, 'rule', 'rules')} never decided in these decisions: {report.neverDecided.map((r, i) => <>{i > 0 && ', '}<code>{r}</code></>)}. A rule that never decides may be unreachable, superseded by a rule before it, or waiting for a case that has not come up.</p>
+              )}
+              <h3>Shadow versions</h3>
+              {report.shadow.decisions === 0 ? <p class="empty">No shadow version of this policy recorded a decision in this period.</p> : (
+                <>
+                  <p>{report.shadow.versions.map(v => `Version ${v.version} said something else than the caller got in ${v.differs ?? 0} of ${n(v.decisions, 'decision', 'decisions')}`).join('. ')}.</p>
+                  {report.shadow.transitions.length > 0 && (
+                    <ul class="transitions" aria-label="Disagreements by answer">
+                      {report.shadow.transitions.map(t => <li key={`${t.from}>${t.to}`}><strong>{t.count}</strong> answered <code>{t.from}</code>, the shadow version said <code>{t.to}</code></li>)}
+                    </ul>
+                  )}
+                </>
+              )}
+              <h3>Overridden by a person</h3>
+              {report.overrides.count === 0 ? <p class="empty">No decision of this period is recorded as overridden. An override is recorded on a decision, on the Decisions page.</p> : (
+                <div class="scroll-x">
+                  <table class="fleet">
+                    <caption>{report.overrides.count > report.overrides.recent.length ? `The newest ${report.overrides.recent.length} of ${report.overrides.count} overridden decisions` : `${n(report.overrides.count, 'overridden decision', 'overridden decisions')}, newest first`}</caption>
+                    <thead><tr><th scope="col">Decided</th><th scope="col">The policy said</th><th scope="col">Decided by</th><th scope="col">The person decided</th><th scope="col">Why</th></tr></thead>
+                    <tbody>
+                      {report.overrides.recent.map(o => (
+                        <tr key={o.decision}>
+                          <td>{exactTime(o.decisionTime)}<span class="sub">version {o.version}, {o.environment}</span></td>
+                          <td><span class={`status ${o.recorded.status.toLowerCase()}`}>{o.recorded.status}</span> {o.recorded.outcome !== undefined && <code class="outcome">{JSON.stringify(o.recorded.outcome)}</code>}</td>
+                          <td>{o.decidedBy.length > 0 ? o.decidedBy.map((r, i) => <>{i > 0 && ', '}<code>{r}</code></>) : <span class="sub">no rule</span>}</td>
+                          <td>{o.outcome !== undefined ? <code class="outcome">{JSON.stringify(o.outcome)}</code> : <span class="sub">not recorded</span>}</td>
+                          <td>{o.reason}<span class="sub">recorded by {o.actor}{o.person ? ` for ${o.person}` : ''}, {exactTime(o.time)}</span></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <p class="section-note"><a href="/decisions" onClick={e => { e.preventDefault(); go('/decisions'); }}>Open the decisions</a> to read single decisions or to record an override.</p>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+// OverrideForm shows and records that a person decided otherwise than a
+// stored decision says (FR-5.6). It changes neither the decision nor the
+// policy.
+function OverrideForm({ decision, changed }: { decision: StoredDecision; changed: (o: Override | undefined) => void }) {
+  const current = decision.override;
+  const [editing, setEditing] = useState(false);
+  const [outcome, setOutcome] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setEditing(false); setError(''); setOutcome(current?.outcome !== undefined ? JSON.stringify(current.outcome) : ''); setReason(current?.reason ?? ''); }, [decision.id, current]);
+  const save = async (e: Event) => {
+    e.preventDefault();
+    if (!reason.trim()) { setError('Say why the person decided otherwise.'); return; }
+    let value: unknown;
+    const text = outcome.trim();
+    // An outcome is JSON; a bare word such as ALLOW is taken as text.
+    if (text) { try { value = JSON.parse(text); } catch { value = text; } }
+    setBusy(true); setError('');
+    try { changed(await api.putOverride(decision.id, value === undefined ? { reason } : { reason, outcome: value })); } catch (err) { setError(message(err)); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    setBusy(true); setError('');
+    try { await api.deleteOverride(decision.id); changed(undefined); } catch (err) { setError(message(err)); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <h3>Overridden by a person</h3>
+      {current && !editing ? (
+        <>
+          <p class="aside">
+            A person decided otherwise{current.outcome !== undefined ? <>: <code class="outcome">{JSON.stringify(current.outcome)}</code></> : ''}. {current.reason}
+            <span class="sub">Recorded by {current.actor}{current.person ? ` for ${current.person}` : ''}, {exactTime(current.time)}</span>
+          </p>
+          <div class="row">
+            <button type="button" class="quiet" onClick={() => setEditing(true)} disabled={busy}>Change the record</button>
+            <button type="button" class="quiet" onClick={remove} disabled={busy}>Remove the record</button>
+          </div>
+        </>
+      ) : !editing ? (
+        <>
+          <p class="section-note">If a person decided otherwise than the policy did, record it here. The record is counted in the analytics of the policy; it changes neither this decision nor the policy.</p>
+          <button type="button" onClick={() => setEditing(true)}>Record an override</button>
+        </>
+      ) : (
+        <form onSubmit={save} novalidate>
+          <div class="field">
+            <label for="override-outcome">What the person decided (optional)</label>
+            <input id="override-outcome" type="text" value={outcome} onInput={e => setOutcome((e.target as HTMLInputElement).value)} />
+            <span class="hint">An outcome of the policy, such as ALLOW, or any JSON value.</span>
+          </div>
+          <div class="field">
+            <label for="override-reason">Why</label>
+            <textarea id="override-reason" rows={3} maxLength={2000} required value={reason} onInput={e => setReason((e.target as HTMLTextAreaElement).value)} />
+          </div>
+          <div class="row">
+            <button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save the record'}</button>
+            <button type="button" class="quiet" onClick={() => setEditing(false)} disabled={busy}>Cancel</button>
+          </div>
+        </form>
+      )}
+      {error && <p class="field-error" role="alert">{error}</p>}
+    </>
+  );
 }
 
 // ---- decisions (FR-2.16) ---------------------------------------------------
@@ -1044,6 +1245,8 @@ function Decisions({ go }: { go: (to: string) => void }) {
               {record.input ? <pre>{JSON.stringify(record.input, null, 2)}</pre> : <p class="empty">The runtime does not record inputs (<code>verdict.decisionLog.includeInput</code>).</p>}
               <h3>Output</h3>
               <OutputView output={record.output} />
+              {record.decidedBy && record.decidedBy.length > 0 && <p class="section-note">The answer came from {record.decidedBy.length === 1 ? 'rule' : 'rules'} {record.decidedBy.map((r, i) => <>{i > 0 && ', '}<code>{r}</code></>)}.</p>}
+              {!open.shadow && <OverrideForm decision={open} changed={o => setOpen({ ...open, override: o })} />}
             </section>
           )}
         </>

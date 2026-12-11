@@ -51,6 +51,9 @@ type StoredDecision struct {
 	DecisionSummary
 	ReceivedAt time.Time       `json:"receivedAt"`
 	Record     json.RawMessage `json:"record"`
+	// Override: the record that a person decided otherwise (FR-5.6). It
+	// is read with one decision, not stored in it.
+	Override *Override `json:"override,omitempty"`
 }
 
 // DecisionFilter selects stored decisions. The zero value selects all.
@@ -195,6 +198,9 @@ func (s *Service) GetDecision(ctx context.Context, id string) (*StoredDecision, 
 			return nil, internal(err)
 		}
 		if d != nil {
+			if d.Override, err = s.Store.Override(ctx, id); err != nil {
+				return nil, internal(err)
+			}
 			return d, nil
 		}
 	}
