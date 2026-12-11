@@ -2,10 +2,6 @@
 
 ## 🌳 Task Tree
 
-- [/] **TASK-009** · P0 · mid · Review ADR-017 runtime flavors, performance budget and Cedar
-  - Done when: ADR-017 reviewed, including a cedar-go maturity and conformance spike and the two conditions for a second runtime, with README section 5.10 and D13 consistent; `bash .todo/check.sh`
-  - Links: Ref: docs/adr/017-runtime-flavors-and-performance-budget.md · Depends: TASK-001
-  - State: next: decompose
 - [ ] **FEAT-005** · P1 · mid · Phase 2 production core: security, environments, auditability, authoring quality and CLI
   - Done when: NFR-3 to NFR-5 and NFR-7 verified in tests, a policy change reviews in a pull request through the CLI, and the security review of the control plane and bundle path is done; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-005-phase-2-production-core.md · Depends: FEAT-004

@@ -4,53 +4,85 @@ Snapshot: 2026-12-11.
 
 ## Status
 
-- TASK-001, TASK-002 and TASK-003 are complete and recorded in `CHANGELOG.md`.
-  The Phase 0 contracts are in `spec/` and `config/`; CI validates them and
-  runs the conformance suite as its own job.
-- TASK-003 was reviewed by an independent automated pass, and its findings
-  were fixed. The owner has not reviewed the specs yet.
-- Phase 1 (FEAT-004) is in progress:
-  - Done: the evaluation core (`core/`), bundles (`core/bundle`), the engine
-    interface with the reference cel-go engine and the scripted test engine,
-    the registry behind the conformance gate, and the differential runner.
-  - In progress: Verdict (`verdict/`). The runtime, both decision interfaces
-    (HTTP and gRPC), the operations interface, bundle sync with
-    last-known-good, metrics and the decision log are built and tested. The
-    container image (`verdict/Dockerfile`) is written but has not been built,
-    because the development container has no Docker daemon.
-  - Not started: Studio API, Studio UI, the Compose demo, end-to-end and
-    benchmark work.
-- TASK-009 (ADR-017 review and cedar-go spike) is pending. ADR-017 remains
-  proposed.
-- `deploy/compose.yaml` still holds the Phase 0 placeholders for Verdict and
-  Studio.
+- **Phase 0 and Phase 1 are complete** and recorded in `CHANGELOG.md`
+  (TASK-001 to TASK-003, TASK-009, FEAT-004). The backlog in `TODO.md` now
+  holds Phases 2 to 5 (FEAT-005 to FEAT-008), each waiting to be decomposed
+  from its plan in `docs/plans/`.
+- What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
+  and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
+  web UI (`studio-ui/`, built into the Studio binary), the Compose quickstart
+  with three demo policies (`deploy/`), end-to-end tests (`e2e/`), and the
+  benchmark with its first baseline (`bench/`).
+- The nine Phase 1 exit criteria are each covered by an automated test or, for
+  the benchmark, by `bench/BASELINE.md`.
+
+## Not verified
+
+- **Container images and the Compose quickstart have never been built or
+  run.** The development container has no Docker daemon. The same topology
+  was run from the built binaries against PostgreSQL, and `docker compose
+  config` accepts the file. The `quickstart` CI job builds the images and runs
+  the demo; look at its first run.
+- **No CI run has been seen for this branch.** The workflow triggers on pull
+  requests and on `main`; nothing has been opened. The `ui` job installs
+  Playwright in CI and has not run yet either.
+- The benchmark ran on a shared 4-core cloud VM with the load generator in the
+  same process. It is a baseline to compare against, not a sizing figure.
+
+## For the owner to decide
+
+- **ADR-017 (D13)** is reviewed and still Proposed. The review corrected two
+  things: Cedar is an evaluator leaf for Phase 4, not a condition language;
+  and the two conditions for a second runtime are alternatives. Accepting the
+  record, and whether to add a Cedar evaluator to the Phase 4 plan, are open.
+- **The 1,000-rule performance target.** A 1,000-rule policy evaluated to its
+  last rule takes 2.51 ms against a target of 0.2 ms. The cost is expression
+  evaluation, not the runtime. The targets in README section 5.10 are left
+  unchanged; they need either rule indexing (Phase 5) or a figure per rule
+  evaluated. `bench/BASELINE.md` lists three cheaper things to try first.
+- **The Phase 0 specs were reviewed by an independent automated pass, not by
+  the owner.** Decisions taken while writing them:
+  - The policy document carries its rules under `body`, and `outcomeType` is
+    an object (`kind: enum` or `kind: value`).
+  - Trace entries carry a `status` per rule, and the trace has
+    `onIndeterminateApplied` and `indeterminate`.
+  - The prefix `PM_` is reserved: an unknown `PM_*` environment variable
+    stops startup. The Compose file uses other `PM_*` names on the host for
+    interpolation only and passes none of them into the components.
+  - The operations interface has no authentication in Phase 1. On a
+    non-loopback address it logs a warning instead of requiring the
+    acknowledgment that ADR-016 asks of decision interfaces.
+  - Studio's bundle holds the latest version of every policy, so a request
+    that pins an older version gets VERSION_NOT_FOUND from Verdict.
+  - An invalid input to a policy with `onIndeterminate: fail-closed` answers
+    with status FIRED and the closed outcome, and the trace records the
+    INDETERMINATE cause.
 
 ## Working locally
 
-Run `bash .todo/check.sh` from the repository root: backlog lint, all Go
-tests and spec validation. Useful narrower runs:
+Run `bash .todo/check.sh` from the repository root: backlog lint, all Go tests
+and spec validation. Set `PM_TEST_DATABASE_URL` to a scratch PostgreSQL
+database to include the PostgreSQL adapter of the Registry; without it those
+tests are skipped. Narrower runs:
 
 ```
-go test ./spec/                        # contracts are well-formed
 go test ./core/conformance/ -v         # both vector layers on the built-in engines
 go test ./verdict/ -v                  # Verdict, including vectors through HTTP and gRPC
+go test ./studio-api/ -v               # Studio, including vectors through the test run
+go test ./e2e/ ./deploy/... -v         # the two components together, and the demo
 go run ./config/cmd/configdoc          # regenerate docs/configuration.md
+go run ./bench/cmd/pmbench -h          # the benchmark (bench/README.md)
 ```
 
-Run Verdict from source with `go run ./verdict/cmd/verdict`; it needs
-`PM_VERDICT_SYNC_URL` and reports not-ready until a bundle endpoint serves
-one. Regenerating `spec/decisionpb` needs `protoc` with the Go plugins; the
-command is at the top of `spec/decision-api.proto`.
+The UI: `cd studio-ui && npm ci && npm run check`. After changing anything
+under `studio-ui/src`, run `npm run build` and commit `studio-api/ui/dist`
+with it; CI fails when they differ. `npm run e2e` drives a real Studio in
+Chromium and needs Playwright (see `studio-ui/README.md`).
 
-## Decisions taken while writing the specs, for the owner to confirm
+Regenerating `spec/decisionpb` needs `protoc` with the Go plugins; the command
+is at the top of `spec/decision-api.proto`.
 
-- The policy document carries its rules under `body`, and `outcomeType` is
-  an object (`kind: enum` or `kind: value`). The README examples follow this.
-- Trace entries carry a `status` per rule instead of `fired`, and the trace
-  has `onIndeterminateApplied` and `indeterminate`.
-- The prefix `PM_` is reserved: an unknown `PM_*` environment variable stops
-  startup. The Phase 0 Compose file uses `PM_REGISTRY_DB_*` on the host for
-  interpolation only; these must not be passed into the components.
-- The operations interface has no authentication in Phase 1. On a
-  non-loopback address it logs a warning instead of requiring the
-  acknowledgment that ADR-016 asks of decision interfaces.
+## Where to start next
+
+FEAT-005 (Phase 2) is the next item: decompose it from
+`docs/plans/FEAT-005-phase-2-production-core.md` into tasks in `TODO.md`.

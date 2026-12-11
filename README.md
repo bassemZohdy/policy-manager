@@ -431,7 +431,7 @@ These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to val
 
 **Baseline (2026-12-11).** The first run is recorded in [bench/BASELINE.md](bench/BASELINE.md). Policies of 10 and 100 rules meet every target, both interfaces meet the added-latency targets at every size, and no request failed during bundle reloads. A 1,000-rule policy evaluated to its last rule misses the in-process targets (p50 2.51 ms) and the throughput targets. The profile puts the cost in expression evaluation, not in the runtime, so the trigger below is not met. Evaluating every rule of a 1,000-rule policy cannot reach 0.2 ms in any implementation measured, so the targets for large policies need either the rule indexing of Phase 5 or a figure stated per rule evaluated. The targets in the table are left as proposed until the owner decides.
 
-**Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
+**Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself, or if a capability required on the decision path cannot be provided inside the existing runtime. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
 
 ---
 
@@ -482,7 +482,7 @@ Phase 1 is valid when all of these hold:
 
 ## 8. Open decisions
 
-D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/README.md) are accepted. D13 remains proposed for Phase 0 review. D8 and D9 only matter later, so they are revisited when their phase starts.
+D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/README.md) are accepted. D13 has been reviewed and remains proposed until the owner accepts it. D8 and D9 only matter later, so they are revisited when their phase starts.
 
 | # | Decision | Notes |
 |---|---|---|
@@ -498,7 +498,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
 | D12 | Interfaces and interface feature flags | Accepted 2026-12-09 and amended: HTTP/JSON reference and optional gRPC unary in Phase 1, gRPC batch and Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE notification Phase 2; externally configured flags and minimal defaults ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
-| D13 | Runtime flavors and performance budget | Proposed: one Verdict runtime first; evaluate Cedar for authorization-shaped policies and review conditions for a second runtime ([ADR-017](docs/adr/017-runtime-flavors-and-performance-budget.md)). |
+| D13 | Runtime flavors and performance budget | Proposed, reviewed 2026-12-11 and awaiting the owner's acceptance: one Verdict runtime; Cedar as an evaluator leaf served by cedar-go inside it (Phase 4), for authorization-shaped policies; a second runtime only if the profile of a missed p99 target points at the runtime itself, or a decision-path capability cannot be met inside it. Neither holds as of the first baseline ([ADR-017](docs/adr/017-runtime-flavors-and-performance-budget.md)). |
 
 Where each decision is recorded:
 
