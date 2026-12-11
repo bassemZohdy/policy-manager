@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/config/profile.schema.json",
+  "title": "Purpose profile",
+  "description": "A preset that pre-fills a new policy (FR-7.7, ADR-006, ADR-007). Authoring configuration: data, not code. The template is copied into the policy; nothing is inherited at runtime.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "description", "template"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63 },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string", "minLength": 1 },
+    "template": {
+      "description": "A partial policy document. Together with an id and the authorMustSet fields it must be a valid policy.",
+      "type": "object",
+      "properties": { "id": false, "version": false }
+    },
+    "authorMustSet": {
+      "description": "Policy fields the profile deliberately leaves open, so the author has to decide them.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "hint", "example"],
+        "properties": {
+          "field": { "description": "Top-level policy field.", "type": "string" },
+          "hint": { "description": "Shown to the author.", "type": "string" },
+          "example": { "description": "A valid value, shown as a placeholder. Never applied silently." }
+        }
+      }
+    }
+  }
+}

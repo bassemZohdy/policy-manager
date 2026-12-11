@@ -1,0 +1,33 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: strings
+category: strings
+description: Strings are sequences of Unicode code points. Comparison is by code point, with no case folding and no normalization. Regular expressions use RE2 syntax.
+cases:
+  - { name: size counts code points not bytes, expr: size(input.s), input: { s: "héllo" }, expect: { value: 5 } }
+  - { name: a character outside the basic plane is one code point, expr: size(input.s), input: { s: "👍" }, expect: { value: 1 } }
+  - { name: a combining sequence is two code points, expr: size(input.s), input: { s: "é" }, expect: { value: 2 } }
+  - { name: no Unicode normalization on comparison, expr: input.a == input.b, input: { a: "é", b: "é" }, expect: { value: false } }
+  - { name: equality is case-sensitive, expr: input.a == "admin", input: { a: Admin }, expect: { value: false } }
+  - { name: ordering is by code point, expr: input.a < input.b, input: { a: Z, b: a }, expect: { value: true } }
+  - { name: concatenation, expr: input.a + "-" + input.b, input: { a: x, b: y }, expect: { value: x-y } }
+  - { name: a string and a number do not concatenate, expr: input.a + input.n, input: { a: x, n: 1 }, expect: { error: true } }
+  - { name: a number converts to a string explicitly, expr: input.a + string(input.n), input: { a: x, n: 1 }, expect: { value: x1 } }
+  - { name: contains, expr: input.s.contains("ell"), input: { s: hello }, expect: { value: true } }
+  - { name: startsWith, expr: input.s.startsWith("he"), input: { s: hello }, expect: { value: true } }
+  - { name: endsWith, expr: input.s.endsWith("lo"), input: { s: hello }, expect: { value: true } }
+  - { name: matches finds a match anywhere, expr: input.s.matches("l+"), input: { s: hello }, expect: { value: true } }
+  - { name: matches with anchors, expr: 'input.s.matches("^[a-z]+@example\\.org$")', input: { s: ada@example.org }, expect: { value: true } }
+  - { name: an invalid pattern from the input is an error, expr: input.s.matches(input.re), input: { s: hello, re: "(" }, expect: { error: true } }
+  - { name: lowerAscii leaves non-ASCII letters alone, expr: input.s.lowerAscii(), input: { s: "ÀB" }, expect: { value: "Àb" } }
+  - { name: upperAscii, expr: input.s.upperAscii(), input: { s: abc }, expect: { value: ABC } }
+  - { name: trim removes surrounding white space, expr: input.s.trim(), input: { s: "  a b  " }, expect: { value: a b } }
+  - { name: split, expr: 'input.s.split(",")', input: { s: "a,b,,c" }, expect: { value: [a, b, "", c] } }
+  - { name: replace, expr: 'input.s.replace("a", "o")', input: { s: banana }, expect: { value: bonono } }
+  - { name: substring by code point, expr: 'input.s.substring(1, 3)', input: { s: "héllo" }, expect: { value: "él" } }
+  - { name: substring out of range is an error, expr: 'input.s.substring(2, 9)', input: { s: abc }, expect: { error: true } }
+  - { name: indexOf, expr: input.s.indexOf("l"), input: { s: hello }, expect: { value: 2 } }
+  - { name: indexOf of an absent string is minus one, expr: input.s.indexOf("z"), input: { s: hello }, expect: { value: -1 } }
+  - { name: charAt past the end is an error, expr: input.s.charAt(9), input: { s: abc }, expect: { error: true } }
+  - { name: join, expr: input.l.join("/"), input: { l: [a, b] }, expect: { value: a/b } }
+  - { name: membership in a list of strings, expr: 'input.role in ["admin", "auditor"]', input: { role: auditor }, expect: { value: true } }

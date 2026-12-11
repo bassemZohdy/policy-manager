@@ -1,0 +1,716 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: decision-table
+description: 'A decision table (FR-1.8) is rows of boolean cells under columns; a row matches when all its cells are true. Hit policies: unique (more than one match
+  is INDETERMINATE with cause AMBIGUOUS_MATCH), first, priority (by row priority), collect (the list of the outcomes of the matching rows).'
+policies:
+- id: t-unique
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+  body:
+    kind: table
+    id: fees
+    hitPolicy: unique
+    columns:
+    - id: tier
+    - id: amount
+    rows:
+    - id: gold-large
+      when:
+        tier: gold
+        amount: large
+      then:
+        outcome: 0
+        reason: gold, large
+        obligations:
+        - type: log
+    - id: gold
+      when:
+        tier: gold
+      then:
+        outcome: 1
+        reason: gold
+    - id: large
+      when:
+        amount: large
+      then:
+        outcomeExpr: rate
+        reason: large amount
+        obligations:
+        - type: review
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: t-unique-closed
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: table
+    hitPolicy: unique
+    columns:
+    - id: a
+    - id: b
+    rows:
+    - id: ra
+      when:
+        a: a
+      then:
+        outcome: ALLOW
+        reason: a allows
+    - id: rb
+      when:
+        b: b
+      then:
+        outcome: ALLOW
+        reason: b allows
+  default: none
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: t-first
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+  body:
+    kind: table
+    hitPolicy: first
+    columns:
+    - id: tier
+    - id: amount
+    rows:
+    - id: gold-large
+      when:
+        tier: gold
+        amount: large
+      then:
+        outcome: 0
+        reason: gold, large
+        obligations:
+        - type: log
+    - id: gold
+      when:
+        tier: gold
+      then:
+        outcome: 1
+        reason: gold
+    - id: large
+      when:
+        amount: large
+      then:
+        outcomeExpr: rate
+        reason: large amount
+        obligations:
+        - type: review
+    - id: other
+      when: {}
+      then:
+        outcome: 5
+        reason: everything else
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: t-priority
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+  body:
+    kind: table
+    hitPolicy: priority
+    columns:
+    - id: tier
+    - id: amount
+    rows:
+    - id: gold-large
+      priority: 1
+      when:
+        tier: gold
+        amount: large
+      then:
+        outcome: 0
+        reason: gold, large
+        obligations:
+        - type: log
+    - id: gold
+      priority: 5
+      when:
+        tier: gold
+      then:
+        outcome: 1
+        reason: gold
+    - id: large
+      priority: 5
+      when:
+        amount: large
+      then:
+        outcomeExpr: rate
+        reason: large amount
+        obligations:
+        - type: review
+    - id: other
+      priority: -1
+      when: {}
+      then:
+        outcome: 5
+        reason: everything else
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: t-collect
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: array
+      items:
+        type: number
+      maxItems: 3
+  body:
+    kind: table
+    id: fees
+    hitPolicy: collect
+    columns:
+    - id: tier
+    - id: amount
+    rows:
+    - id: gold-large
+      when:
+        tier: gold
+        amount: large
+      then:
+        outcome: 0
+        reason: gold, large
+        obligations:
+        - type: log
+    - id: gold
+      when:
+        tier: gold
+      then:
+        outcome: 1
+        reason: gold
+    - id: large
+      when:
+        amount: large
+      then:
+        outcomeExpr: rate
+        reason: large amount
+        obligations:
+        - type: review
+    - id: other
+      when: {}
+      then:
+        outcome: 5
+        reason: everything else
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: t-collect-empty
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: array
+  body:
+    kind: table
+    hitPolicy: collect
+    columns:
+    - id: a
+    rows:
+    - id: ra
+      when:
+        a: a
+      then:
+        outcome: x
+  default:
+    outcome: []
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: 'unique: the one matching row decides'
+  covers: [fr-1.8/unique]
+  policy: t-unique
+  conditions: {gold: true, large: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: 1
+      reason: gold
+      obligations: []
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: FIRED}
+        - {rule: large, status: NOT_APPLICABLE}
+- name: 'unique: a row matches when every cell is true'
+  covers: [fr-1.8/unique, fr-1.8/row]
+  policy: t-unique
+  conditions: {gold: false, large: true}
+  values: {rate: 2.5}
+  expect:
+    output:
+      status: FIRED
+      outcome: 2.5
+      reason: large amount
+      obligations: [{type: review}]
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: FIRED}
+- name: 'unique: no row matches'
+  covers: [fr-1.8/unique]
+  policy: t-unique
+  conditions: {gold: false, large: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: NOT_APPLICABLE}
+- name: 'unique: more than one matching row is indeterminate, never a silent pick'
+  covers: [fr-1.8/unique, fr-1.8/ambiguous]
+  policy: t-unique
+  conditions: {gold: true, large: true}
+  values: {rate: 2.5}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: More than one row of a unique decision table matched
+      obligations: []
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: AMBIGUOUS_MATCH, rule: fees}
+        evaluated:
+        - {rule: gold-large, status: FIRED}
+        - {rule: gold, status: FIRED}
+        - {rule: large, status: FIRED}
+- name: 'unique: a row that cannot be evaluated is indeterminate even when another row matches'
+  covers: [fr-1.8/unique, boundary/expression-error]
+  policy: t-unique
+  conditions: {gold: true, large: error}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: gold-large}
+        evaluated:
+        - {rule: gold-large, status: INDETERMINATE}
+        - {rule: gold, status: FIRED}
+        - {rule: large, status: INDETERMINATE}
+- name: a false cell ends the row before a later cell can fail
+  covers: [fr-1.8/row]
+  policy: t-unique
+  conditions: {gold: false, large: error}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: large}
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: INDETERMINATE}
+- name: a cell that is not a boolean is an error
+  covers: [fr-1.8/row]
+  policy: t-unique
+  conditions: {gold: 'yes', large: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: t-unique
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: gold-large}
+        evaluated:
+        - {rule: gold-large, status: INDETERMINATE}
+        - {rule: gold, status: INDETERMINATE}
+        - {rule: large, status: NOT_APPLICABLE}
+- name: 'unique: onIndeterminate maps an ambiguous table at the root'
+  covers: [fr-1.8/unique, fr-1.8/ambiguous]
+  policy: t-unique-closed
+  conditions: {a: true, b: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: More than one row of a unique decision table matched
+      obligations: []
+      trace:
+        policy: t-unique-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: AMBIGUOUS_MATCH}
+        evaluated:
+        - {rule: ra, status: FIRED}
+        - {rule: rb, status: FIRED}
+- name: 'first: the first matching row decides and later rows are not evaluated'
+  covers: [fr-1.8/first]
+  policy: t-first
+  conditions: {gold: true, large: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: 0
+      reason: gold, large
+      obligations: [{type: log}]
+      trace:
+        policy: t-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: FIRED}
+- name: 'first: a row without cells always matches'
+  covers: [fr-1.8/first, fr-1.8/row]
+  policy: t-first
+  conditions: {gold: false, large: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: 5
+      reason: everything else
+      obligations: []
+      trace:
+        policy: t-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: NOT_APPLICABLE}
+        - {rule: other, status: FIRED}
+- name: 'first: a row that cannot be evaluated stops the table'
+  covers: [fr-1.8/first]
+  policy: t-first
+  conditions: {gold: error, large: true}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: t-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: gold-large}
+        evaluated:
+        - {rule: gold-large, status: INDETERMINATE}
+- name: 'first: a computed outcome that is not of the outcome type is indeterminate'
+  covers: [fr-1.8/first]
+  policy: t-first
+  conditions: {gold: false, large: true}
+  values: {rate: free}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: t-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: large}
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: INDETERMINATE}
+- name: 'priority: the matching row with the highest priority decides'
+  covers: [fr-1.8/priority]
+  policy: t-priority
+  conditions: {gold: true, large: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: 1
+      reason: gold
+      obligations: []
+      trace:
+        policy: t-priority
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold, status: FIRED}
+- name: 'priority: equal priorities keep document order'
+  covers: [fr-1.8/priority]
+  policy: t-priority
+  conditions: {gold: false, large: true}
+  values: {rate: 3}
+  expect:
+    output:
+      status: FIRED
+      outcome: 3
+      reason: large amount
+      obligations: [{type: review}]
+      trace:
+        policy: t-priority
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: FIRED}
+- name: 'priority: rows are tried from the highest priority down'
+  covers: [fr-1.8/priority]
+  policy: t-priority
+  conditions: {gold: false, large: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: 5
+      reason: everything else
+      obligations: []
+      trace:
+        policy: t-priority
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: NOT_APPLICABLE}
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: other, status: FIRED}
+- name: 'collect: the outcomes of every matching row, in document order'
+  covers: [fr-1.8/collect]
+  policy: t-collect
+  conditions: {gold: true, large: false}
+  expect:
+    output:
+      status: FIRED
+      outcome:
+      - 1
+      - 5
+      reason: gold; everything else
+      obligations: []
+      trace:
+        policy: t-collect
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: FIRED}
+        - {rule: large, status: NOT_APPLICABLE}
+        - {rule: other, status: FIRED}
+- name: 'collect: one matching row gives a list of one'
+  covers: [fr-1.8/collect]
+  policy: t-collect
+  conditions: {gold: false, large: false}
+  expect:
+    output:
+      status: FIRED
+      outcome:
+      - 5
+      reason: everything else
+      obligations: []
+      trace:
+        policy: t-collect
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: NOT_APPLICABLE}
+        - {rule: other, status: FIRED}
+- name: 'collect: reasons are joined and obligations concatenated'
+  covers: [fr-1.8/collect]
+  policy: t-collect
+  conditions: {gold: false, large: true}
+  values: {rate: 2.5}
+  expect:
+    output:
+      status: FIRED
+      outcome:
+      - 2.5
+      - 5
+      reason: large amount; everything else
+      obligations: [{type: review}]
+      trace:
+        policy: t-collect
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: FIRED}
+        - {rule: other, status: FIRED}
+- name: 'collect: a list that does not conform to the outcome type is indeterminate'
+  covers: [fr-1.8/collect]
+  policy: t-collect
+  conditions: {gold: true, large: true}
+  values: {rate: 2.5}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: t-collect
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: fees}
+        evaluated:
+        - {rule: gold-large, status: FIRED}
+        - {rule: gold, status: FIRED}
+        - {rule: large, status: FIRED}
+        - {rule: other, status: FIRED}
+- name: 'collect: an element of the wrong type fails the list, not the row'
+  covers: [fr-1.8/collect]
+  policy: t-collect
+  conditions: {gold: false, large: true}
+  values: {rate: free}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: t-collect
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: fees}
+        evaluated:
+        - {rule: gold-large, status: NOT_APPLICABLE}
+        - {rule: gold, status: NOT_APPLICABLE}
+        - {rule: large, status: FIRED}
+        - {rule: other, status: FIRED}
+- name: 'collect: a row that cannot be evaluated is indeterminate'
+  covers: [fr-1.8/collect]
+  policy: t-collect
+  conditions: {gold: error, large: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: t-collect
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: gold-large}
+        evaluated:
+        - {rule: gold-large, status: INDETERMINATE}
+        - {rule: gold, status: INDETERMINATE}
+        - {rule: large, status: NOT_APPLICABLE}
+        - {rule: other, status: FIRED}
+- name: 'collect: no matching row is not applicable, and the default applies'
+  covers: [fr-1.8/collect]
+  policy: t-collect-empty
+  conditions: {a: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: []
+      obligations: []
+      trace:
+        policy: t-collect-empty
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: ra, status: NOT_APPLICABLE}

@@ -1,0 +1,34 @@
+# Guardrail: enum outcome, deny-overrides, default ALLOW (README section 4).
+id: agent-tool-guardrail
+description: Block risky tool calls made by agents
+owner: platform-safety
+scope: { kind: agent-action }
+inputSchema:
+  type: object
+  required: [tool]
+  properties:
+    agent: { type: string }
+    tool: { type: string }
+    recipientDomain: { type: string }
+    amount: { type: number }
+language: cel@1
+outcomeType: { kind: enum, values: [ALLOW, DENY, MODIFY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+    - id: block-external-email
+      when: input.tool == "send_email" && input.recipientDomain != "example.org"
+      then:
+        outcome: DENY
+        reason: External email is not allowed
+        obligations: [{ type: log }]
+    - id: redact-large-transfers
+      when: input.tool == "transfer" && input.amount > 1000.0
+      then:
+        outcome: MODIFY
+        reason: Large transfers need a second approval
+        obligations: [{ type: require-approval, approver: finance }]
+default: { outcome: ALLOW }
+onIndeterminate: fail-closed
+mode: enforce

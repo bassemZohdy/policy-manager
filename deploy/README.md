@@ -1,63 +1,263 @@
-# Deploy — Phase 0 development environment
+# Run Policy Manager on one machine
 
-Docker Compose environment for local development (TASK-002.2). At this stage:
+One command starts the whole system with three demo policies loaded. You need
+Docker with Compose and nothing else. From a fresh clone to a first decision
+takes under ten minutes, most of it the first image build.
 
-- `registry-db` is the real PostgreSQL store for the Registry (ADR-012,
-  accessed later behind the repository interface).
-- `verdict`, `studio-api`, and `studio-ui` are **placeholders** — idle
-  containers standing in for components whose images do not exist yet. The real
-  images replace them per FEAT-004.3, FEAT-004.4, and FEAT-004.5. They do
-  not listen on their published ports yet; their configuration is not defined.
+## Quickstart
 
-Everything is configured only through environment variables with the `PM_`
-prefix (ADR-007); no environment-specific value is committed.
+**1. Start everything**
 
-## Start / stop
-
-```
+```bash
 cd deploy
-docker compose up -d      # one command to start everything
-PM_STUDIO_UI_HTTP_PORT=3100 docker compose up -d   # if host port 3000 is taken (likewise PM_VERDICT_HTTP_PORT / PM_STUDIO_API_HTTP_PORT / PM_REGISTRY_DB_PORT)
-docker compose down       # stop and remove containers (volume persists)
-docker compose down -v    # also delete the registry-db data volume
 ```
 
-## Inspect
-
-```
-docker compose ps         # container status (registry-db shows healthy)
-docker compose logs -f    # all logs; add a service name to follow one
+```bash
+docker compose up -d --build
 ```
 
-## Environment variables
+This starts the Registry database, Studio, Verdict, and a loader that publishes
+the demo policies once and exits.
 
-Create `.env` from the template (Compose picks it up automatically):
+**2. Watch the demo policies decide**
 
+```bash
+docker compose run --rm demo try
 ```
+
+It sends ten requests to Verdict and prints each decision, ending with
+`10 of 10 demo requests answered as expected`. The requests are in
+[`demo/requests.yaml`](demo/requests.yaml).
+
+**3. Ask for a decision yourself**
+
+```bash
+curl -s http://127.0.0.1:8080/v1/decide \
+  -H "Authorization: Bearer dev-only-verdict-api-key" \
+  -H "Content-Type: application/json" \
+  -d '{"policy":"records-access","input":{"action":"read","user":"dana","resource":{"owner":"sam"}}}'
+```
+
+The answer is `DENY` with the reason `No rule allows this access`, and a trace
+showing that no rule applied and the default was used.
+
+**4. Change a policy and see it take effect**
+
+Open <http://127.0.0.1:8081> and sign in with the token `dev-only-studio-token`.
+Open `records-access`, add or change a rule, try it in the **Test** tab, then
+choose **Save and publish**. Verdict picks up the new version within two
+seconds; repeat step 3 to see the new answer and the new version in the trace.
+
+**5. Stop**
+
+```bash
+docker compose down
+```
+
+Add `-v` to also delete the database volume.
+
+## The three demo policies
+
+All three run on the same engine. They differ only in their content, which is
+data in [`demo/policies`](demo/policies):
+
+| Policy | Purpose | What it shows |
+| --- | --- | --- |
+| `records-access` | Security rule | Nothing is allowed unless a rule says so: the default is `DENY`, and a failure also denies |
+| `agent-tool-guardrail` | Guardrail | A deny wins over any other match; what no rule mentions is allowed; an unreadable input fails closed |
+| `transfer-fee` | Business rule | The answer is a number computed from the input, not an allow or deny |
+
+The loader only publishes policies Studio does not have yet, so your edits
+survive a restart. To get the originals back, run `docker compose down -v` and
+start again.
+
+## What runs
+
+| Service | Address on your machine | What it is |
+| --- | --- | --- |
+| `studio` | <http://127.0.0.1:8081> | Web UI, management API, and the bundle endpoint Verdict reads |
+| `verdict` | <http://127.0.0.1:8080> | Decision API (`POST /v1/decide`) |
+| `verdict` | <http://127.0.0.1:9090> | `/healthz`, `/readyz`, `/metrics` |
+| `registry-db` | `127.0.0.1:5432` | PostgreSQL holding policies and their versions |
+| `seed` | none | Publishes the demo policies, then exits |
+
+Studio and Verdict run as a non-root user from images with no shell, on a
+read-only file system. Verdict keeps answering from its last good bundle while
+Studio is stopped: try `docker compose stop studio` and repeat step 3.
+
+Useful commands:
+
+```bash
+docker compose ps
+```
+
+```bash
+docker compose logs -f verdict
+```
+
+## Settings
+
+Copy the template to change anything; Compose reads `.env` from this folder.
+
+```bash
 cp .env.example .env
 ```
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PM_DEV_BIND_ADDRESS` | `127.0.0.1` | Host address for published ports |
-| `PM_REGISTRY_DB_USER` | `policy_manager` | PostgreSQL user |
-| `PM_REGISTRY_DB_PASSWORD` | `dev-only-registry-db-password` | PostgreSQL password |
-| `PM_REGISTRY_DB_NAME` | `policy_manager` | Database name |
+| `PM_DEV_BIND_ADDRESS` | `127.0.0.1` | Host address the published ports bind to |
+| `PM_STUDIO_HTTP_PORT` | `8081` | Host port for Studio |
+| `PM_VERDICT_HTTP_PORT` | `8080` | Host port for Verdict decisions |
+| `PM_VERDICT_MANAGEMENT_PORT` | `9090` | Host port for Verdict health and metrics |
 | `PM_REGISTRY_DB_PORT` | `5432` | Host port for PostgreSQL |
-| `PM_VERDICT_HTTP_PORT` | `8080` | Host port for Verdict (placeholder) |
-| `PM_STUDIO_API_HTTP_PORT` | `8081` | Host port for Studio API (placeholder) |
-| `PM_STUDIO_UI_HTTP_PORT` | `3000` | Host port for Studio UI (placeholder) |
+| `PM_REGISTRY_DB_USER` | `policy_manager` | PostgreSQL user |
+| `PM_REGISTRY_DB_PASSWORD` | `dev-only-registry-db-password` | PostgreSQL password (letters, digits, `-`, `_`) |
+| `PM_REGISTRY_DB_NAME` | `policy_manager` | Database name |
+| `PM_DEMO_STUDIO_TOKEN` | `dev-only-studio-token` | Sign-in token for the Studio UI and API |
+| `PM_DEMO_BUNDLE_KEY` | `dev-only-bundle-key` | Key Verdict presents to Studio for bundles |
+| `PM_DEMO_VERDICT_API_KEY` | `dev-only-verdict-api-key` | Key callers present to Verdict |
+| `PM_DEMO_SYNC_INTERVAL` | `2s` | How often Verdict asks Studio for a new bundle |
 
-**Dev-only password warning:** the default `PM_REGISTRY_DB_PASSWORD` exists so
-`docker compose up -d` works with zero setup on a developer machine. It is not
-a secret and must never be used outside local development — override it from
-your environment (or a real secret store) anywhere else. Real secrets are never
-written into `compose.yaml`; `.env` is git-ignored for the same reason.
-Ports bind to loopback by default. Changing `PM_DEV_BIND_ADDRESS` can expose the
-database to other machines; use appropriate credentials and access controls.
+These names belong to this Compose file. Inside the containers the components
+read only their own `PM_STUDIO_*` and `PM_VERDICT_*` settings, listed in
+[`docs/configuration.md`](../docs/configuration.md).
 
-Validate the rendered configuration at any time:
+**The defaults are not secrets.** They are published in this repository so the
+quickstart needs no setup. Ports bind to loopback for that reason. Before you
+change `PM_DEV_BIND_ADDRESS` or run this anywhere other people can reach, set
+your own password, token and keys, and note that this file serves plain HTTP
+and that Verdict's health and metrics port has no authentication.
 
+## Signed bundles
+
+The quickstart serves unsigned bundles. To have Verdict accept only bundles
+your Studio signed ([ADR-018](../docs/adr/018-bundle-signing.md)):
+
+1. Make a key pair. The private key goes to the file; the public key is
+   printed.
+
+   ```bash
+   go run ./cli/cmd/pm keygen --out studio-signing.pem
+   ```
+
+2. Give Studio the private key as a file:
+   `PM_STUDIO_SIGNING_PRIVATE_KEY_FILE=/path/to/studio-signing.pem`.
+3. Give every Verdict the printed public key:
+   `PM_VERDICT_SYNC_TRUSTED_KEYS=ed25519:...`.
+
+Both components say in their startup log whether signing and verification are
+on. With a trusted key set, Verdict rejects an unsigned or wrongly signed
+bundle and keeps deciding with the one it has; the rejection is logged and
+counted as a `rejected` sync in the metrics. A bundle loaded from a file needs its
+signature next to it, in `<bundle file>.sig`.
+
+To rotate, list the old and the new public key in
+`PM_VERDICT_SYNC_TRUSTED_KEYS`, switch Studio to the new private key, then
+remove the old public key.
+
+## Environments
+
+The quickstart has one environment. To keep, say, dev and prod apart
+([ADR-020](../docs/adr/020-environments-and-promotion.md)):
+
+1. Give Studio the list, in promotion order: `PM_STUDIO_ENVIRONMENTS=dev,prod`.
+2. Tell each Verdict which one it belongs to:
+   `PM_VERDICT_SYNC_ENVIRONMENT=dev` or `=prod`. The bundle URL stays the same.
+
+A publish then reaches the Verdicts of dev only. To move a version on, use
+"Promote to prod" in the History tab of the policy, or:
+
+```bash
+go run ./cli/cmd/pm promote --policy maintenance-window --version 3 --to prod
 ```
-docker compose config -q     # exit 0 = valid after interpolation
+
+Studio refuses a version that was never active in the environment before, and
+a Verdict refuses a bundle built for another environment. To put prod back to
+an earlier version, promote that version again.
+
+## Faster updates, the fleet view and Unix sockets
+
+By default a Verdict learns of a new bundle at its next poll, every 10
+seconds. To have it pull at once
+([ADR-021](../docs/adr/021-fleet-view-and-bundle-notification.md)):
+
+1. On Studio: `PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED=true`.
+2. On each Verdict: `PM_VERDICT_SYNC_PUSH_ENABLED=true`.
+
+Verdict then keeps a notification stream open to Studio and still polls, so
+a lost stream only costs time. `verdict_bundle_push_connected` on
+`/metrics` says whether the stream is open. A proxy in between must pass a
+long-lived response without buffering it.
+
+The **Runtimes** page of Studio lists every Verdict that asked for a bundle
+in the last day: its environment, the bundle it runs, when it last asked and
+whether its last synchronization failed. Verdict sends this with its bundle
+request; `PM_VERDICT_SYNC_REPORT_ENABLED=false` switches it off, and
+`PM_VERDICT_SYNC_REPORT_INSTANCE_ID` names the instance (default: the host
+name). The same list is at `GET /v1/runtimes`.
+
+For a sidecar, Verdict can listen on a Unix domain socket instead of a port:
+
+```bash
+PM_VERDICT_INTERFACES_HTTP_LISTEN=unix:/run/verdict/http.sock
+PM_VERDICT_INTERFACES_SOCKET_MODE=0660
+curl --unix-socket /run/verdict/http.sock http://verdict/v1/decide -d '{"policy":"maintenance-window","input":{}}'
+```
+
+The file mode decides which local users may call. The same form works for
+the gRPC and management interfaces and for Studio.
+
+## Sign-in and roles
+
+The quickstart uses one shared token for Studio and one API key for Verdict.
+Both are for trying things out: every holder of the token is `admin`, and the
+audit log cannot tell people apart. For real use
+([ADR-019](../docs/adr/019-authentication-and-roles.md)):
+
+**Studio with your identity provider (OpenID Connect).**
+
+| Setting | Value |
+| --- | --- |
+| `PM_STUDIO_AUTH_MODE` | `oidc` |
+| `PM_STUDIO_AUTH_OIDC_ISSUER` | The provider's issuer URL, exactly as in its tokens |
+| `PM_STUDIO_AUTH_OIDC_AUDIENCE` | The client id you registered for Studio |
+| `PM_STUDIO_AUTH_OIDC_CLIENT_ID` | The same client id; lets the UI start a sign-in |
+| `PM_STUDIO_AUTH_OIDC_ROLES_CLAIM` | The claim that lists roles, `roles` by default (`realm_access.roles` for Keycloak realm roles) |
+| `PM_STUDIO_AUTH_OIDC_ACTOR_CLAIM` | The claim shown in the audit log, `sub` by default (`preferred_username` or `email` read better) |
+
+At the provider: register a public client with the authorization code flow and
+PKCE, the redirect URI `<Studio URL>/`, and put the roles into the ID token.
+Give each person one or more of `viewer`, `author`, `reviewer`, `publisher`,
+`admin`; [`spec/roles.yaml`](../spec/roles.yaml) says what each may do. A
+person with none of them can sign in and do nothing. Browsers only sign in
+over HTTPS or on `localhost`.
+
+Scripts and the `pm` command line send a token of the same provider as
+`POLICY_STUDIO_TOKEN`.
+
+**Verdict with tokens.** Per interface (`HTTP` or `GRPC`): set
+`PM_VERDICT_INTERFACES_HTTP_AUTH_MODE=jwt`, `..._AUTH_JWT_ISSUER` and
+`..._AUTH_JWT_AUDIENCE`. Callers send `Authorization: Bearer <token>`. Choose
+an audience that names this Verdict, so tokens issued for other services are
+refused. `..._AUTH_JWT_JWKS_FILE` reads the keys from a file when Verdict
+cannot reach the issuer.
+
+**Verdict with client certificates.** Set `..._TLS_ENABLED=true` with
+`..._TLS_CERT_FILE` and `..._TLS_KEY_FILE`, then `..._AUTH_MODE=mtls` and
+`..._AUTH_MTLS_CLIENT_CA_FILE`. Every client certificate signed by that CA is
+accepted, so use a CA that signs certificates for Verdict's callers only.
+
+## Without Docker
+
+The same demo runs from source with Go installed. Start Studio
+(`go run ./studio-api/cmd/studio`) and Verdict (`go run ./verdict/cmd/verdict`)
+with the `PM_STUDIO_*` and `PM_VERDICT_*` settings shown in `compose.yaml`, then,
+from the repository root:
+
+```bash
+DEMO_STUDIO_TOKEN=<token> go run ./deploy/demo/cmd/pmdemo seed -studio http://127.0.0.1:8081
+```
+
+```bash
+DEMO_VERDICT_API_KEY=<key> go run ./deploy/demo/cmd/pmdemo try -verdict http://127.0.0.1:8080
 ```

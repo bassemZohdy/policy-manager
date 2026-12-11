@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/test-cases.schema.json",
+  "title": "Saved test cases of a policy",
+  "description": "Sample inputs with the output the author expects (FR-2.7). Studio runs them before every publish, and the CLI runs them in CI. They are stored beside the policy and never travel in a bundle.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["tests"],
+  "properties": {
+    "tests": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "input", "expect"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "input": { "description": "The input of the decide request.", "type": "object" },
+          "expect": {
+            "description": "The parts of the output that must match. A part that is left out is not checked.",
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "status": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE"] },
+              "outcome": { "description": "The expected outcome. null expects that there is none." },
+              "reason": { "type": "string" },
+              "obligations": { "type": "array", "items": { "type": "object" } },
+              "defaultApplied": { "type": "boolean" },
+              "onIndeterminateApplied": { "type": "boolean" },
+              "rule": { "description": "A rule or row that must have fired.", "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

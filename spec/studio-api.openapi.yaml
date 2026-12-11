@@ -1,0 +1,1473 @@
+openapi: 3.1.0
+info:
+  title: Policy Manager Studio API
+  version: 1.0.0
+  summary: The management API of Studio and the bundle endpoint that Verdict pulls from.
+  description: |
+    REST and JSON (ADR-016, FR-8.10). The Studio UI and, later, the CLI are
+    clients of this API. Three parts have separate switches in the
+    configuration: the management API (`studio.interfaces.api`), the web UI
+    (`studio.interfaces.ui`) and the bundle endpoint
+    (`studio.interfaces.bundles`). A part that is switched off answers
+    `ENDPOINT_DISABLED`.
+
+    **Lifecycle.** A policy is edited as a *draft*. A draft may be incomplete
+    or invalid; it is saved with its validation findings. Publishing a valid
+    draft creates the next immutable *version*, makes it active in the first
+    *environment*, rebuilds that environment's *bundle*, and removes the
+    draft. A *promotion* makes a version active in a later environment
+    (ADR-020). Publishing an
+    invalid draft is refused. Versions are never changed or deleted.
+
+    **Who may do what.** The management API has three authentication modes
+    (`studio.auth.mode`, ADR-019). With `oidc` a request carries a JSON Web
+    Token of the configured identity provider, and may do what the roles
+    in the token allow: each operation names the one permission it needs
+    in `x-permission`, and `roles.yaml` says which roles hold it. A valid
+    token without the permission gets `FORBIDDEN`. With `token` (a shared
+    token) and `none`, the caller acts as `admin`. `getSession` tells a
+    client who it is and what it may do; `getAuth` tells it how to sign in.
+
+    **Errors** use the one error model of `error.schema.json`, with the
+    codes and HTTP statuses of `error-model.yaml`.
+
+    **What the Phase 1 UI needs**, and where it is:
+
+    | UI task (FEAT-004.5) | Operations |
+    |---|---|
+    | Policy list and search | `listPolicies` |
+    | New policy from a profile | `listProfiles`, `createPolicy` |
+    | Editor with live validation, form and raw view | `getDraft`, `validateDocument`, `saveDraft`, `deleteDraft` |
+    | Input schema and outcome type editor | part of the draft document; checked by `validateDocument` |
+    | Test console | `testRun` |
+    | Publish | `publishDraft` |
+    | Version history | `getPolicy`, `listVersions`, `getVersion` |
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://127.0.0.1:8081
+    description: Studio listener (studio.interfaces.listen)
+tags:
+  - name: policies
+  - name: authoring
+  - name: versions
+  - name: profiles
+  - name: bundles
+    description: Bundle distribution to Verdict
+  - name: operations
+security:
+  - token: []
+paths:
+  /healthz:
+    get:
+      tags: [operations]
+      operationId: studioHealth
+      summary: Liveness
+      security: []
+      responses:
+        '200':
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [status]
+                properties:
+                  status: { const: ok }
+              examples:
+                ok: { value: { status: ok } }
+  /v1/auth:
+    get:
+      tags: [operations]
+      operationId: getAuth
+      summary: How to sign in
+      description: |
+        Public, so that a client can read it before it has credentials.
+        `signIn` is present when the mode is `oidc`, a client id is
+        configured and the identity provider is reachable: it is what a
+        browser needs to start the authorization code flow with PKCE.
+      security: []
+      responses:
+        '200':
+          description: The authentication mode.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthInfo' }
+              examples:
+                token: { value: { mode: token } }
+                oidc: { value: { mode: oidc, signIn: { authorizationEndpoint: 'https://id.example.com/authorize', clientId: policy-studio, scopes: openid profile } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/auth/token:
+    post:
+      tags: [operations]
+      operationId: redeemCode
+      summary: Finish a sign-in
+      description: |
+        Exchanges the authorization code the identity provider sent back
+        to the browser for the user's ID token. Studio makes the exchange,
+        so the browser needs no cross-origin access to the provider. The
+        code is useless without `codeVerifier`, which only the browser that
+        started the sign-in has (PKCE). The answer's `token` is what the
+        client then presents as bearer token, until `expiresAt`.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [code, codeVerifier, redirectUri, nonce]
+              properties:
+                code: { type: string, minLength: 1 }
+                codeVerifier: { type: string, minLength: 1 }
+                redirectUri: { type: string, minLength: 1, description: The redirect URI the sign-in was started with. }
+                nonce: { type: string, minLength: 1, description: The nonce the sign-in was started with; the token must carry it. }
+            examples:
+              redeem: { value: { code: SplxlOBeZQQYbYS6WxSbIA, codeVerifier: dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk, redirectUri: 'https://studio.example.com/', nonce: n-0S6_WzA2Mj } }
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              examples:
+                session: { value: { token: eyJhbGciOiJFUzI1NiJ9.e30.c2ln, expiresAt: '2026-12-11T11:30:00Z', actor: dana, roles: [author], permissions: [read, write] } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/session:
+    get:
+      tags: [operations]
+      operationId: getSession
+      summary: Who the caller is and what they may do
+      description: Needs valid credentials and no particular permission.
+      responses:
+        '200':
+          description: The identity behind the credentials of the request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+              examples:
+                author: { value: { actor: dana, roles: [author], permissions: [read, write] } }
+                sharedToken: { value: { actor: api-token, roles: [admin], permissions: [audit, configure, publish, read, write] } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+  /v1/policies:
+    get:
+      tags: [policies]
+      operationId: listPolicies
+      x-permission: read
+      summary: List policies
+      parameters:
+        - name: q
+          in: query
+          description: Case-insensitive text matched against id, description, owner and scope kind.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Policies sorted by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [policies]
+                properties:
+                  policies:
+                    type: array
+                    items: { $ref: '#/components/schemas/PolicySummary' }
+              examples:
+                list:
+                  value:
+                    policies:
+                      - id: agent-tool-guardrail
+                        description: Block risky tool calls made by agents
+                        scopeKind: agent-action
+                        latestVersion: 7
+                        hasDraft: true
+                        draftValid: true
+                        updatedAt: '2026-12-11T10:30:00Z'
+                      - id: transfer-fee
+                        hasDraft: true
+                        draftValid: false
+                        updatedAt: '2026-12-11T09:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [policies]
+      operationId: createPolicy
+      x-permission: write
+      summary: Create a policy as a draft
+      description: |
+        The document needs a valid `id` that no policy uses yet. Everything
+        else may still be incomplete: the draft is saved together with its
+        validation findings. To start from a profile, copy the profile's
+        template into the document (`listProfiles`); nothing is inherited
+        from a profile afterwards.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DraftInput' }
+            examples:
+              new:
+                value:
+                  document:
+                    id: transfer-fee
+                    scope: { kind: pricing }
+      responses:
+        '201':
+          description: The draft was created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Draft' }
+              examples:
+                created:
+                  value:
+                    id: transfer-fee
+                    revision: 1
+                    document: { id: transfer-fee, scope: { kind: pricing } }
+                    updatedAt: '2026-12-11T09:00:00Z'
+                    validation:
+                      valid: false
+                      issues:
+                        - { severity: error, code: SCHEMA, path: '', message: "missing properties 'inputSchema', 'outcomeType', 'language', 'body', 'default', 'onIndeterminate', 'mode'" }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: A policy with this id already exists (`CONFLICT`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+              examples:
+                exists: { value: { error: { code: CONFLICT, message: "policy 'transfer-fee' already exists" } } }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+  /v1/policies/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [policies]
+      operationId: getPolicy
+      x-permission: read
+      summary: One policy with its draft state and latest version
+      responses:
+        '200':
+          description: The policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicySummary' }
+              examples:
+                one:
+                  value: { id: agent-tool-guardrail, description: Block risky tool calls made by agents, scopeKind: agent-action, latestVersion: 7, hasDraft: false, updatedAt: '2026-12-11T10:30:00Z' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/draft:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [authoring]
+      operationId: getDraft
+      x-permission: read
+      summary: The draft of a policy
+      description: |
+        When the policy has no draft but has published versions, the answer is
+        a draft prepared from the latest version with `revision: 0`. It is not
+        stored until `saveDraft` is called.
+      responses:
+        '200':
+          description: The draft.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Draft' }
+              examples:
+                draft:
+                  value:
+                    id: maintenance-window
+                    revision: 3
+                    basedOnVersion: 2
+                    updatedAt: '2026-12-11T10:30:00Z'
+                    document:
+                      id: maintenance-window
+                      scope: { kind: deployment }
+                      inputSchema: { type: object, required: [hourUtc], properties: { hourUtc: { type: integer } } }
+                      language: cel@1
+                      outcomeType: { kind: enum, values: [HOLD] }
+                      body: { kind: rule, id: night-freeze, when: input.hourUtc >= 22, then: { outcome: HOLD } }
+                      default: none
+                      onIndeterminate: error
+                      mode: enforce
+                    validation: { valid: true, issues: [] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [authoring]
+      operationId: saveDraft
+      x-permission: write
+      summary: Save the draft
+      description: |
+        Replaces the draft document. `revision` must be the revision the
+        client last read (0 when the draft does not exist yet); a stale
+        revision is a `CONFLICT`, so two editors cannot overwrite each other
+        silently. The document's `id` must equal the path id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DraftInput' }
+            examples:
+              save:
+                value:
+                  revision: 3
+                  document: { id: maintenance-window, scope: { kind: deployment } }
+      responses:
+        '200':
+          description: The saved draft with its new revision and validation findings.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Draft' }
+              examples:
+                saved:
+                  value:
+                    id: maintenance-window
+                    revision: 4
+                    updatedAt: '2026-12-11T10:31:00Z'
+                    document: { id: maintenance-window, scope: { kind: deployment } }
+                    validation:
+                      valid: false
+                      issues:
+                        - { severity: error, code: SCHEMA, path: '', message: "missing properties 'inputSchema', 'outcomeType', 'language', 'body', 'default', 'onIndeterminate', 'mode'" }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [authoring]
+      operationId: deleteDraft
+      x-permission: write
+      summary: Discard the draft
+      description: Published versions are untouched. A policy that was never published disappears with its draft.
+      responses:
+        '204':
+          description: The draft is gone.
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/publish:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: publishDraft
+      x-permission: publish
+      summary: Publish the draft as the next immutable version
+      description: |
+        Validates the draft with the same Core that Verdict runs. A draft with
+        any error is refused with `INVALID_POLICY` and nothing changes. Then
+        the saved test cases of the policy run against the draft; if one
+        fails, the publish is refused with `TESTS_FAILED` and nothing
+        changes. On
+        success the next version number is assigned, the bundle is rebuilt
+        from the latest version of every policy, and the draft is removed.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                revision: { type: integer, minimum: 1, description: When given, publishing fails with CONFLICT unless the draft is at this revision. }
+            examples:
+              pinned: { value: { revision: 4 } }
+      responses:
+        '201':
+          description: The new version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionSummary' }
+              examples:
+                published:
+                  value:
+                    id: maintenance-window
+                    version: 3
+                    publishedAt: '2026-12-11T10:32:00Z'
+                    bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
+  /v1/policies/{id}/tests:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [authoring]
+      operationId: getTests
+      x-permission: read
+      summary: The saved test cases of a policy
+      responses:
+        '200':
+          description: The test cases. The list is empty when none are saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tests' }
+              examples:
+                tests:
+                  value:
+                    id: maintenance-window
+                    tests:
+                      - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [authoring]
+      operationId: putTests
+      x-permission: write
+      summary: Replace the saved test cases of a policy
+      description: |
+        The cases are stored beside the policy and never travel in a bundle.
+        They are checked for shape only. Whether they pass is answered by
+        `runTests`, and enforced by `publishDraft`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: 'test-cases.schema.json' }
+            examples:
+              tests:
+                value:
+                  tests:
+                    - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
+                    - { name: day is open, input: { hourUtc: 12 }, expect: { status: NOT_APPLICABLE } }
+      responses:
+        '200':
+          description: The stored test cases.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tests' }
+              examples:
+                tests:
+                  value:
+                    id: maintenance-window
+                    tests:
+                      - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+  /v1/policies/{id}/tests/run:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [authoring]
+      operationId: runTests
+      x-permission: read
+      summary: Run the saved test cases against the draft
+      description: Runs against the draft, or the latest version when there is no draft. Nothing is stored. A failing case is a 200 with `passed` false.
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestReport' }
+              examples:
+                failed:
+                  value:
+                    passed: false
+                    total: 1
+                    failed: 1
+                    results:
+                      - name: night is frozen
+                        passed: false
+                        failures: ['outcome: expected "HOLD", got null']
+                        output:
+                          status: NOT_APPLICABLE
+                          obligations: []
+                          trace: { policy: maintenance-window, version: 0, bundle: draft, mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night-freeze, status: NOT_APPLICABLE }] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/InvalidPolicy' }
+  /v1/policies/{id}/diff:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+      - { name: from, in: query, required: true, schema: { type: string }, description: 'A version number or the word draft.' }
+      - { name: to, in: query, required: true, schema: { type: string }, description: 'A version number or the word draft.' }
+    get:
+      tags: [versions]
+      operationId: diffPolicy
+      x-permission: read
+      summary: The differences between two versions, or a version and the draft
+      description: |
+        A structural comparison of the two documents. The order of the keys
+        of an object does not count, and the `version` field is left out.
+        Rules, rows and columns are matched by id, so a rule keeps its path
+        when another is inserted before it; a rule whose position changed is
+        reported as `moved`.
+      responses:
+        '200':
+          description: The changes, in the order of their paths. Empty when the two are the same policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Diff' }
+              examples:
+                changed:
+                  value:
+                    id: maintenance-window
+                    from: '2'
+                    to: draft
+                    changes:
+                      - { path: /body/when, op: changed, from: input.hourUtc >= 23, to: input.hourUtc >= 22 }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/rollback:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: rollbackPolicy
+      x-permission: write
+      summary: Make an earlier version the draft
+      description: |
+        Versions are immutable, so going back is a new version with the old
+        content. This operation replaces the draft with the document of the
+        given version; publishing it runs the same validation and the same
+        saved test cases as any publish. `revision` follows the rule of
+        `saveDraft`, so a draft in progress is never overwritten silently.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                revision: { type: integer, minimum: 0 }
+            examples:
+              back: { value: { version: 2 } }
+      responses:
+        '200':
+          description: The new draft.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Draft' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/policies/{id}/versions:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [versions]
+      operationId: listVersions
+      x-permission: read
+      summary: Version history, newest first
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [versions]
+                properties:
+                  versions:
+                    type: array
+                    items: { $ref: '#/components/schemas/VersionSummary' }
+              examples:
+                history:
+                  value:
+                    versions:
+                      - { id: maintenance-window, version: 3, publishedAt: '2026-12-11T10:32:00Z', bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' }
+                      - { id: maintenance-window, version: 2, publishedAt: '2026-12-10T08:00:00Z', bundle: 'sha256:0000000000000000000000000000000000000000000000000000000000000001' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+      - name: version
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [versions]
+      operationId: getVersion
+      x-permission: read
+      summary: One published version with its document
+      responses:
+        '200':
+          description: The version. Its document carries the assigned `version` and never changes.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Version' }
+              examples:
+                version:
+                  value:
+                    id: maintenance-window
+                    version: 3
+                    publishedAt: '2026-12-11T10:32:00Z'
+                    bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                    document:
+                      id: maintenance-window
+                      version: 3
+                      scope: { kind: deployment }
+                      inputSchema: { type: object, required: [hourUtc], properties: { hourUtc: { type: integer } } }
+                      language: cel@1
+                      outcomeType: { kind: enum, values: [HOLD] }
+                      body: { kind: rule, id: night-freeze, when: input.hourUtc >= 22, then: { outcome: HOLD } }
+                      default: none
+                      onIndeterminate: error
+                      mode: enforce
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/audit:
+    get:
+      tags: [operations]
+      operationId: listAudit
+      x-permission: audit
+      summary: The audit log, newest first
+      description: |
+        Every change made through this API has one entry: who, what and when
+        (FR-2.13). An entry is written in the same transaction as its change
+        and is never updated or removed. `actor` is the identity behind the
+        credentials of the request: with `oidc` the claim named by
+        `studio.auth.oidc.actorClaim` (the subject by default), `api-token`
+        for the shared token, and `anonymous` when the API runs without
+        authentication.
+
+        Actions: `policy.create`, `draft.save`, `draft.discard`,
+        `policy.publish`, `policy.promote`, `policy.rollback`,
+        `tests.replace`, `profile.save`, `profile.delete`, and
+        `environment.initialize`, which Studio itself records once when it
+        first starts on a Registry from before environments existed.
+        `policy` is empty for the entries that are about no single policy.
+      parameters:
+        - { name: policy, in: query, required: false, schema: { type: string }, description: Only the entries of this policy. }
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 }, description: Only entries with a lower seq. Pass the seq of the last entry to read the next page. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+              examples:
+                entries:
+                  value:
+                    entries:
+                      - { seq: 12, time: '2026-12-11T10:32:00Z', actor: api-token, action: policy.publish, policy: maintenance-window, details: { version: 3, revision: 4, testCases: 2, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' } }
+                      - { seq: 11, time: '2026-12-11T10:31:00Z', actor: api-token, action: draft.save, policy: maintenance-window, details: { revision: 4, valid: true } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/validate:
+    post:
+      tags: [authoring]
+      operationId: validateDocument
+      x-permission: read
+      summary: Validate a policy document without saving it
+      description: Runs the schema, the semantic rules and the compilation of every expression. Used for live validation while editing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [document]
+              properties:
+                document: { $ref: '#/components/schemas/Document' }
+            examples:
+              doc: { value: { document: { id: transfer-fee } } }
+      responses:
+        '200':
+          description: The findings. An invalid document is still a successful validation call.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Validation' }
+              examples:
+                invalid:
+                  value:
+                    valid: false
+                    issues:
+                      - { severity: error, code: EXPRESSION, path: /body/rules/0/when, message: "Syntax error: mismatched input '<EOF>'", line: 1, column: 15 }
+                validWithWarning:
+                  value:
+                    valid: true
+                    issues:
+                      - { severity: warning, code: SKIP_CHILD_INDETERMINATE, path: /body/onChildIndeterminate, message: 'onChildIndeterminate: skip ignores rules that fail to evaluate; a failing deny rule will not deny' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+  /v1/test-run:
+    post:
+      tags: [authoring]
+      operationId: testRun
+      x-permission: read
+      summary: Evaluate a policy document against a sample input
+      description: |
+        Evaluates the given document, saved or not, with the same Core that
+        Verdict runs, and returns the output contract. `trace.bundle` is
+        `draft`, and `trace.version` is the document's version or 0. Nothing
+        is stored and nothing is logged as a decision.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [document, input]
+              properties:
+                document: { $ref: '#/components/schemas/Document' }
+                input: { type: object }
+            examples:
+              run:
+                value:
+                  input: { hourUtc: 23 }
+                  document:
+                    id: maintenance-window
+                    scope: { kind: deployment }
+                    inputSchema: { type: object, required: [hourUtc], properties: { hourUtc: { type: integer } } }
+                    language: cel@1
+                    outcomeType: { kind: enum, values: [HOLD] }
+                    body: { kind: rule, id: night-freeze, when: input.hourUtc >= 22, then: { outcome: HOLD } }
+                    default: none
+                    onIndeterminate: error
+                    mode: enforce
+      responses:
+        '200':
+          description: The output of the evaluation, of any status.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [output]
+                properties:
+                  output: { $ref: 'output.schema.json' }
+              examples:
+                fired:
+                  value:
+                    output:
+                      status: FIRED
+                      outcome: HOLD
+                      obligations: []
+                      trace:
+                        policy: maintenance-window
+                        version: 0
+                        bundle: draft
+                        mode: enforce
+                        defaultApplied: false
+                        onIndeterminateApplied: false
+                        evaluated: [{ rule: night-freeze, status: FIRED }]
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+        '422': { $ref: '#/components/responses/InvalidPolicy' }
+  /v1/profiles:
+    get:
+      tags: [profiles]
+      operationId: listProfiles
+      x-permission: read
+      summary: Purpose profiles
+      description: |
+        Presets that pre-fill a new policy (FR-7.7). They are files, not code:
+        the built-in ones ship with Studio and `studio.profiles.dir` adds more.
+        The UI copies `template` into the new document and asks the author for
+        each field in `authorMustSet`.
+      responses:
+        '200':
+          description: Profiles sorted by id.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [profiles]
+                properties:
+                  profiles:
+                    type: array
+                    items: { $ref: '#/components/schemas/Profile' }
+              examples:
+                profiles:
+                  value:
+                    profiles:
+                      - id: business-rule
+                        name: Business rule
+                        description: Computes a value such as a fee, a tier or a route.
+                        builtIn: true
+                        template: { scope: { kind: business-rule }, language: cel@1, onIndeterminate: error, mode: enforce }
+                        authorMustSet:
+                          - { field: default, hint: The value to return when no rule matches., example: { outcome: 0 } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/profiles/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+    put:
+      tags: [profiles]
+      operationId: putProfile
+      x-permission: configure
+      summary: Add or replace a custom profile
+      description: |
+        Stores a profile in the Registry (FR-7.7), so every Studio instance
+        on that Registry offers it for new policies. The body is the
+        profile as in `config/profile.schema.json`; its template, filled
+        with the examples of the fields the author must set, has to be a
+        valid policy. A built-in profile, or one from the profiles
+        directory, cannot be replaced this way (`CONFLICT`). A profile only
+        pre-fills a new policy: changing or removing it changes no policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, description: 'A profile document (`config/profile.schema.json`).' }
+            examples:
+              routing:
+                value:
+                  id: routing
+                  name: Routing rule
+                  description: Chooses a queue for a request.
+                  template: { scope: { kind: business-rule }, language: cel@1, inputSchema: { type: object, properties: {} }, outcomeType: { kind: value, schema: { type: string } }, body: { kind: ruleSet, combinator: first-match, rules: [{ id: example-rule, when: 'false', then: { outcome: general } }] }, onIndeterminate: error, mode: enforce }
+                  authorMustSet:
+                    - { field: default, hint: The queue when no rule matches., example: { outcome: general } }
+      responses:
+        '200':
+          description: The stored profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [profiles]
+      operationId: deleteProfile
+      x-permission: configure
+      summary: Remove a custom profile
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/environments:
+    get:
+      tags: [versions]
+      operationId: listEnvironments
+      x-permission: read
+      summary: The environments, in promotion order
+      description: |
+        The environments of `studio.environments` (FR-2.11, ADR-020). A
+        publish makes the new version active in the first one. `bundle` is
+        absent while nothing was deployed to an environment.
+      responses:
+        '200':
+          description: The environments.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [environments]
+                properties:
+                  environments:
+                    type: array
+                    items: { $ref: '#/components/schemas/Environment' }
+              examples:
+                two:
+                  value:
+                    environments:
+                      - { name: dev, policies: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', updatedAt: '2026-12-11T10:32:00Z' }
+                      - { name: prod, policies: 0 }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/policies/{id}/promote:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: promoteVersion
+      x-permission: publish
+      summary: Make a version active in an environment
+      description: |
+        Rebuilds the bundle of `environment` with this version of the
+        policy; the other policies there keep their versions. The version
+        is the stored, immutable one: nothing is compiled anew from a
+        draft. Into the first environment any published version may go,
+        which is how an environment is put back to an earlier version
+        without a new one. Into a later environment only a version that
+        was active in the environment before it (`CONFLICT` otherwise).
+        Promoting the version that is already active changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version, environment]
+              properties:
+                version: { type: integer, minimum: 1 }
+                environment: { type: string }
+            examples:
+              toProd: { value: { version: 3, environment: prod } }
+      responses:
+        '200':
+          description: The version is active in the environment.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Promotion' }
+              examples:
+                promoted: { value: { id: maintenance-window, version: 3, environment: prod, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The version was never active in the environment before this one (`CONFLICT`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+              examples:
+                skipped: { value: { error: { code: CONFLICT, message: "version 3 of 'maintenance-window' was never active in staging; promote it there first" } } }
+  /v1/bundles/latest:
+    get:
+      tags: [bundles]
+      operationId: getLatestBundle
+      summary: The current bundle
+      description: |
+        The bundle built by the latest publish (ADR-005, ADR-012): a
+        deterministic gzip-wrapped tar identified by the SHA-256 of its
+        bytes. `ETag` is that identity in quotes. Verdict polls with
+        `If-None-Match` and gets `304` while nothing changed (FR-3.2).
+
+        Authentication is separate from the management API: when
+        `studio.interfaces.bundles.apiKey` is set, the request needs it as a
+        bearer token; otherwise the endpoint is open.
+      security:
+        - {}
+        - bundleKey: []
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment whose bundle is asked for (`verdict.sync.environment`). Required when Studio has more than one environment.
+          schema: { type: string }
+        - name: If-None-Match
+          in: header
+          description: The ETag of the bundle the caller already has.
+          schema: { type: string }
+        - name: X-Verdict-Instance
+          in: header
+          description: |
+            The name of the runtime instance that asks. With it, Studio keeps
+            what the X-Verdict headers of this request say, for the fleet
+            view (`GET /v1/runtimes`, FR-2.12, ADR-021). Without it nothing
+            is kept. A value that does not match its pattern is ignored and
+            never fails the request.
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }
+        - name: X-Verdict-Bundle
+          in: header
+          description: The hash of the bundle the instance has active. Absent when it has none.
+          schema: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        - name: X-Verdict-Started
+          in: header
+          description: When the instance started.
+          schema: { type: string, format: date-time }
+        - name: X-Verdict-Interval
+          in: header
+          description: The poll interval of the instance, in seconds. Studio calls an instance silent after three intervals without a request.
+          schema: { type: integer, minimum: 0, maximum: 86400 }
+        - name: X-Verdict-Error
+          in: header
+          description: The error of the instance's last synchronization, on one line. Absent when it went well. Studio keeps the first 300 characters.
+          schema: { type: string }
+        - name: X-Verdict-Push
+          in: header
+          description: Whether the instance's notification stream is open. Absent when it does not listen for notifications.
+          schema: { type: string, enum: [connected, disconnected] }
+      responses:
+        '200':
+          description: The bundle.
+          headers:
+            ETag:
+              description: The bundle hash in quotes, for example "sha256:4b1f…".
+              required: true
+              schema: { type: string, pattern: '^"sha256:[0-9a-f]{64}"$' }
+            X-Bundle-Hash:
+              description: The bundle hash without quotes.
+              required: true
+              schema: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+            X-Bundle-Signature:
+              description: |
+                Present when Studio has a signing key (ADR-018). A detached
+                Ed25519 signature over the bytes `pm-bundle-v1:` followed by
+                the bundle hash, as `ed25519:<key id>:<base64 signature>`.
+                The key id is the first 16 hex characters of the SHA-256 of
+                the public key.
+              required: false
+              schema: { type: string, pattern: '^ed25519:[0-9a-f]{16}:[A-Za-z0-9+/]{86}==$' }
+          content:
+            application/vnd.policy-manager.bundle+gzip:
+              schema: { type: string, contentEncoding: binary }
+        '304':
+          description: The caller's bundle is current. No body.
+          headers:
+            ETag:
+              required: true
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404':
+          description: Nothing has been published yet (`NOT_FOUND`), or the bundle endpoint is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+              examples:
+                nothingPublished: { value: { error: { code: NOT_FOUND, message: no bundle has been published yet } } }
+                disabled: { value: { error: { code: ENDPOINT_DISABLED, message: the bundle endpoint is disabled } } }
+  /v1/bundles/events:
+    get:
+      tags: [bundles]
+      operationId: watchBundles
+      summary: Notification of new bundles
+      description: |
+        A server-sent event stream (FR-3.4, FR-8.13) that says when an
+        environment has a new bundle. An event carries the environment and
+        the bundle hash and nothing else; the bundle itself is pulled from
+        `GET /v1/bundles/latest` and checked as always, so the stream is a
+        hint and never a source of policy.
+
+        ```
+        event: bundle
+        data: {"environment":"prod","hash":"sha256:4b1f…"}
+        ```
+
+        The first event of a stream is the current bundle, when there is
+        one, so a client that was away misses nothing. Comment lines
+        (starting with `:`) are sent as keep-alives every
+        `studio.distribution.push.sse.keepAlive`. A hash is announced once
+        per stream; when several changes follow each other quickly, a slow
+        client may see only the newest.
+
+        The stream is switched on with
+        `studio.distribution.push.sse.enabled` and belongs to the bundle
+        endpoint: the same switch, the same key and the same rules for the
+        environment. Polling stays the fallback (`verdict.sync.interval`).
+      security:
+        - {}
+        - bundleKey: []
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment to watch. Required when Studio has more than one environment.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The event stream. It stays open until the client or Studio closes it.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404':
+          description: The environment is unknown (`NOT_FOUND`), or notification or the bundle endpoint is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '503':
+          description: As many streams are open as `studio.distribution.push.sse.maxStreams` allows (`OVERLOADED`). The caller keeps polling and may try again after `Retry-After` seconds.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait before opening a stream again. }
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+              examples:
+                full: { value: { error: { code: OVERLOADED, message: '1000 notification streams are open, which is the limit (studio.distribution.push.sse.maxStreams); keep polling' } } }
+  /v1/runtimes:
+    get:
+      tags: [operations]
+      operationId: listRuntimes
+      x-permission: read
+      summary: The fleet of runtime instances
+      description: |
+        Every runtime instance that asked for a bundle within the last day
+        (FR-2.12, ADR-021), sorted by id. What is shown is what the instance
+        said with its last request, so it is as old as `lastSeen`; an
+        instance that just took a new bundle shows it with its next request.
+
+        `status` is derived: `silent` when the instance has not asked for
+        three of its poll intervals (at least 30 seconds), otherwise
+        `failing` when its last synchronization failed, otherwise `behind`
+        when its bundle is not the current one of its environment,
+        otherwise `healthy`.
+      responses:
+        '200':
+          description: The instances.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeList' }
+              examples:
+                two:
+                  value:
+                    runtimes:
+                      - { id: verdict-7c9d4-x2x8k, environment: prod, status: healthy, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', expectedBundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', lastSeen: '2026-12-11T10:32:05Z', startedAt: '2026-12-10T07:00:00Z', pollSeconds: 10, push: connected }
+                      - { id: verdict-7c9d4-q8r2m, environment: prod, status: failing, expectedBundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', lastSeen: '2026-12-11T10:32:01Z', pollSeconds: 10, lastError: 'the bundle is not signed' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: 'With `studio.auth.mode: oidc`, a JSON Web Token of the configured identity provider (FR-2.14). With mode `token`, the shared token of `studio.auth.token`: minimal local authentication, not for production (FR-2.6). With mode `none` no credentials are needed.'
+    bundleKey:
+      type: http
+      scheme: bearer
+      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`.
+  parameters:
+    PolicyId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+  responses:
+    MalformedRequest:
+      description: The body is not valid JSON or does not match the request schema (`MALFORMED_REQUEST`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            malformed: { value: { error: { code: MALFORMED_REQUEST, message: "missing property 'document'" } } }
+    Unauthenticated:
+      description: Missing or wrong credentials (`UNAUTHENTICATED`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            badToken: { value: { error: { code: UNAUTHENTICATED, message: missing or invalid credentials } } }
+    Forbidden:
+      description: The credentials are valid, but none of the caller's roles holds the permission the operation needs (`FORBIDDEN`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            forbidden: { value: { error: { code: FORBIDDEN, message: "this needs the permission 'publish', which none of your roles has" } } }
+    NotFound:
+      description: No such policy, draft or version (`NOT_FOUND`), or the management API is switched off (`ENDPOINT_DISABLED`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            notFound: { value: { error: { code: NOT_FOUND, message: "policy 'nope' does not exist" } } }
+    Conflict:
+      description: The draft changed since it was read (`CONFLICT`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            stale: { value: { error: { code: CONFLICT, message: 'the draft is at revision 5, the request was based on revision 3' } } }
+    RequestTooLarge:
+      description: The body is over the request or policy size limit (`REQUEST_TOO_LARGE`).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            tooLarge: { value: { error: { code: REQUEST_TOO_LARGE, message: the policy document is larger than 262144 bytes } } }
+    InvalidPolicy:
+      description: The document does not pass validation (`INVALID_POLICY`). `details.issues` lists the findings.
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            invalid:
+              value:
+                error:
+                  code: INVALID_POLICY
+                  message: the draft has 1 error and cannot be published
+                  details:
+                    issues:
+                      - { severity: error, code: SCHEMA, path: '', message: "missing property 'default'" }
+    NotPublishable:
+      description: The draft does not pass validation (`INVALID_POLICY`, `details.issues` lists the findings), or a saved test case fails against it (`TESTS_FAILED`, `details.report` is the test report).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            invalid:
+              value:
+                error:
+                  code: INVALID_POLICY
+                  message: the draft has 1 error
+                  details:
+                    issues:
+                      - { severity: error, code: SCHEMA, path: '', message: "missing property 'default'" }
+            testsFailed:
+              value:
+                error:
+                  code: TESTS_FAILED
+                  message: '1 of 2 saved test cases failed: night is frozen: outcome: expected "HOLD", got null'
+  schemas:
+    AuthInfo:
+      type: object
+      additionalProperties: false
+      required: [mode]
+      properties:
+        mode: { enum: [token, oidc, none] }
+        signIn:
+          type: object
+          additionalProperties: false
+          required: [authorizationEndpoint, clientId, scopes]
+          properties:
+            authorizationEndpoint: { type: string }
+            clientId: { type: string }
+            scopes: { type: string, description: Separated by spaces. }
+    Session:
+      type: object
+      additionalProperties: false
+      required: [actor, roles, permissions]
+      properties:
+        token: { type: string, description: 'Only in the answer of `redeemCode`.' }
+        expiresAt: { type: string, format: date-time, description: 'Only in the answer of `redeemCode`.' }
+        actor: { type: string, description: The name recorded in the audit log. }
+        roles:
+          type: array
+          items: { enum: [viewer, author, reviewer, publisher, admin] }
+        permissions:
+          type: array
+          items: { enum: [read, write, publish, audit, configure] }
+    Tests:
+      type: object
+      additionalProperties: false
+      required: [id, tests]
+      properties:
+        id: { type: string }
+        tests: { $ref: 'test-cases.schema.json#/properties/tests' }
+    TestReport:
+      type: object
+      additionalProperties: false
+      required: [passed, total, failed, results]
+      properties:
+        passed: { type: boolean }
+        total: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, passed, output]
+            properties:
+              name: { type: string }
+              passed: { type: boolean }
+              failures: { type: array, items: { type: string }, description: One line per expected part that differs. }
+              output: { $ref: 'output.schema.json' }
+    AuditEntry:
+      type: object
+      additionalProperties: false
+      required: [seq, time, actor, action, policy]
+      properties:
+        seq: { type: integer, minimum: 1, description: Ascending, in the order the changes were made. }
+        time: { type: string, format: date-time }
+        actor: { type: string }
+        action: { enum: [policy.create, draft.save, draft.discard, policy.publish, policy.promote, policy.rollback, tests.replace, profile.save, profile.delete, environment.initialize] }
+        policy: { type: string }
+        details: { type: object, description: 'What changed: the revision, the version, the bundle, the number of test cases.' }
+    Diff:
+      type: object
+      additionalProperties: false
+      required: [id, from, to, changes]
+      properties:
+        id: { type: string }
+        from: { type: string }
+        to: { type: string }
+        changes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, op]
+            properties:
+              path: { type: string, description: 'A JSON pointer. Elements of rules, rows and columns are named by id.' }
+              op: { enum: [added, removed, changed, moved] }
+              from: {}
+              to: {}
+    Document:
+      description: A policy document as plain JSON. A draft may be incomplete; `policy.schema.json` describes a complete one.
+      type: object
+    DraftInput:
+      type: object
+      additionalProperties: false
+      required: [document]
+      properties:
+        document: { $ref: '#/components/schemas/Document' }
+        revision: { type: integer, minimum: 0, description: The revision this change is based on. saveDraft answers 400 MALFORMED_REQUEST without it when a draft exists, and accepts its absence or 0 when it creates the draft. Ignored by createPolicy. }
+    Issue:
+      type: object
+      additionalProperties: false
+      required: [severity, code, path, message]
+      properties:
+        severity: { enum: [error, warning] }
+        code: { type: string, description: Stable code. SCHEMA for a violation of spec/policy.schema.json, otherwise a semantic rule code from spec/policy.md such as EXPRESSION. A warning carries an analysis code such as UNREACHABLE_RULE or OVERLAP and never makes the document invalid. }
+        path: { type: string, description: JSON pointer into the document. Empty for the document itself. }
+        message: { type: string }
+        line: { type: integer, description: Line in the expression at path, when known. }
+        column: { type: integer }
+    Validation:
+      type: object
+      additionalProperties: false
+      required: [valid, issues]
+      properties:
+        valid: { type: boolean, description: True when there is no issue of severity error. }
+        issues:
+          type: array
+          items: { $ref: '#/components/schemas/Issue' }
+    Draft:
+      type: object
+      additionalProperties: false
+      required: [id, revision, document, validation]
+      properties:
+        id: { type: string }
+        revision: { type: integer, minimum: 0, description: Increases with every save. 0 means not stored yet. }
+        basedOnVersion: { type: integer, minimum: 1, description: The published version this draft started from. }
+        document: { $ref: '#/components/schemas/Document' }
+        updatedAt: { type: string, format: date-time }
+        validation: { $ref: '#/components/schemas/Validation' }
+    PolicySummary:
+      type: object
+      additionalProperties: false
+      required: [id, hasDraft]
+      properties:
+        id: { type: string }
+        description: { type: string }
+        owner: { type: string }
+        scopeKind: { type: string }
+        latestVersion: { type: integer, minimum: 1, description: Absent until the first publish. }
+        hasDraft: { type: boolean }
+        draftValid: { type: boolean, description: Present when there is a draft. }
+        updatedAt: { type: string, format: date-time }
+        deployed:
+          type: array
+          description: The environments the policy is active in, in promotion order. Absent while it is active in none.
+          items:
+            type: object
+            additionalProperties: false
+            required: [environment, version]
+            properties:
+              environment: { type: string }
+              version: { type: integer, minimum: 1 }
+    Environment:
+      type: object
+      additionalProperties: false
+      required: [name, policies]
+      properties:
+        name: { type: string }
+        policies: { type: integer, minimum: 0, description: How many policies are active in the environment. }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        updatedAt: { type: string, format: date-time }
+    RuntimeList:
+      type: object
+      additionalProperties: false
+      required: [runtimes]
+      properties:
+        runtimes:
+          type: array
+          items: { $ref: '#/components/schemas/Runtime' }
+    Runtime:
+      type: object
+      additionalProperties: false
+      required: [id, environment, status, lastSeen]
+      properties:
+        id: { type: string }
+        environment: { type: string, description: The environment whose bundle the instance asks for. }
+        status: { type: string, enum: [healthy, behind, failing, silent] }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle the instance said it has active. Absent when it has none. }
+        expectedBundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The current bundle of the environment. Absent while nothing is deployed there. }
+        lastSeen: { type: string, format: date-time, description: When Studio last got a bundle request from the instance. }
+        startedAt: { type: string, format: date-time }
+        pollSeconds: { type: integer, minimum: 1 }
+        push: { type: string, enum: [connected, disconnected], description: The state of the instance's notification stream. Absent when it does not listen for notifications. }
+        lastError: { type: string, description: The error of the instance's last synchronization. Absent when it went well. }
+    Promotion:
+      type: object
+      additionalProperties: false
+      required: [id, version, environment, bundle]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        environment: { type: string }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle of the environment after the promotion. }
+    VersionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, version, publishedAt, bundle]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        publishedAt: { type: string, format: date-time }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle of the first environment that this publish produced. }
+    Version:
+      type: object
+      additionalProperties: false
+      required: [id, version, publishedAt, bundle, document]
+      properties:
+        id: { type: string }
+        version: { type: integer, minimum: 1 }
+        publishedAt: { type: string, format: date-time }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        document: { $ref: 'policy.schema.json' }
+    Profile:
+      type: object
+      additionalProperties: false
+      required: [id, name, description, template, builtIn]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        builtIn: { type: boolean }
+        template: { type: object, description: A partial policy document to copy into a new draft. }
+        authorMustSet:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, hint, example]
+            properties:
+              field: { type: string }
+              hint: { type: string }
+              example: {}

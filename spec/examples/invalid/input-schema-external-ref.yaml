@@ -1,0 +1,17 @@
+# inputSchema must be self-contained: a $ref to a file or URL is refused and never fetched.
+id: external-ref
+scope: { kind: test }
+inputSchema:
+  type: object
+  properties:
+    user: { $ref: "file:///etc/hostname" }
+language: cel@1
+outcomeType: { kind: enum, values: [ALLOW, DENY], closed: DENY, open: ALLOW }
+body:
+  kind: rule
+  id: r1
+  when: "true"
+  then: { outcome: ALLOW }
+default: { outcome: DENY }
+onIndeterminate: fail-closed
+mode: enforce

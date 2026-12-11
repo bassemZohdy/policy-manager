@@ -1,0 +1,26 @@
+# Built-in profile: authorization. Default-deny: nothing is permitted unless a rule says so (ADR-006).
+id: authorization
+name: Authorization
+description: Decides whether a subject may perform an action on a resource. Denies unless a rule permits, and a failure denies.
+template:
+  description: ''
+  scope: { kind: data-access }
+  inputSchema:
+    type: object
+    required: [subject, action, resource]
+    properties:
+      subject: { type: object }
+      action: { type: string }
+      resource: { type: object }
+  language: cel@1
+  outcomeType: { kind: enum, values: [PERMIT, DENY], closed: DENY, open: PERMIT }
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+      - id: example-rule
+        when: 'false'
+        then: { outcome: PERMIT, reason: Replace this rule }
+  default: { outcome: DENY, reason: No rule permits this request }
+  onIndeterminate: { outcome: DENY }
+  mode: enforce

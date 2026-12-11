@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/decide-batch-response.schema.json",
+  "title": "Batch decide response",
+  "description": "One result per request, in the order of the requests (FR-4.6). Every result of one response was decided against the same bundle. A result is either the output a single decide would return, or the error a single decide would return for that request.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["results"],
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["output"],
+            "properties": { "output": { "$ref": "output.schema.json" } }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["error"],
+            "properties": { "error": { "$ref": "error.schema.json#/properties/error" } }
+          }
+        ]
+      }
+    }
+  }
+}

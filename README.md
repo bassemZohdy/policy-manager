@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: planning.** This repository currently holds requirements, architecture decision records and a phased plan only. See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry, bundle notification over SSE, the fleet view, Unix socket listeners, static analysis warnings, the visual condition builder and decision table editor, and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -136,33 +136,40 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `id`, `description`, `owner` | Identity and ownership |
 | `scope` | What the policy applies to, so callers know when to ask it |
 | `inputSchema` | The facts it needs (JSON Schema) |
-| `outcomeType` | An enum (ALLOW/DENY/MODIFY) or a typed value |
+| `outcomeType` | `{ kind: enum, values, closed?, open? }` for a decision enum such as ALLOW/DENY/MODIFY, or `{ kind: value, schema }` for a typed value |
 | `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
 | `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
 | `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
 
-Illustrative example. The condition syntax is a placeholder until the expression language is chosen in Phase 0.
+The schema is [spec/policy.schema.json](spec/policy.schema.json) and the semantics are in [spec/policy.md](spec/policy.md). The two examples below are shortened from [spec/examples/valid](spec/examples/valid), which CI validates.
 
 ```yaml
 id: agent-tool-guardrail
 description: Block risky tool calls made by agents
 scope: { kind: agent-action }
-inputSchema: ref://schemas/agent-action
-language: cel@1                  # illustrative until ADR-009 is accepted
-outcomeType: Decision            # ALLOW | DENY | MODIFY
-combinator: deny-overrides
+inputSchema:
+  type: object
+  required: [tool]
+  properties:
+    tool: { type: string }
+    recipientDomain: { type: string }
+language: cel@1
+outcomeType: { kind: enum, values: [ALLOW, DENY, MODIFY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+    - id: block-external-email
+      when: input.tool == "send_email" && input.recipientDomain != "example.org"
+      then:
+        outcome: DENY
+        reason: External email is not allowed
+        obligations: [{ type: log }]
 default: { outcome: ALLOW }
-onIndeterminate: fail-closed
+onIndeterminate: fail-closed     # alias for { outcome: DENY }, the closed value
 mode: enforce
-rules:
-  - id: block-external-email
-    when: input.tool == "send_email" && input.recipientDomain != "example.org"
-    then:
-      outcome: DENY
-      reason: External email is not allowed
-      obligations: [{ type: log }]
 ```
 
 A security policy uses the same model with a different default. Nothing is allowed unless a rule says so:
@@ -171,17 +178,25 @@ A security policy uses the same model with a different default. Nothing is allow
 id: records-access
 description: Who may read a record
 scope: { kind: data-access }
-inputSchema: ref://schemas/data-access
+inputSchema:
+  type: object
+  required: [action, user, resource]
+  properties:
+    action: { type: string }
+    user: { type: string }
+    resource: { type: object, required: [owner], properties: { owner: { type: string } } }
 language: cel@1
-outcomeType: Decision            # ALLOW | DENY
-combinator: first-match
+outcomeType: { kind: enum, values: [ALLOW, DENY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: owner-can-read
+      when: input.action == "read" && input.user == input.resource.owner
+      then: { outcome: ALLOW }
 default: { outcome: DENY, reason: No rule allows this access }
 onIndeterminate: fail-closed
 mode: enforce
-rules:
-  - id: owner-can-read
-    when: input.action == "read" && input.user == input.resource.owner
-    then: { outcome: ALLOW }
 ```
 
 ### Output contract (identical for every purpose)
@@ -198,12 +213,13 @@ rules:
     "bundle": "sha256:...",
     "mode": "enforce",
     "defaultApplied": false,
-    "evaluated": [{ "rule": "block-external-email", "fired": true }]
+    "onIndeterminateApplied": false,
+    "evaluated": [{ "rule": "block-external-email", "status": "FIRED" }]
   }
 }
 ```
 
-`status` is `FIRED`, `NOT_APPLICABLE` or `INDETERMINATE`. `outcome` is present only when `FIRED`. `trace.defaultApplied` is true when no rule fired and the policy's `default` produced the result, so an audit can tell a rule that denied from a default that denied.
+`status` is `FIRED`, `NOT_APPLICABLE` or `INDETERMINATE`. `outcome` is present only when `FIRED`. `trace.defaultApplied` is true when no rule fired and the policy's `default` produced the result, so an audit can tell a rule that denied from a default that denied. `trace.onIndeterminateApplied` says the same for a result produced by `onIndeterminate`, and `trace.indeterminate` then names the cause. Each entry of `trace.evaluated` carries the status of one rule. The schema is [spec/output.schema.json](spec/output.schema.json).
 
 ### Purposes are profiles, not different systems
 
@@ -242,11 +258,11 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-1.1 | A policy is a declarative document validated against a published JSON Schema. | 1 |
 | FR-1.2 | Fields: id, description, owner, scope, inputSchema, outcomeType, language, body, default, onIndeterminate, mode. In phase 1 only `enforce` mode exists. | 1 |
 | FR-1.3 | A rule is a condition plus an outcome (fixed or computed from the input). Evaluation yields FIRED, NOT_APPLICABLE or INDETERMINATE. | 1 |
-| FR-1.4 | Rule sets with combinators. Phase 1: deny-overrides and first-match. Later: permit-overrides, priority, sum, max. | 1, 2 |
+| FR-1.4 | Rule sets with combinators. Phase 1: deny-overrides and first-match. Phase 2: permit-overrides, priority, sum, max ([spec/policy.md](spec/policy.md)). | 1, 2 |
 | FR-1.5 | Outcomes are typed: an enum or a typed JSON value declared inline. | 1 |
 | FR-1.6 | The output carries a reason and a list of obligations. | 1 |
 | FR-1.7 | Conditions are deterministic. No I/O, clock or randomness. Time and other context arrive as input. | 1 |
-| FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). | 2 |
+| FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). More than one matching row under `unique` is `INDETERMINATE`, never a silent pick ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-1.9 | Shared outcome-type registry so callers know what to expect. | 3 |
 | FR-1.10 | Policy composition by reference, validated as acyclic. | 3 |
 | FR-1.11 | Evaluator leaves: external engine, classifier, agent. | 4 |
@@ -262,14 +278,14 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-2.4 | Test console: run sample inputs against a draft and show the output and trace. | 1 |
 | FR-2.5 | Publish creates an immutable version and a bundle. Version history is visible. | 1 |
 | FR-2.6 | Minimal local authentication, clearly marked as non-production. | 1 |
-| FR-2.7 | Saved test cases with expected outputs, all run before publish. | 2 |
-| FR-2.8 | Version diff and rollback. | 2 |
-| FR-2.9 | Visual rule builder and decision table editor. | 2 |
-| FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts. | 2 |
-| FR-2.11 | Environments (for example dev, staging, prod) and promotion between them. | 2 |
-| FR-2.12 | Fleet view: runtime instances, active bundle, last sync, health. | 2 |
-| FR-2.13 | Audit log of every change: who, what, when. | 2 |
-| FR-2.14 | OIDC authentication and RBAC (author, reviewer, publisher, viewer, admin). | 2 |
+| FR-2.7 | Saved test cases with expected outputs, all run before publish. A draft that fails one is not published. | 2 |
+| FR-2.8 | Version diff and rollback. A rollback is a new version with the content of an earlier one, published through the same checks. | 2 |
+| FR-2.9 | Visual rule builder and decision table editor. Conditions that compare a field with a value are built from controls; anything else stays an expression. | 2 |
+| FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts (codes and limits in [spec/policy.md](spec/policy.md)). | 2 |
+| FR-2.11 | Environments (for example dev, staging, prod) and promotion between them ([ADR-020](docs/adr/020-environments-and-promotion.md)). | 2 |
+| FR-2.12 | Fleet view: runtime instances, active bundle, last sync, health ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). | 2 |
+| FR-2.13 | Audit log of every change: who, what, when. Entries are written with the change and cannot be edited or removed. | 2 |
+| FR-2.14 | OIDC authentication and RBAC (author, reviewer, publisher, viewer, admin). What each role may do is the table in `spec/roles.yaml` ([ADR-019](docs/adr/019-authentication-and-roles.md)). | 2 |
 | FR-2.15 | Review and approval workflow before publish or promotion. | 3 |
 | FR-2.16 | Decision log explorer with filters and a per-decision trace view. | 3 |
 | FR-2.17 | Namespaces to separate teams or organisational units. | 3 |
@@ -280,7 +296,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 |---|---|---|
 | FR-3.1 | Publishing compiles the active policies of an environment into an immutable, content-addressed bundle. | 1 |
 | FR-3.2 | Verdict polls for the latest bundle with conditional requests, validates it, swaps it atomically and keeps the last-known-good bundle. | 1 |
-| FR-3.3 | Bundles are signed and Verdict verifies signatures. | 2 |
+| FR-3.3 | Bundles are signed and Verdict verifies signatures. An unsigned or wrongly signed bundle is rejected and the active bundle stays ([ADR-018](docs/adr/018-bundle-signing.md)). | 2 |
 | FR-3.4 | Notification of new bundles over SSE (FR-8.13), with polling as fallback. | 2 |
 | FR-3.5 | Verdict can start from a local bundle file (Studio down at boot, air-gapped). | 2 |
 | FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle. | 3 |
@@ -308,7 +324,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 |---|---|---|
 | FR-5.1 | Every decision emits a structured record: timestamp, policy, version, bundle hash, input, output, trace, latency, caller identity. Phase 1 writes JSON lines to stdout. | 1 |
 | FR-5.2 | Logging is asynchronous and never blocks a decision. A bounded buffer drops and counts overflow. | 2 |
-| FR-5.3 | Per-policy field redaction or masking in logs. | 2 |
+| FR-5.3 | Per-policy field redaction or masking in logs: `log.redact` in the policy ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-5.4 | Log shipping to a store, with retention settings. | 3 |
 | FR-5.5 | Replay: re-run historical inputs against another policy version (what-if). | 3 |
 | FR-5.6 | Feedback analytics: rules that fire often, conflict, or are overridden by humans, feeding reviewed changes. Changes are never applied automatically. | 5 |
@@ -317,7 +333,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-6.1 | CLI for validate, test, publish and diff, for use in CI. | 2 |
+| FR-6.1 | CLI for validate, test, publish and diff, for use in CI ([cli/README.md](cli/README.md)). | 2 |
 | FR-6.2 | External engine leaves: OPA/Rego and DMN. | 4 |
 | FR-6.3 | Classifier leaf for content guardrails. | 4 |
 | FR-6.4 | Agent leaf, shadow or advisory only. Promotion to enforce is reviewed. Deterministic leaves run first so the agent is called only when they have not already decided. | 4 |
@@ -413,11 +429,13 @@ These figures refine NFR-1, NFR-2, NFR-14 and NFR-15. They are hypotheses to val
 - Report latency percentiles from a histogram, never averages, and run long enough to include garbage collection and bundle reloads.
 - Report the interface cost and the input-conversion cost separately from evaluation (NFR-14, NFR-15).
 
-**Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
+**Baseline (2026-12-11).** The first run is recorded in [bench/BASELINE.md](bench/BASELINE.md). Policies of 10 and 100 rules meet every target, both interfaces meet the added-latency targets at every size, and no request failed during bundle reloads. A 1,000-rule policy evaluated to its last rule misses the in-process targets (p50 2.51 ms) and the throughput targets. The profile puts the cost in expression evaluation, not in the runtime, so the trigger below is not met. Evaluating every rule of a 1,000-rule policy cannot reach 0.2 ms in any implementation measured, so the targets for large policies need either the rule indexing of Phase 5 or a figure stated per rule evaluated. The targets in the table are left as proposed until the owner decides.
+
+**Trigger to revisit the Verdict implementation language** (recorded in ADR-017, decision D13). If the chosen language misses the p99 targets above after profiling, the decision in ADR-008 is revisited. Profile first, because the bottleneck may be serialization, policy lookup or logging, which a different language does not fix. A second Verdict runtime, for example in Rust, is considered only if the profile points at the runtime itself, or if a capability required on the decision path cannot be provided inside the existing runtime. It must keep the same policy contract, input and decision shape, and engine interface (ADR-015), so that a second runtime is an added implementation and not a second product.
 
 ---
 
-## 6. Decision API (sketch)
+## 6. Decision API
 
 ```
 POST /v1/decide
@@ -428,7 +446,7 @@ POST /v1/decide
 }
 ```
 
-The response is the output contract from section 4. The final request and response shapes are fixed in Phase 0 (spec) and covered by the conformance vectors.
+The response is the output contract from section 4. The request and response shapes are fixed in [spec/decision-api.openapi.yaml](spec/decision-api.openapi.yaml), the errors in [spec/error-model.yaml](spec/error-model.yaml), and both are covered by the conformance vectors in [spec/conformance](spec/conformance/README.md).
 
 The same contract is offered through other interfaces as they are added (gRPC, Unix socket listeners, standards adapters), as described in the Interfaces section of section 3 and in FR-8.1 to FR-8.14. A decision of any status is a successful response on every interface. Errors are for requests that cannot be answered, such as an unknown policy.
 
@@ -464,7 +482,7 @@ Phase 1 is valid when all of these hold:
 
 ## 8. Open decisions
 
-D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/README.md) are accepted. D13 remains proposed for Phase 0 review. D8 and D9 only matter later, so they are revisited when their phase starts.
+D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/README.md) are accepted. D13 has been reviewed and remains proposed until the owner accepts it. D8 and D9 only matter later, so they are revisited when their phase starts.
 
 | # | Decision | Notes |
 |---|---|---|
@@ -480,7 +498,11 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
 | D12 | Interfaces and interface feature flags | Accepted 2026-12-09 and amended: HTTP/JSON reference and optional gRPC unary in Phase 1, gRPC batch and Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE notification Phase 2; externally configured flags and minimal defaults ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
-| D13 | Runtime flavors and performance budget | Proposed: one Verdict runtime first; evaluate Cedar for authorization-shaped policies and review conditions for a second runtime ([ADR-017](docs/adr/017-runtime-flavors-and-performance-budget.md)). |
+| D13 | Runtime flavors and performance budget | Proposed, reviewed 2026-12-11 and awaiting the owner's acceptance: one Verdict runtime; Cedar as an evaluator leaf served by cedar-go inside it (Phase 4), for authorization-shaped policies; a second runtime only if the profile of a missed p99 target points at the runtime itself, or a decision-path capability cannot be met inside it. Neither holds as of the first baseline ([ADR-017](docs/adr/017-runtime-flavors-and-performance-budget.md)). |
+| D14 | Bundle signing | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a detached Ed25519 signature over the bundle hash, sent beside the bundle; Studio signs when it serves, Verdict verifies against the public keys it is configured to trust; no rollback protection yet ([ADR-018](docs/adr/018-bundle-signing.md)). |
+| D15 | Authentication modes and Studio roles | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: JWT and mTLS on the decision interfaces; OIDC tokens for Studio with roles read from a claim and enforced from `spec/roles.yaml`; the UI signs in with the authorization code flow and PKCE, Studio redeeming the code. |
+| D16 | Environments and promotion | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an ordered list of environments in Studio's configuration; a publish makes a version active in the first one, a promotion moves a published version to a later one in order; one bundle per environment, and a Verdict accepts only the bundle of its own. |
+| D17 | Fleet view and bundle notification | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict describes itself in the bundle request it already sends and Studio shows the fleet from that; the SSE notification is a hint that triggers the ordinary pull, with polling always on; Unix sockets are a form of listen address ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). |
 
 Where each decision is recorded:
 
@@ -496,25 +518,31 @@ Where each decision is recorded:
 | D11 | ADR-015 |
 | D12 | ADR-016 |
 | D13 | ADR-017 |
+| D14 | ADR-018 |
+| D15 | ADR-019 |
+| D16 | ADR-020 |
+| D17 | ADR-021 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.
 
 ---
 
-## 9. Proposed repository layout
+## 9. Repository layout
 
 Per D1 (ADR-008); created by TASK-002.1.
 
 ```
 /spec          policy JSON Schema, output contract, decision API, engine interface, conformance vectors
-/core          evaluation core shared by Studio and Verdict
-/verdict       decision runtime
-/studio-api    control-plane backend
-/studio-ui     web interface
+/core          evaluation core shared by Studio and Verdict: engines, registry, bundles, decision service, conformance runner
+/verdict       decision runtime: HTTP and gRPC interfaces, bundle sync, metrics, decision log
+/studio-api    control-plane backend: management API, Registry, bundle endpoint; serves the built UI
+/studio-ui     web interface sources (built into studio-api/ui/dist)
+/e2e           Studio and Verdict tested together
+/cli           the pm command line: validate, test, diff, publish
 /bench         benchmark harness and baseline results
-/config        example configuration files and built-in purpose profiles
-/deploy        Docker Compose, later Helm and manifests
+/config        configuration schema and loader, example files and built-in purpose profiles
+/deploy        Docker Compose quickstart and the demo policies; later Helm and manifests
 /docs/adr      decision records
 /docs          configuration reference (generated from the configuration schema)
 ```

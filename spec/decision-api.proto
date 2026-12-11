@@ -1,0 +1,111 @@
+// The gRPC decision interface (FR-8.11, ADR-016). It carries the same
+// contract as the reference HTTP interface, spec/decision-api.openapi.yaml:
+// the request of decide-request.schema.json and the output contract of
+// output.schema.json, field for field. The input is a dynamic structure,
+// because its shape belongs to each policy.
+//
+// A decision of any status is an OK response. Requests that cannot be
+// answered are gRPC errors, mapped in spec/error-model.yaml; the status
+// carries a google.rpc.ErrorInfo detail whose reason is the error code of
+// that file and whose domain is "policy-manager".
+//
+// Numbers: google.protobuf.Value carries every number as a double. The
+// decision does not depend on that, because the input value model of
+// spec/policy.md is defined on values, not on the transport.
+//
+// Regenerate spec/decisionpb with:
+//   protoc --go_out=. --go_opt=module=github.com/bassemZohdy/policy-manager \
+//          --go-grpc_out=. --go-grpc_opt=module=github.com/bassemZohdy/policy-manager \
+//          spec/decision-api.proto
+syntax = "proto3";
+
+package policymanager.decision.v1;
+
+import "google/protobuf/struct.proto";
+
+option go_package = "github.com/bassemZohdy/policy-manager/spec/decisionpb;decisionpb";
+
+service DecisionService {
+  // Decide evaluates one policy against one input.
+  rpc Decide(DecideRequest) returns (DecideResponse);
+
+  // DecideBatch answers every request exactly as Decide would, in order,
+  // against one bundle (FR-4.6, NFR-5). A request that cannot be answered
+  // gets an error in its own result; without a bundle that is NO_BUNDLE for
+  // every well-formed request. The call fails only for what concerns the
+  // whole call: no requests, more than the runtime allows, or missing
+  // authentication. Off by default
+  // (verdict.interfaces.grpc.endpoints.batch); UNIMPLEMENTED when off.
+  rpc DecideBatch(DecideBatchRequest) returns (DecideBatchResponse);
+}
+
+message DecideRequest {
+  // The policy id.
+  string policy = 1;
+  // The version to evaluate. Absent asks for the active version.
+  optional int64 version = 2;
+  // The input facts. Required; an empty input is an empty struct.
+  google.protobuf.Struct input = 3;
+}
+
+message DecideResponse {
+  // FIRED, NOT_APPLICABLE or INDETERMINATE.
+  string status = 1;
+  // Present only when status is FIRED.
+  google.protobuf.Value outcome = 2;
+  optional string reason = 3;
+  repeated google.protobuf.Struct obligations = 4;
+  Trace trace = 5;
+}
+
+message Trace {
+  string policy = 1;
+  int64 version = 2;
+  // sha256:<hex> of the bundle that answered.
+  string bundle = 3;
+  string mode = 4;
+  bool default_applied = 5;
+  bool on_indeterminate_applied = 6;
+  repeated TraceNode evaluated = 7;
+  // Present when an INDETERMINATE result arose, also when onIndeterminate
+  // turned it into an outcome.
+  Indeterminate indeterminate = 8;
+}
+
+message TraceNode {
+  string rule = 1;
+  string status = 2;
+  // True when the node was indeterminate and skipped (onChildIndeterminate: skip).
+  bool skipped = 3;
+  optional string error = 4;
+}
+
+message Indeterminate {
+  // INVALID_INPUT, EXPRESSION_ERROR, INVALID_OUTCOME or AMBIGUOUS_MATCH.
+  string cause = 1;
+  optional string rule = 2;
+  optional string message = 3;
+}
+
+message DecideBatchRequest {
+  repeated DecideRequest requests = 1;
+}
+
+message DecideBatchResponse {
+  // One result per request, in the order of the requests.
+  repeated DecideResult results = 1;
+}
+
+message DecideResult {
+  oneof result {
+    DecideResponse output = 1;
+    DecideError error = 2;
+  }
+}
+
+// DecideError is the error a single Decide would have returned for this
+// request: a code of spec/error-model.yaml and a message for people.
+message DecideError {
+  string code = 1;
+  string message = 2;
+}

@@ -1,16 +1,27 @@
-# Phase 0 development environment (TASK-002.2).
-# Every value is selected outside the file via ${PM_...:-default} interpolation
-# (ADR-007: operational config externalized, PM_ prefix, no baked-in values).
-# Start: cd deploy && docker compose up -d    Stop: docker compose down
+# Policy Manager on one machine: Studio (API + UI), Verdict, the Registry
+# database, and a one-shot loader for the three demo policies.
+#
+#   cd deploy && docker compose up -d --build     # start
+#   docker compose run --rm demo try              # send the demo requests
+#   docker compose down                           # stop (add -v to delete the data)
+#
+# Every value comes from outside through ${PM_...:-default} (ADR-007). The
+# defaults are for a developer machine only: see README.md before using this
+# anywhere else. Host variables here are names for this file; the components
+# read only the PM_STUDIO_* / PM_VERDICT_* variables set below.
 
-name: policy-manager-dev
+name: policy-manager
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  networks: [pm]
 
 services:
   registry-db:
     image: postgres:16-alpine
-    # DEV-ONLY default password. Real environments MUST override
-    # PM_REGISTRY_DB_PASSWORD from outside (see .env.example); do not reuse
-    # this default anywhere beyond local development.
     environment:
       POSTGRES_USER: ${PM_REGISTRY_DB_USER:-policy_manager}
       POSTGRES_PASSWORD: ${PM_REGISTRY_DB_PASSWORD:-dev-only-registry-db-password}
@@ -27,55 +38,74 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
-    networks:
-      - dev
+    networks: [pm]
 
-  # PLACEHOLDER: sleeps until the real Verdict image exists (FEAT-004.3),
-  # which will replace this block's image/command and define its configuration.
+  # Studio: management API, web UI and the bundle endpoint, on one port.
+  studio:
+    build: { context: .., dockerfile: studio-api/Dockerfile }
+    image: policy-manager/studio:dev
+    <<: *hardening
+    environment:
+      PM_STUDIO_REGISTRY_STORE: postgres
+      # The password is part of a URL: keep it to letters, digits, - and _.
+      PM_STUDIO_REGISTRY_DATABASE_URL: postgres://${PM_REGISTRY_DB_USER:-policy_manager}:${PM_REGISTRY_DB_PASSWORD:-dev-only-registry-db-password}@registry-db:5432/${PM_REGISTRY_DB_NAME:-policy_manager}?sslmode=disable
+      PM_STUDIO_AUTH_TOKEN: ${PM_DEMO_STUDIO_TOKEN:-dev-only-studio-token}
+      PM_STUDIO_INTERFACES_BUNDLES_API_KEY: ${PM_DEMO_BUNDLE_KEY:-dev-only-bundle-key}
+    ports:
+      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_STUDIO_HTTP_PORT:-8081}:8081"
+    depends_on:
+      registry-db: { condition: service_healthy }
+
+  # Verdict: answers decisions from the bundle it polls from Studio. It keeps
+  # answering from the last good bundle while Studio is down.
   verdict:
-    image: alpine:3.21
-    command: sleep 2147483647
-    user: "65534:65534"
+    build: { context: .., dockerfile: verdict/Dockerfile }
+    image: policy-manager/verdict:dev
+    <<: *hardening
+    environment:
+      PM_VERDICT_SYNC_URL: http://studio:8081/v1/bundles/latest
+      PM_VERDICT_SYNC_API_KEY: ${PM_DEMO_BUNDLE_KEY:-dev-only-bundle-key}
+      PM_VERDICT_SYNC_INTERVAL: ${PM_DEMO_SYNC_INTERVAL:-2s}
+      PM_VERDICT_INTERFACES_HTTP_AUTH_MODE: apiKey
+      PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY: ${PM_DEMO_VERDICT_API_KEY:-dev-only-verdict-api-key}
     ports:
       - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_VERDICT_HTTP_PORT:-8080}:8080"
+      # Health, readiness and metrics.
+      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_VERDICT_MANAGEMENT_PORT:-9090}:9090"
     depends_on:
-      registry-db:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - dev
+      studio: { condition: service_started }
 
-  # PLACEHOLDER: replaced by the real Studio API image in FEAT-004.4.
-  studio-api:
-    image: alpine:3.21
-    command: sleep 2147483647
-    user: "65534:65534"
-    ports:
-      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_STUDIO_API_HTTP_PORT:-8081}:8081"
+  # Runs once: publishes the demo policies Studio does not have yet, then
+  # exits. Policies that already exist are left alone.
+  seed:
+    build: { context: .., dockerfile: deploy/demo/Dockerfile }
+    image: policy-manager/demo:dev
+    <<: *hardening
+    restart: "no"
+    command: ["seed"]
+    environment:
+      DEMO_STUDIO_URL: http://studio:8081
+      DEMO_STUDIO_TOKEN: ${PM_DEMO_STUDIO_TOKEN:-dev-only-studio-token}
     depends_on:
-      registry-db:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - dev
+      studio: { condition: service_started }
 
-  # PLACEHOLDER: replaced by the real Studio UI image in FEAT-004.5.
-  studio-ui:
-    image: alpine:3.21
-    command: sleep 2147483647
-    user: "65534:65534"
-    ports:
-      - "${PM_DEV_BIND_ADDRESS:-127.0.0.1}:${PM_STUDIO_UI_HTTP_PORT:-3000}:3000"
+  # Not started by `up`. `docker compose run --rm demo try` sends the demo
+  # requests to Verdict and prints each decision.
+  demo:
+    image: policy-manager/demo:dev
+    <<: *hardening
+    restart: "no"
+    profiles: [demo]
+    command: ["try"]
+    environment:
+      DEMO_VERDICT_API_KEY: ${PM_DEMO_VERDICT_API_KEY:-dev-only-verdict-api-key}
+      DEMO_VERDICT_URL: http://verdict:8080
     depends_on:
-      studio-api:
-        condition: service_started
-    restart: unless-stopped
-    networks:
-      - dev
+      seed: { condition: service_completed_successfully }
 
 volumes:
   registry-db-data:
 
 networks:
-  dev:
+  pm:
     driver: bridge

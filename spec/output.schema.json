@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/output.schema.json",
+  "title": "Decision output",
+  "description": "The output contract, identical for every purpose and every interface (README section 4, ADR-003). Text in trace.indeterminate.message and trace.evaluated[].error is informational and implementation-specific; every other field is covered by the conformance vectors.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "obligations", "trace"],
+  "properties": {
+    "status": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE"] },
+    "outcome": {
+      "description": "Present only when status is FIRED. Conforms to the policy's outcomeType.",
+      "not": { "type": "null" }
+    },
+    "reason": { "type": "string" },
+    "obligations": {
+      "description": "Always present. Empty unless the rule that produced the outcome declares obligations.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/obligation" }
+    },
+    "trace": { "$ref": "#/$defs/trace" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "FIRED" } } },
+      "then": { "required": ["outcome"] },
+      "else": { "properties": { "outcome": false } }
+    },
+    {
+      "$comment": "A result that is still INDETERMINATE says why, and no mapping was applied to it.",
+      "if": { "properties": { "status": { "const": "INDETERMINATE" } } },
+      "then": {
+        "required": ["reason"],
+        "properties": {
+          "trace": {
+            "required": ["indeterminate"],
+            "properties": { "defaultApplied": { "const": false }, "onIndeterminateApplied": { "const": false } }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "NOT_APPLICABLE means nothing fired and the default is none.",
+      "if": { "properties": { "status": { "const": "NOT_APPLICABLE" } } },
+      "then": {
+        "properties": {
+          "trace": {
+            "properties": {
+              "defaultApplied": { "const": false },
+              "onIndeterminateApplied": { "const": false },
+              "indeterminate": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "onIndeterminateApplied goes with the recorded cause, and never together with defaultApplied.",
+      "if": { "properties": { "trace": { "properties": { "onIndeterminateApplied": { "const": true } } } } },
+      "then": {
+        "properties": {
+          "status": { "const": "FIRED" },
+          "trace": { "required": ["indeterminate"], "properties": { "defaultApplied": { "const": false } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "trace": { "properties": { "defaultApplied": { "const": true } } } } },
+      "then": { "properties": { "status": { "const": "FIRED" }, "trace": { "properties": { "indeterminate": false } } } }
+    }
+  ],
+  "$defs": {
+    "obligation": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "type": "string", "minLength": 1 } }
+    },
+    "nodeStatus": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE"] },
+    "trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policy", "version", "bundle", "mode", "defaultApplied", "onIndeterminateApplied", "evaluated"],
+      "properties": {
+        "policy": { "type": "string" },
+        "version": {
+          "description": "Published version that decided. 0 for an unpublished draft in the Studio test console.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "bundle": {
+          "description": "Hash of the bundle that decided (ADR-005), or draft in the Studio test console.",
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64}|draft)$"
+        },
+        "mode": { "enum": ["enforce", "shadow", "advisory"] },
+        "defaultApplied": {
+          "description": "True when no rule fired and the policy's default produced the outcome (ADR-006).",
+          "type": "boolean"
+        },
+        "onIndeterminateApplied": {
+          "description": "True when the evaluation was INDETERMINATE and onIndeterminate produced the outcome (ADR-011).",
+          "type": "boolean"
+        },
+        "indeterminate": {
+          "description": "Why the evaluation was INDETERMINATE, whether or not onIndeterminate then mapped it to an outcome.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["cause"],
+          "properties": {
+            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME", "AMBIGUOUS_MATCH"] },
+            "rule": { "description": "The rule, row, rule set or table that was INDETERMINATE, when it has an id. Absent for INVALID_INPUT.", "type": "string" },
+            "message": { "description": "Informational detail, not covered by conformance.", "type": "string" }
+          }
+        },
+        "evaluated": {
+          "description": "The nodes that were evaluated, in evaluation order. Rules that were not reached are absent.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/traceNode" }
+        }
+      }
+    },
+    "traceNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "status"],
+      "properties": {
+        "rule": { "description": "Id of the rule or rule set.", "type": "string" },
+        "status": { "$ref": "#/$defs/nodeStatus" },
+        "skipped": {
+          "description": "True when the node was INDETERMINATE and onChildIndeterminate: skip treated it as NOT_APPLICABLE.",
+          "const": true
+        },
+        "error": { "description": "Informational detail for an INDETERMINATE node, not covered by conformance.", "type": "string" },
+        "evaluated": {
+          "description": "Children of a nested rule set (not produced in Phase 1, ADR-013).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/traceNode" }
+        }
+      }
+    }
+  }
+}

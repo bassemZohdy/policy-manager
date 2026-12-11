@@ -1,0 +1,6 @@
+# INVALID: disabling every decision interface stops startup (FR-8.4)
+verdict:
+  sync: { url: "http://studio-api:8081/v1/bundles/latest" }
+  interfaces:
+    http: { enabled: false }
+    grpc: { enabled: false }

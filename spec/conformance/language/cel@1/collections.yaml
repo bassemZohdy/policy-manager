@@ -1,0 +1,24 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: collections
+category: collections
+description: Lists and maps. Iterating a map visits its keys in sorted order, so a result never depends on how the input happened to be stored (NFR-6).
+cases:
+  - { name: list size, expr: size(input.l), input: { l: [1, 2, 3] }, expect: { value: 3 } }
+  - { name: an empty list has size zero, expr: size(input.l), input: { l: [] }, expect: { value: 0 } }
+  - { name: membership in a list, expr: input.x in input.l, input: { x: 2, l: [1, 2, 3] }, expect: { value: true } }
+  - { name: membership compares numbers by value, expr: input.x in input.l, input: { x: 2, l: [1.5, 2.0] }, expect: { value: true } }
+  - { name: membership in a map tests keys, expr: '"a" in input.m', input: { m: { a: 1 } }, expect: { value: true } }
+  - { name: all over an empty list is true, expr: 'input.l.all(x, x > 0)', input: { l: [] }, expect: { value: true } }
+  - { name: exists over an empty list is false, expr: 'input.l.exists(x, x > 0)', input: { l: [] }, expect: { value: false } }
+  - { name: exists_one needs exactly one, expr: 'input.l.exists_one(x, x > 1)', input: { l: [1, 2, 3] }, expect: { value: false } }
+  - { name: filter keeps order, expr: 'input.l.filter(x, x % 2 == 1)', input: { l: [5, 4, 3, 2, 1] }, expect: { value: [5, 3, 1] } }
+  - { name: map transforms each element, expr: 'input.l.map(x, x * 2)', input: { l: [1, 2] }, expect: { value: [2, 4] } }
+  - { name: map over a map visits keys in sorted order, expr: 'input.m.map(k, k)', input: { m: { zeta: 1, alpha: 2, mid: 3, beta: 4, omega: 5, gamma: 6 } }, expect: { value: [alpha, beta, gamma, mid, omega, zeta] } }
+  - { name: filter over a map visits keys in sorted order, expr: 'input.m.filter(k, input.m[k] > 2)', input: { m: { zeta: 1, alpha: 2, mid: 3, beta: 4, omega: 5, gamma: 6 } }, expect: { value: [beta, gamma, mid, omega] } }
+  - { name: nested maps iterate in sorted order too, expr: 'input.o.inner.map(k, k)', input: { o: { inner: { c: 1, a: 2, b: 3 } } }, expect: { value: [a, b, c] } }
+  - { name: list concatenation, expr: 'input.a + input.b', input: { a: [1], b: [2] }, expect: { value: [1, 2] } }
+  - { name: list equality is element-wise, expr: 'input.a == [1, 2]', input: { a: [1, 2] }, expect: { value: true } }
+  - { name: map equality ignores key order, expr: 'input.a == {"x": 1, "y": 2}', input: { a: { y: 2, x: 1 } }, expect: { value: true } }
+  - { name: a map literal is a plain value, expr: '{"queue": "intl-" + input.lang, "sla": 30}', input: { lang: fr }, expect: { value: { queue: intl-fr, sla: 30 } } }
+  - { name: a nested value passes through unchanged, expr: input.o, input: { o: { a: [1, { b: null }], c: true } }, expect: { value: { a: [1, { b: null }], c: true } } }

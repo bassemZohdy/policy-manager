@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/conformance/language-vector.schema.json",
+  "title": "Language-layer conformance suite",
+  "description": "One file of language vectors (ADR-015, layer 2): what an implementation of one condition language must do with real expressions. See README.md in this directory.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["language", "suite", "description", "cases"],
+  "properties": {
+    "language": { "type": "string", "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$" },
+    "suite": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "category": {
+      "description": "The area of ADR-015 the suite covers.",
+      "enum": ["numbers", "missing-and-null", "strings", "timestamps", "errors", "typing", "collections", "logic"]
+    },
+    "description": { "type": "string", "minLength": 1 },
+    "inputSchema": { "description": "Default inputSchema of the cases. Defaults to { type: object }.", "type": "object" },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "expr", "expect"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "expr": { "description": "Source text in the language.", "type": "string", "minLength": 1 },
+          "kind": { "description": "How the expression is compiled: as a value (the default) or as the condition of a rule.", "enum": ["value", "condition"] },
+          "inputSchema": { "type": "object" },
+          "input": { "type": "object" },
+          "expect": {
+            "description": "value: the expression evaluates to this JSON value. error: evaluation returns an error (INDETERMINATE in a rule). compileError: compile refuses the source.",
+            "oneOf": [
+              { "type": "object", "additionalProperties": false, "required": ["value"], "properties": { "value": {} } },
+              { "type": "object", "additionalProperties": false, "required": ["error"], "properties": { "error": { "const": true } } },
+              { "type": "object", "additionalProperties": false, "required": ["compileError"], "properties": { "compileError": { "const": true } } }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

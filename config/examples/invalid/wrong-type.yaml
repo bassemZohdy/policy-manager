@@ -1,0 +1,5 @@
+# INVALID: maxRequestBytes is an integer
+verdict:
+  sync: { url: "http://studio-api:8081/v1/bundles/latest" }
+  interfaces:
+    http: { maxRequestBytes: "1MB" }

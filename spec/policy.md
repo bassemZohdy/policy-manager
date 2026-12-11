@@ -1,0 +1,316 @@
+# Policy model and evaluation semantics
+
+This document completes `policy.schema.json`. The schema fixes the shape of a
+policy; this page fixes what the schema cannot express and what evaluating a
+policy means. Core implements it, and the conformance vectors in
+`conformance/` test it. Decisions behind it: ADR-006, ADR-009, ADR-010,
+ADR-011, ADR-013.
+
+## Document
+
+A policy is a JSON or YAML document. Required fields: `id`, `scope`,
+`inputSchema`, `outcomeType`, `language`, `body`, `default`,
+`onIndeterminate`, `mode`. Optional: `description`, `owner`, and `version`,
+which Studio assigns on publish. Unknown fields are rejected.
+
+| Field | Meaning |
+|---|---|
+| `inputSchema` | JSON Schema 2020-12 of the input. The input is always an object. |
+| `outcomeType` | `{ kind: enum, values, closed?, open? }` for a decision enum, or `{ kind: value, schema }` for a typed JSON value. `closed` and `open` name the values that `fail-closed` and `fail-open` map to; `closed` is also the value `deny-overrides` ranks first. |
+| `language` | Condition language and major version, `cel@1`. Semantic configuration: it travels in the bundle (ADR-015). |
+| `body` | A node. `kind: rule` (the default kind) is a leaf: `id`, `when`, `then`. `kind: ruleSet` has a `combinator` and child `rules`. `kind: table` is a decision table: `hitPolicy`, `columns` and `rows`. |
+| `then` | `outcome` (a literal) or `outcomeExpr` (an expression), plus optional `reason` and `obligations`. |
+| `default` | `none`, or `{ outcome, reason? }`. Required and explicit (ADR-006). |
+| `onIndeterminate` | `error`, `{ outcome, reason? }`, or for decision enums the aliases `fail-closed` and `fail-open`. `escalate` is reserved for Phase 3. |
+| `mode` | `enforce`. `shadow` and `advisory` are reserved for Phase 3. |
+| `log` | Optional. `redact` lists what the policy keeps out of the decision log; see "Decision log" below. |
+
+## Semantic rules
+
+A document that passes the schema is still invalid when it breaks one of
+these. Core reports each with a stable code. The files under
+`examples/invalid/` marked `semantic` in `expect.yaml` cover them.
+
+| Code | Rule |
+|---|---|
+| `SCHEMA` | The document matches `policy.schema.json`. Reported once per violation, with the JSON pointer of the offending value. |
+| `UNSUPPORTED_LANGUAGE` | An engine must be registered for `language` (FR-6.11). |
+| `UNSUPPORTED_MODE` | Phase 1 accepts `mode: enforce` only (FR-1.2). |
+| `UNSUPPORTED_ON_INDETERMINATE` | Phase 1 does not accept `escalate` (FR-4.8). |
+| `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
+| `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
+| `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
+| `PRIORITY_NOT_USED` | `priority` appears only on children of a rule set whose combinator is `priority`, and on rows of a table whose hit policy is `priority`. |
+| `COMBINATOR_NEEDS_NUMBER` | With `sum` or `max`, `outcomeType.schema` has `type: number` or `type: integer`. |
+| `UNKNOWN_COLUMN` | Every key of a table row's `when` is the id of one of the table's `columns`, and column ids are unique. |
+| `COLLECT_NEEDS_ARRAY` | With `hitPolicy: collect`, `outcomeType.schema` has `type: array`. |
+| `INVALID_OUTCOME` | Every literal outcome (in a rule, in `default`, in `onIndeterminate`) conforms to `outcomeType`. An outcome is never null. |
+| `INVALID_INPUT_SCHEMA` | `inputSchema` is a valid JSON Schema. |
+| `EXPRESSION` | Every `when` and `outcomeExpr` compiles in the policy's language, and a `when` is a boolean expression. Only the variable `input` is in scope. |
+| `TOO_MANY_RULES` | The policy is within the configured safety limit (operational, ADR-007). |
+
+`onChildIndeterminate: skip` is valid and produces the warning
+`SKIP_CHILD_INDETERMINATE` (ADR-011).
+
+### Analysis warnings
+
+A valid document can still hold rules that do not do what was meant. Studio
+reports these as warnings before publish (FR-2.10); they never block a
+publish and Verdict does not compute them.
+
+| Code | Finding | Path |
+|---|---|---|
+| `RULE_NEVER_MATCHES` | The conditions of a rule or row contradict each other, so no input matches it. | the `when` of the rule, or the row |
+| `UNREACHABLE_RULE` | Where order decides (combinator `first-match` or `priority`, hit policy `first` or `priority`), every input that matches the rule also matches one that is tried before it. | the later rule or row |
+| `OVERLAP` | With hit policy `unique`, two rows can match the same input and give the same outcome. Such a request is INDETERMINATE. | the later row |
+| `CONFLICT` | The same, with different outcomes. | the later row |
+| `GAP` | With `default: none`, some input matches no row of the table. | `/body/rows` |
+
+The analysis is sound but not complete: it reads conditions that are
+comparisons of an input field with a constant (`==`, `!=`, `<`, `<=`, `>`,
+`>=`, `in`) joined by `&&`, over fields whose type or `enum` the input
+schema declares, and says nothing about anything else. Every finding names
+an example input where one exists, and that example is checked by
+evaluating the rules on it, so a finding is never a guess. A policy with
+more than 20,000 combinations of field ranges is not analysed for gaps, and
+at most 50 findings are reported.
+
+The schema itself enforces that `fail-closed` needs a decision enum with
+`closed`, that `fail-open` needs one with `open`, and that `deny-overrides`
+needs one with `closed`.
+
+## Input schema
+
+`inputSchema` is JSON Schema, draft 2020-12, with these limits, so that
+every implementation validates the same inputs the same way:
+
+- **Self-contained.** `$ref` may point inside the same schema only
+  (`#/$defs/...`). A reference to anything else, a file or a URL, is refused
+  at validation with `INVALID_INPUT_SCHEMA`; nothing is ever fetched.
+- **`format` is an annotation**, as the draft defines by default. It never
+  fails an input: `{ type: string, format: date-time }` accepts
+  `"tomorrow"`. A rule that needs a real timestamp converts the string in
+  its condition, and a failed conversion is `EXPRESSION_ERROR`.
+- **`pattern` uses RE2 syntax** (no backreferences or lookaround), the same
+  dialect as `matches` in `cel@1`. A pattern outside it is refused with
+  `INVALID_INPUT_SCHEMA`.
+- `contentEncoding`, `contentMediaType` and `contentSchema` are annotations.
+
+## Input value model
+
+Values reach the condition language as plain data: null, boolean, integer,
+double, string, list and map. JSON has one number type and the languages do
+not (in CEL, `int * double` is an error, ADR-009), so the mapping is fixed
+here and is the same on every interface:
+
+1. A number in a field that `inputSchema` declares `type: number` is a
+   double, also when its value is integral.
+2. A number in a field declared `type: integer` is an integer when its
+   value fits a signed 64-bit integer. (A value that does not fit, or is
+   not integral, already fails input validation or falls under rule 3.)
+3. Any other number is an integer when its value is integral and its
+   magnitude is at most 2^53 (9007199254740992, inclusive), and a double
+   otherwise.
+
+A `type` written as a list counts as `number` when the list contains
+`number`, and otherwise as `integer` when it contains `integer`:
+`type: [number, "null"]` is rule 1.
+
+The schema is followed through `properties` and `items` only. Composition
+keywords (`$ref`, `allOf`, `oneOf`, …) do not type a field, so rule 3
+applies there. The mapping depends on the value, never on how it was
+written: `5`, `5.0` and `5e0` are the same input. Integers beyond ±2^53
+cannot be carried exactly by every transport; send such identifiers as
+strings.
+
+Outcomes leave the language as the same plain data. A value with no plain
+form (a timestamp, a duration, bytes, a type, NaN, an infinity, a map with
+non-string keys) is not an outcome.
+
+## Evaluation
+
+`F(x)` is `FIRED` with outcome x, `N` is `NOT_APPLICABLE`, `I` is
+`INDETERMINATE`. Evaluation has no side effects and no access to a clock,
+randomness or I/O (FR-1.7).
+
+**1. Input.** The input is validated against `inputSchema`. If it does not
+match, the result is `I` with cause `INVALID_INPUT` and no rule is
+evaluated.
+
+**2. Rule.**
+
+| `when` | Result |
+|---|---|
+| evaluation error, or a result that is not a boolean (including null) | `I`, cause `EXPRESSION_ERROR` |
+| `false` | `N` |
+| `true` | the outcome: the literal, or `outcomeExpr` evaluated. An error in `outcomeExpr` is `I` with cause `EXPRESSION_ERROR`; a computed value that does not conform to `outcomeType` is `I` with cause `INVALID_OUTCOME`. Otherwise `F(outcome)` with the rule's `reason` and `obligations`. |
+
+`outcomeExpr` is not evaluated when `when` is false.
+
+**3. Rule set.** Children are evaluated in document order.
+
+`first-match`: the first child that is not `N` is the result, and
+evaluation stops there. An `I` child stops evaluation, because it cannot be
+known whether it would have matched. No such child: `N`.
+
+`deny-overrides`: a maximum over `F(closed)` > `I` > other `F(x)` > `N`.
+Evaluation stops at the first `F(closed)`, since nothing outranks it.
+Otherwise every child is evaluated, then:
+
+- any `I` child: `I`, reporting the first one;
+- else, any `F(x)`: the one whose outcome ranks highest. A value earlier in
+  `outcomeType.values` outranks a later one, except that `closed` always
+  ranks first and `open` always ranks last. With `values: [LOW, HIGH]` and
+  neither declared, `LOW` wins over `HIGH`. Children with equal outcomes
+  keep the first;
+- else `N`.
+
+`permit-overrides` is the mirror of `deny-overrides`: a maximum over
+`F(open)` > `I` > other `F(x)` > `N`. Evaluation stops at the first
+`F(open)`. Otherwise every child is evaluated, then: any `I` child gives `I`,
+reporting the first one; else the `F(x)` whose outcome ranks highest, where a
+value earlier in `outcomeType.values` outranks a later one, except that `open`
+always ranks first and `closed` always ranks last; else `N`. It needs an enum
+outcome type that declares `open`. Note what this means: one rule that
+allows wins over another rule that fails to evaluate.
+
+`priority`: the children are tried from the highest `priority` to the lowest,
+in document order among children of equal priority; a child without
+`priority` has priority 0. In that order it behaves as `first-match`: the
+first child that is not `N` is the result and evaluation stops, and an `I`
+child stops evaluation. The trace lists the children in the order they were
+tried. `priority` on a child of any other rule set is an error
+(`PRIORITY_NOT_USED`), because it would be ignored.
+
+`sum` and `max` combine numbers. They need a value outcome type whose schema
+has `type: number` or `type: integer`. Every child is evaluated, then:
+
+- any `I` child: `I`, reporting the first one;
+- else, no `F` child: `N`;
+- else `max`: the `F(x)` with the greatest outcome, with its reason and
+  obligations; children with equal outcomes keep the first;
+- else `sum`: `F(total)`, where the total is the outcomes added in document
+  order. The reason is the reasons of the fired children joined with `; `,
+  and the obligations are theirs in document order. A total that does not
+  conform to `outcomeType`, or is not a finite number that a JSON number can
+  hold exactly (an integer total beyond 2^53), is `I` with cause
+  `INVALID_OUTCOME`.
+
+With `onChildIndeterminate: skip`, an `I` child counts as `N` in every
+combinator. The trace still shows it as `INDETERMINATE`, with
+`skipped: true`.
+
+**4. Decision table.** A table is rows of cells under named columns. A cell
+is a boolean expression in the policy's language, with `input` in scope like
+any `when`; the column says what the cell is about and has no other meaning.
+A row and a rule share the same `then`, and row ids share the id space of
+rule ids.
+
+A row is evaluated like a rule whose condition is its cells joined by "and",
+in the order of `columns`:
+
+| Cells | Row result |
+|---|---|
+| a cell fails to evaluate, or is not a boolean, before any cell is false | `I`, cause `EXPRESSION_ERROR` |
+| a cell is `false` | `N`; the cells after it are not evaluated |
+| every cell is `true`, or the row has no cells | the row's outcome, as for a rule |
+
+The hit policy says which rows decide:
+
+- `first`: rows are tried in document order; the first row that is not `N`
+  is the result and evaluation stops. An `I` row stops evaluation.
+- `priority`: as `first`, with the rows tried from the highest `priority` to
+  the lowest, in document order among equals; a row without `priority` has
+  priority 0.
+- `unique`: every row is evaluated. Any `I` row: `I`, reporting the first
+  one, because it cannot be known whether that row would have matched. More
+  than one `F` row: `I` with cause `AMBIGUOUS_MATCH`; a table never picks
+  one of several matching rows silently. Exactly one `F` row: that row. None:
+  `N`.
+- `collect`: every row is evaluated. Any `I` row: `I`, reporting the first
+  one. No `F` row: `N`. Otherwise `F(list)`, where the list holds the
+  outcomes of the matching rows in document order; the reason is their
+  reasons joined with `; `, and the obligations are theirs in document
+  order. `collect` needs a value outcome type whose schema has
+  `type: array`. The outcome of a single row is not checked on its own: the
+  list is checked against `outcomeType`, and a list that does not conform is
+  `I` with cause `INVALID_OUTCOME`.
+
+The trace lists the rows that were evaluated, in the order they were tried,
+by row id. A table is valid as the body of a policy, not inside a rule set
+(ADR-013). Aggregating a collected list (a sum, a maximum, a count) is not
+part of the table: use the `sum` or `max` combinator, or aggregate in the
+caller.
+
+**5. Policy root.**
+
+| Body result | Output |
+|---|---|
+| `F(x)` | `status: FIRED`, the outcome, the rule's reason and obligations. |
+| `N`, `default: none` | `status: NOT_APPLICABLE`. |
+| `N`, `default: { outcome }` | `status: FIRED` with the default's outcome and reason, `trace.defaultApplied: true`. |
+| `I`, `onIndeterminate: error` | `status: INDETERMINATE`, the standard reason of the cause. |
+| `I`, `onIndeterminate: { outcome }` or an alias | `status: FIRED` with that outcome, `trace.onIndeterminateApplied: true`, and the configured reason or else the standard reason of the cause. |
+
+In both `I` rows `trace.indeterminate` records the cause and, for a rule,
+its id. The default is never applied to an `I` result, and `onIndeterminate`
+is never applied to an `N` result.
+
+Standard reasons, part of the contract:
+
+| Cause | Reason |
+|---|---|
+| `INVALID_INPUT` | Input does not match the input schema |
+| `EXPRESSION_ERROR` | A rule could not be evaluated |
+| `INVALID_OUTCOME` | A rule produced an outcome that does not match the outcome type |
+| `AMBIGUOUS_MATCH` | More than one row of a unique decision table matched |
+
+**6. Output.** `obligations` is always present, and empty unless the rule
+that produced the outcome declares some. A default or an `onIndeterminate`
+outcome carries none. `trace.evaluated` lists the rules that were evaluated,
+in order, each with its status; rules that were not reached are absent.
+`trace.indeterminate.message` and `trace.evaluated[].error` hold detail
+whose text depends on the engine and is not part of the contract.
+
+## Decision log
+
+`log.redact` is a list of JSON pointers to values that must not leave the
+runtime in a decision record (FR-5.3). It belongs to the policy because the
+author knows which fields are sensitive, and it travels in the bundle, so
+every runtime that decides with the policy hides the same values.
+
+- A pointer starts with `/input/`, or is `/output/outcome`, `/output/reason`
+  or `/output/obligations`, or a path below `outcome` or `obligations`.
+  Status and trace cannot be redacted: a record always says what was
+  decided and by which rule.
+- The segment `*` stands for every key of an object and every element of a
+  list: `/input/items/*/token`.
+- The value is replaced by the string `[REDACTED]`, whatever its type. A
+  pointer to something that is not in a given record changes nothing.
+- When a policy redacts anything, the free-text detail of the trace
+  (`trace.indeterminate.message`, `trace.evaluated[].error`) is replaced too,
+  because an engine may quote input values in an error message.
+
+Redaction applies to the record handed to a decision sink, and to nothing
+else: the decision, and the output the caller receives, are never changed.
+
+## The language `cel@1`
+
+CEL as specified by the CEL language definition: the standard functions and
+macros (`has`, `all`, `exists`, `exists_one`, `map`, `filter`), plus the
+strings extension (`charAt`, `indexOf`, `lastIndexOf`, `join`, `lowerAscii`,
+`upperAscii`, `replace`, `split`, `substring`, `trim`, `reverse`, `format`,
+`strings.quote`). One variable is in scope: `input`, a map from string to dynamic
+values.
+
+- There is no clock and no randomness. Time arrives in the input as an
+  RFC 3339 string and is converted with `timestamp()`.
+- Iterating a map visits its keys in sorted order.
+- Evaluation of one expression has a budget of 1,000,000 CEL cost units.
+  Exceeding it is an evaluation error. The budget belongs to the language
+  version: it is the same in every implementation and deployment.
+- `string()` of a timestamp keeps the offset the timestamp was written
+  with. Give timestamps in UTC when the text matters.
+
+The language vectors under `conformance/language/cel@1/` are the executable
+form of this section.

@@ -1,0 +1,335 @@
+// The form view of a policy document. It edits the same JSON the raw view
+// shows; nothing is kept outside the document.
+import { useState } from 'preact/hooks';
+import type { Doc, Issue } from './api';
+import { Field, IssueList, JsonField, OutcomeField, SelectField, TextField, issuesUnder } from './fields';
+import { ConditionBuilder, TableEditor, firstOutcome, newTable } from './builder';
+
+type Update = (change: (doc: Doc) => void) => void;
+
+const FIELD_TYPES = ['string', 'number', 'integer', 'boolean', 'array', 'object'];
+
+function isObject(v: unknown): v is Doc {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function Section(props: { title: string; description?: string; issues?: Issue[]; children: preact.ComponentChildren }) {
+  return (
+    <section class="card">
+      <h3>{props.title}</h3>
+      {props.description && <p class="section-note">{props.description}</p>}
+      {props.children}
+      {props.issues && <IssueList issues={props.issues} />}
+    </section>
+  );
+}
+
+function Basics({ doc, update }: { doc: Doc; update: Update }) {
+  return (
+    <Section title="About">
+      <div class="grid">
+        <TextField label="Policy id" value={doc.id ?? ''} onChange={() => {}} readOnly code hint="Callers ask for the policy by this id. It cannot change." />
+        <TextField label="Owner" value={doc.owner ?? ''} placeholder="team or person"
+          onChange={v => update(d => { if (v) d.owner = v; else delete d.owner; })} />
+        <TextField label="Description" wide value={doc.description ?? ''} onChange={v => update(d => { if (v) d.description = v; else delete d.description; })} />
+        <TextField label="Applies to (scope kind)" value={doc.scope?.kind ?? ''} placeholder="agent-action" code
+          hint="What the policy applies to, so callers know when to ask it."
+          onChange={v => update(d => { d.scope = { ...(isObject(d.scope) ? d.scope : {}), kind: v }; })} />
+        <SelectField label="Mode" value={doc.mode ?? 'enforce'} onChange={v => update(d => { d.mode = v; })}
+          options={[
+            { value: 'enforce', label: 'Enforce' },
+            { value: 'shadow', label: 'Shadow (available later)', disabled: true },
+            { value: 'advisory', label: 'Advisory (available later)', disabled: true },
+          ]} />
+        <TextField label="Keep out of the decision log" wide code multiline value={(Array.isArray(doc.log?.redact) ? doc.log.redact : []).join('\n')}
+          placeholder="/input/card/number"
+          hint="One path per line, starting with /input/, /output/outcome, /output/reason or /output/obligations. Use * for every element of a list. The decision and what the caller receives do not change."
+          onChange={v => update(d => {
+            const paths = [...new Set(v.split('\n').map(s => s.trim()).filter(Boolean))];
+            if (paths.length) d.log = { ...(isObject(d.log) ? d.log : {}), redact: paths }; else delete d.log;
+          })} />
+      </div>
+    </Section>
+  );
+}
+
+function InputSchema({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
+  const [raw, setRaw] = useState(false);
+  const schema: Doc = isObject(doc.inputSchema) ? doc.inputSchema : { type: 'object' };
+  const props: Doc = isObject(schema.properties) ? schema.properties : {};
+  const required: string[] = Array.isArray(schema.required) ? schema.required : [];
+  const names = Object.keys(props);
+  const edit = (change: (s: Doc) => void) => update(d => {
+    if (!isObject(d.inputSchema)) d.inputSchema = { type: 'object' };
+    change(d.inputSchema);
+  });
+  const rename = (from: string, to: string) => edit(s => {
+    const next: Doc = {};
+    for (const k of Object.keys(s.properties ?? {})) next[k === from ? to : k] = s.properties[k];
+    s.properties = next;
+    if (Array.isArray(s.required)) s.required = s.required.map((r: string) => (r === from ? to : r));
+  });
+  const addField = () => edit(s => {
+    s.properties = isObject(s.properties) ? s.properties : {};
+    let n = 1;
+    while (`field${n}` in s.properties) n++;
+    s.properties[`field${n}`] = { type: 'string' };
+  });
+  return (
+    <Section title="Input" description="The facts a caller sends. An input that does not match is never evaluated: the result is INDETERMINATE and the failure setting below applies." issues={issues}>
+      {raw
+        ? <JsonField label="Input schema (JSON Schema)" wide value={schema} onChange={v => update(d => { if (isObject(v)) d.inputSchema = v; })} rows={12} />
+        : (
+          <>
+            {names.length === 0
+              ? <p class="empty">No fields yet. Add the fields your rules read.</p>
+              : (
+                <table class="fields-table">
+                  <thead><tr><th scope="col">Field</th><th scope="col">Type</th><th scope="col">Required</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+                  <tbody>
+                    {names.map((name, i) => (
+                      <tr key={i}>
+                        <td><input type="text" class="code" aria-label={`Name of field ${i + 1}`} value={name} spellcheck={false}
+                          onChange={e => { const to = (e.target as HTMLInputElement).value.trim(); if (to && to !== name && !(to in props)) rename(name, to); else (e.target as HTMLInputElement).value = name; }} /></td>
+                        <td>
+                          <select aria-label={`Type of ${name}`} value={typeof props[name]?.type === 'string' ? props[name].type : ''}
+                            onChange={e => edit(s => { s.properties[name] = { ...(isObject(s.properties[name]) ? s.properties[name] : {}), type: (e.target as HTMLSelectElement).value }; })}>
+                            {typeof props[name]?.type !== 'string' && <option value="">(custom)</option>}
+                            {FIELD_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                          </select>
+                        </td>
+                        <td><input type="checkbox" aria-label={`${name} is required`} checked={required.includes(name)}
+                          onChange={e => edit(s => {
+                            const set = new Set<string>(Array.isArray(s.required) ? s.required : []);
+                            if ((e.target as HTMLInputElement).checked) set.add(name); else set.delete(name);
+                            if (set.size) s.required = [...set]; else delete s.required;
+                          })} /></td>
+                        <td><button type="button" class="quiet" aria-label={`Remove field ${name}`} onClick={() => edit(s => {
+                          delete s.properties[name];
+                          if (Array.isArray(s.required)) { s.required = s.required.filter((r: string) => r !== name); if (!s.required.length) delete s.required; }
+                        })}>Remove</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            <p class="hint">Use <code>number</code> for amounts with decimals and <code>integer</code> for counts: an expression cannot mix the two.</p>
+          </>
+        )}
+      <div class="row">
+        {!raw && <button type="button" onClick={addField}>Add field</button>}
+        <button type="button" class="quiet" onClick={() => setRaw(!raw)}>{raw ? 'Edit as a field list' : 'Edit as JSON Schema'}</button>
+      </div>
+    </Section>
+  );
+}
+
+function OutcomeType({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
+  const t: Doc = isObject(doc.outcomeType) ? doc.outcomeType : {};
+  const values: string[] = Array.isArray(t.values) ? t.values : [];
+  const pick = (label: string, key: 'closed' | 'open', hint: string) => (
+    <SelectField label={label} hint={hint} value={t[key] ?? ''}
+      options={[{ value: '', label: 'Not set' }, ...values.map(v => ({ value: v, label: v }))]}
+      onChange={v => update(d => { if (v) d.outcomeType[key] = v; else delete d.outcomeType[key]; })} />
+  );
+  return (
+    <Section title="Outcome" description="What the policy answers with." issues={issues}>
+      <div class="grid">
+        <SelectField label="Outcome type" value={t.kind === 'value' ? 'value' : 'enum'}
+          options={[{ value: 'enum', label: 'One of a fixed set of decisions' }, { value: 'value', label: 'A computed value' }]}
+          onChange={v => update(d => { d.outcomeType = v === 'value' ? { kind: 'value', schema: { type: 'number' } } : { kind: 'enum', values: ['ALLOW', 'DENY'], closed: 'DENY', open: 'ALLOW' }; })} />
+        {t.kind === 'value'
+          ? <JsonField label="Value schema (JSON Schema)" value={t.schema} hint='For example { "type": "number", "minimum": 0 }.' onChange={v => update(d => { if (isObject(v)) d.outcomeType.schema = v; })} />
+          : (
+            <>
+              <TextField label="Decisions" code value={values.join(', ')} hint="Upper-case names separated by commas, for example ALLOW, DENY, MODIFY."
+                onChange={v => update(d => { d.outcomeType = { ...(isObject(d.outcomeType) ? d.outcomeType : {}), kind: 'enum', values: v.split(',').map(s => s.trim()).filter(Boolean) }; })} />
+              {pick('Closed decision', 'closed', 'The decision that wins under deny-overrides and that "fail closed" returns. Usually DENY.')}
+              {pick('Open decision', 'open', 'The decision that "fail open" returns. Usually ALLOW.')}
+            </>
+          )}
+      </div>
+    </Section>
+  );
+}
+
+function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc | undefined; inputSchema: unknown; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
+  const { rule, index, count } = props;
+  const then: Doc = isObject(rule.then) ? rule.then : {};
+  const computed = 'outcomeExpr' in then;
+  const editThen = (fn: (t: Doc) => void) => props.change(r => { if (!isObject(r.then)) r.then = {}; fn(r.then); });
+  const title = `Rule ${index + 1}${rule.id ? `: ${rule.id}` : ''}`;
+  return (
+    <fieldset class={props.issues.some(i => i.severity === 'error') ? 'rule has-error' : props.issues.length ? 'rule has-warning' : 'rule'}>
+      <legend>{title}</legend>
+      <div class="grid">
+        <TextField label="Rule id" code value={rule.id ?? ''} hint="Shown in the trace of every decision." onChange={v => props.change(r => { r.id = v; })} />
+        <SelectField label="Then return" value={computed ? 'expr' : 'literal'}
+          options={[{ value: 'literal', label: 'A fixed outcome' }, { value: 'expr', label: 'An outcome computed from the input' }]}
+          onChange={v => editThen(t => { if (v === 'expr') { delete t.outcome; t.outcomeExpr = t.outcomeExpr ?? ''; } else { delete t.outcomeExpr; } })} />
+        {props.prioritized && (
+          <TextField label="Priority" code value={rule.priority === undefined ? '' : String(rule.priority)} placeholder="0"
+            hint="A whole number. Higher is tried first; rules with the same priority keep their order."
+            onChange={v => props.change(r => { const n = Number(v); if (v.trim() !== '' && Number.isInteger(n)) r.priority = n; else delete r.priority; })} />
+        )}
+        <ConditionBuilder label="When (condition)" value={rule.when ?? ''} schema={props.inputSchema} onChange={v => props.change(r => { r.when = v; })} />
+        {computed
+          ? <TextField label="Outcome expression" wide code multiline value={then.outcomeExpr ?? ''} placeholder="input.amount * 0.001" onChange={v => editThen(t => { t.outcomeExpr = v; })} />
+          : <OutcomeField label="Outcome" outcomeType={props.outcomeType} value={then.outcome} onChange={v => editThen(t => { t.outcome = v; })} />}
+        <TextField label="Reason" value={then.reason ?? ''} hint="Returned with the decision. Write it for the person who is told no."
+          onChange={v => editThen(t => { if (v) t.reason = v; else delete t.reason; })} />
+        <JsonField label="Obligations (optional)" wide allowEmpty value={then.obligations} rows={1}
+          hint='Actions the caller must take with the decision, for example [{ "type": "log" }].'
+          onChange={v => editThen(t => { if (Array.isArray(v) && v.length) t.obligations = v; else delete t.obligations; })} />
+      </div>
+      <IssueList issues={props.issues} />
+      <div class="row">
+        <button type="button" class="quiet" disabled={index === 0} aria-label={`Move ${title} up`} onClick={() => props.move(-1)}>Move up</button>
+        <button type="button" class="quiet" disabled={index === count - 1} aria-label={`Move ${title} down`} onClick={() => props.move(1)}>Move down</button>
+        <button type="button" class="quiet danger" disabled={count === 1} aria-label={`Remove ${title}`} onClick={props.remove}>Remove rule</button>
+      </div>
+    </fieldset>
+  );
+}
+
+function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
+  const body: Doc = isObject(doc.body) ? doc.body : {};
+  if (body.kind === 'table') {
+    const toRules = () => {
+      if (!confirm('Replace the decision table with a list of rules? The rows are removed from the draft.')) return;
+      update(d => { d.body = { kind: 'ruleSet', combinator: 'first-match', rules: [{ id: 'rule-1', when: 'false', then: { outcome: firstOutcome(d) } }] }; });
+    };
+    return <TableEditor doc={doc} update={update} issues={issues} toRules={toRules} />;
+  }
+  const table = newTable(doc);
+  const toTable = () => {
+    if (!table || !confirm('Replace the rules with a decision table? The rules are removed from the draft.')) return;
+    update(d => { d.body = table; });
+  };
+  const single = body.kind !== 'ruleSet';
+  const rules: Doc[] = single ? (Object.keys(body).length ? [body] : []) : (Array.isArray(body.rules) ? body.rules : []);
+  if (!single && rules.some(r => r?.kind === 'ruleSet')) {
+    return <Section title="Rules" issues={issues}><p class="empty">This policy nests rule sets. Edit it in the raw view.</p></Section>;
+  }
+  const path = (i: number) => (single ? '/body' : `/body/rules/${i}`);
+  const own = (i: number) => issuesUnder(issues, path(i)).filter(x => single ? true : x.path !== '/body');
+  const changeRule = (i: number, fn: (r: Doc) => void) => update(d => {
+    if (d.body?.kind === 'ruleSet') fn(d.body.rules[i]); else { if (!isObject(d.body)) d.body = { kind: 'rule' }; fn(d.body); }
+  });
+  const toSet = (d: Doc) => {
+    if (d.body?.kind !== 'ruleSet') {
+      const { kind: _kind, ...rule } = isObject(d.body) ? d.body : {};
+      d.body = { kind: 'ruleSet', combinator: 'first-match', rules: Object.keys(rule).length ? [rule] : [] };
+    }
+  };
+  const add = () => update(d => {
+    toSet(d);
+    let n = d.body.rules.length + 1;
+    const ids = new Set(d.body.rules.map((r: Doc) => r.id));
+    while (ids.has(`rule-${n}`)) n++;
+    const first = d.outcomeType?.kind === 'enum' ? d.outcomeType.values?.[0] : 0;
+    d.body.rules.push({ id: `rule-${n}`, when: 'false', then: { outcome: first } });
+  });
+  const isEnum = doc.outcomeType?.kind === 'enum';
+  const schemaType = doc.outcomeType?.kind === 'value' ? doc.outcomeType.schema?.type : undefined;
+  const isNumber = schemaType === 'number' || schemaType === 'integer';
+  const general = single ? [] : issues.filter(i => i.path === '/body' || i.path === '/body/combinator' || i.path === '/body/onChildIndeterminate' || i.path === '/body/rules');
+  return (
+    <Section title="Rules" issues={general}>
+      {!single && (
+        <div class="grid">
+          <SelectField label="When several rules match" value={body.combinator ?? 'first-match'}
+            options={[
+              { value: 'first-match', label: 'First match: the first rule that applies decides' },
+              { value: 'deny-overrides', label: 'Deny overrides: the closed decision wins over any other', disabled: !isEnum },
+              { value: 'permit-overrides', label: 'Permit overrides: the open decision wins over any other', disabled: !isEnum || !doc.outcomeType?.open },
+              { value: 'priority', label: 'Priority: the applicable rule with the highest priority decides' },
+              { value: 'sum', label: 'Sum: add the outcomes of every rule that applies', disabled: !isNumber },
+              { value: 'max', label: 'Max: the greatest outcome of the rules that apply', disabled: !isNumber },
+            ]}
+            onChange={v => update(d => {
+              d.body.combinator = v;
+              // priority means something only under the priority combinator, and is an error elsewhere.
+              if (v !== 'priority') for (const r of d.body.rules ?? []) if (isObject(r)) delete r.priority;
+            })} />
+          <Field label="When a rule cannot be evaluated" hint="Skipping hides failures: a deny rule that fails will not deny.">
+            {id => (
+              <select id={id} value={body.onChildIndeterminate ?? 'propagate'} onChange={e => update(d => {
+                const v = (e.target as HTMLSelectElement).value;
+                if (v === 'skip') d.body.onChildIndeterminate = 'skip'; else delete d.body.onChildIndeterminate;
+              })}>
+                <option value="propagate">Stop: the whole decision is indeterminate (recommended)</option>
+                <option value="skip">Skip that rule</option>
+              </select>
+            )}
+          </Field>
+        </div>
+      )}
+      {rules.length === 0 && <p class="empty">No rules yet.</p>}
+      {rules.map((r, i) => (
+        <Rule key={i} rule={isObject(r) ? r : {}} index={i} count={rules.length} outcomeType={doc.outcomeType} inputSchema={doc.inputSchema} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
+          change={fn => changeRule(i, fn)}
+          move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
+          remove={() => update(d => { d.body.rules.splice(i, 1); })} />
+      ))}
+      <div class="row">
+        <button type="button" onClick={add}>Add rule</button>
+        <button type="button" class="quiet" disabled={!table} title={table ? '' : 'Add an input field first: the columns of a table are input fields'} onClick={toTable}>Use a decision table instead</button>
+      </div>
+    </Section>
+  );
+}
+
+function Fallbacks({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
+  const isEnum = doc.outcomeType?.kind === 'enum';
+  const def = doc.default;
+  const ind = doc.onIndeterminate;
+  const indMode = isObject(ind) ? 'outcome' : (typeof ind === 'string' ? ind : 'error');
+  const firstValue = () => (isEnum ? doc.outcomeType.values?.[0] : 0);
+  return (
+    <Section title="When no rule decides" description="Both answers are part of the policy, so they are always explicit." issues={issues}>
+      <div class="grid">
+        <SelectField label="If no rule applies" value={isObject(def) ? 'outcome' : 'none'}
+          hint="The trace marks a default result, so a rule that denied can be told from a default that denied."
+          options={[{ value: 'outcome', label: 'Return a default outcome' }, { value: 'none', label: 'Return NOT_APPLICABLE and let the caller decide' }]}
+          onChange={v => update(d => { d.default = v === 'none' ? 'none' : { outcome: firstValue() }; })} />
+        {isObject(def) && (
+          <>
+            <OutcomeField label="Default outcome" outcomeType={doc.outcomeType} value={def.outcome} onChange={v => update(d => { d.default.outcome = v; })} />
+            <TextField label="Default reason" value={def.reason ?? ''} onChange={v => update(d => { if (v) d.default.reason = v; else delete d.default.reason; })} />
+          </>
+        )}
+      </div>
+      <div class="grid">
+        <SelectField label="If the input is invalid or a rule fails" value={indMode}
+          hint="A failure is never treated as an allow unless you choose that here."
+          options={[
+            { value: 'error', label: 'Return INDETERMINATE to the caller' },
+            { value: 'fail-closed', label: 'Fail closed: return the closed decision', disabled: !isEnum },
+            { value: 'fail-open', label: 'Fail open: return the open decision', disabled: !isEnum },
+            { value: 'outcome', label: 'Return a specific outcome' },
+          ]}
+          onChange={v => update(d => { d.onIndeterminate = v === 'outcome' ? { outcome: firstValue() } : v; })} />
+        {isObject(ind) && (
+          <>
+            <OutcomeField label="Outcome on failure" outcomeType={doc.outcomeType} value={ind.outcome} onChange={v => update(d => { d.onIndeterminate.outcome = v; })} />
+            <TextField label="Reason on failure" value={ind.reason ?? ''} onChange={v => update(d => { if (v) d.onIndeterminate.reason = v; else delete d.onIndeterminate.reason; })} />
+          </>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+export function PolicyForm({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
+  const under = (...prefixes: string[]) => issues.filter(i => prefixes.some(p => i.path === p || i.path.startsWith(p + '/')));
+  return (
+    <div class="form">
+      <Basics doc={doc} update={update} />
+      <InputSchema doc={doc} update={update} issues={under('/inputSchema')} />
+      <OutcomeType doc={doc} update={update} issues={under('/outcomeType')} />
+      <Rules doc={doc} update={update} issues={under('/body')} />
+      <Fallbacks doc={doc} update={update} issues={under('/default', '/onIndeterminate')} />
+    </div>
+  );
+}

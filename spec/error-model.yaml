@@ -1,0 +1,90 @@
+# The one error model, mapped per transport (ADR-016 decision 2, FR-8.2).
+# A returned decision of any status (FIRED, NOT_APPLICABLE, INDETERMINATE) is a
+# success: HTTP 200, gRPC OK. The codes below are only for requests that cannot
+# be answered. An error never reads as an allow (NFR-12).
+#
+# scope: decision  transport-neutral, returned by the decision service on every interface
+#        interface produced by an adapter before the service is reached
+#        http      exists on HTTP only (routing)
+#        studio    used by the Studio API only
+errors:
+  - code: MALFORMED_REQUEST
+    situation: The request is not valid JSON, does not match the decide request schema, or has an unsupported content type
+    scope: decision
+    http: 400
+    grpc: INVALID_ARGUMENT
+  - code: UNAUTHENTICATED
+    situation: Credentials are missing or wrong on an interface whose authentication mode is not none
+    scope: interface
+    http: 401
+    grpc: UNAUTHENTICATED
+  - code: POLICY_NOT_FOUND
+    situation: The loaded bundle has no policy with the requested id
+    scope: decision
+    http: 404
+    grpc: NOT_FOUND
+  - code: VERSION_NOT_FOUND
+    situation: The policy exists in the loaded bundle, but not in the requested version
+    scope: decision
+    http: 404
+    grpc: NOT_FOUND
+  - code: REQUEST_TOO_LARGE
+    situation: The request is larger than the interface's maxRequestBytes
+    scope: interface
+    http: 413
+    grpc: RESOURCE_EXHAUSTED
+  - code: NO_BUNDLE
+    situation: No bundle is loaded yet, so nothing can be decided
+    scope: decision
+    http: 503
+    grpc: UNAVAILABLE
+  - code: ENDPOINT_DISABLED
+    situation: The endpoint exists in this build but is switched off on an enabled listener
+    scope: interface
+    http: 404
+    grpc: UNIMPLEMENTED
+  - code: TIMEOUT
+    situation: The request did not finish within the interface's requestTimeout
+    scope: interface
+    http: 504
+    grpc: DEADLINE_EXCEEDED
+  - code: INTERNAL
+    situation: An unexpected failure. The response carries no detail; the log does
+    scope: decision
+    http: 500
+    grpc: INTERNAL
+  - code: NOT_FOUND
+    situation: No such route, or (Studio) no such resource
+    scope: http
+    http: 404
+    grpc: UNIMPLEMENTED
+  - code: METHOD_NOT_ALLOWED
+    situation: The route exists, but not for this HTTP method
+    scope: http
+    http: 405
+    grpc: UNIMPLEMENTED
+  - code: FORBIDDEN
+    situation: The credentials are valid but do not allow this operation
+    scope: studio
+    http: 403
+    grpc: PERMISSION_DENIED
+  - code: CONFLICT
+    situation: The resource changed since it was read, or already exists
+    scope: studio
+    http: 409
+    grpc: ABORTED
+  - code: INVALID_POLICY
+    situation: A draft does not pass validation, so it cannot be saved as valid, test-run or published
+    scope: studio
+    http: 422
+    grpc: FAILED_PRECONDITION
+  - code: TESTS_FAILED
+    situation: A saved test case of the policy fails against the draft, so the draft is not published
+    scope: studio
+    http: 422
+    grpc: FAILED_PRECONDITION
+  - code: OVERLOADED
+    situation: A limit on concurrent use is reached, for example the number of open notification streams. Retrying later can succeed
+    scope: studio
+    http: 503
+    grpc: UNAVAILABLE

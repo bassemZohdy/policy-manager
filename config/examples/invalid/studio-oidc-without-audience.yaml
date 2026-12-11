@@ -1,0 +1,7 @@
+# INVALID: mode oidc needs the issuer and the audience (FR-2.14)
+studio:
+  registry:
+    store: memory
+  auth:
+    mode: oidc
+    oidc: { issuer: "https://id.example.com" }

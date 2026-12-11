@@ -1,0 +1,595 @@
+package core
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+
+	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/spec"
+)
+
+// Issue is one finding of policy validation.
+type Issue struct {
+	// Severity is error or warning. Only errors make a policy invalid.
+	Severity string `json:"severity"`
+	// Code is stable and machine-readable, for example SCHEMA or
+	// DUPLICATE_RULE_ID.
+	Code string `json:"code"`
+	// Path locates the finding in the document, for example
+	// /body/rules/0/when.
+	Path    string `json:"path"`
+	Message string `json:"message"`
+	Line    int    `json:"line,omitempty"`
+	Column  int    `json:"column,omitempty"`
+}
+
+// Issues is a list of findings.
+type Issues []Issue
+
+// HasErrors reports whether any finding is an error.
+func (is Issues) HasErrors() bool {
+	for _, i := range is {
+		if i.Severity == "error" {
+			return true
+		}
+	}
+	return false
+}
+
+func (is Issues) Error() string {
+	var parts []string
+	for _, i := range is {
+		if i.Severity == "error" {
+			parts = append(parts, fmt.Sprintf("%s: %s", i.Path, i.Message))
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
+// Options are the limits applied when a policy is compiled. They are
+// safety limits (ADR-007): exceeding one rejects the policy, it never
+// changes what a valid policy decides.
+type Options struct {
+	// MaxRules rejects a policy with more rules. 0 means no limit.
+	MaxRules int
+}
+
+// Policy is a validated, compiled policy, ready for concurrent evaluation.
+type Policy struct {
+	ID       string
+	Version  int
+	Mode     string
+	Language string
+	// Doc is the normalized policy document (plain JSON values).
+	Doc map[string]any
+
+	eng         engine.Engine
+	inputSchema *jsonschema.Schema
+	inputTypes  *typeNode
+	outcome     outcomeType
+	root        *node
+	hasDefault  bool
+	def         fixedOutcome
+	onInd       onIndeterminate
+	ruleCount   int
+	redaction   *Redaction
+}
+
+// Redaction is what the policy keeps out of the decision log; nil when it
+// keeps nothing out.
+func (p *Policy) Redaction() *Redaction {
+	if p == nil {
+		return nil
+	}
+	return p.redaction
+}
+
+type outcomeType struct {
+	enum   bool
+	values map[string]int // value -> rank, lower ranks higher (deny-overrides)
+	permit map[string]int // the same for permit-overrides: open first, closed last
+	number bool           // a value type whose schema is a number or an integer
+	array  bool           // a value type whose schema is an array
+	closed string
+	open   string
+	schema *jsonschema.Schema
+}
+
+type fixedOutcome struct {
+	outcome any
+	reason  string
+}
+
+type onIndeterminate struct {
+	kind string // error, outcome
+	fixedOutcome
+}
+
+type node struct {
+	path        string   // where the node is in the document, for example /body/rules/0
+	sources     []string // the condition texts: when, or the cells of a table row
+	id          string
+	set         bool
+	combinator  string
+	skip        bool
+	children    []*node
+	order       []*node           // children in the order a priority set tries them
+	hitPolicy   string            // set on a decision table; its rows are the children
+	cells       []engine.Compiled // a table row: its cells in column order, in place of when
+	isRow       bool
+	unchecked   bool // the outcome is checked by the parent, not here
+	priority    int64
+	when        engine.Compiled
+	outcome     any
+	outcomeExpr engine.Compiled
+	reason      string
+	obligations []map[string]any
+}
+
+// Rules is the number of leaf rules.
+func (p *Policy) Rules() int { return p.ruleCount }
+
+// ParseDocument decodes a policy document from JSON or YAML (chosen by
+// name's extension; anything but .yaml/.yml is JSON) into plain values.
+func ParseDocument(name string, raw []byte) (map[string]any, error) {
+	v, err := spec.Decode(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New("a policy document must be a mapping")
+	}
+	return m, nil
+}
+
+// Compile validates a policy document and compiles it. It returns every
+// finding; the policy is nil when any of them is an error. doc holds plain
+// JSON values (as from ParseDocument or encoding/json).
+func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy, Issues) {
+	var issues Issues
+	fail := func(code, path, format string, a ...any) {
+		issues = append(issues, Issue{Severity: "error", Code: code, Path: path, Message: fmt.Sprintf(format, a...)})
+	}
+
+	// Normalize through JSON so numbers are json.Number whatever the caller
+	// decoded with, and the caller's document is never aliased.
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		fail("SCHEMA", "", "the document is not plain JSON data: %v", err)
+		return nil, issues
+	}
+	v, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		fail("SCHEMA", "", "%v", err)
+		return nil, issues
+	}
+	doc = v.(map[string]any)
+
+	// 1. The published schema.
+	schema, err := spec.Schema(spec.PolicySchema)
+	if err != nil {
+		fail("INTERNAL", "", "policy schema: %v", err)
+		return nil, issues
+	}
+	if err := schema.Validate(doc); err != nil {
+		var ve *jsonschema.ValidationError
+		if errors.As(err, &ve) {
+			for _, leaf := range schemaLeaves(ve) {
+				fail("SCHEMA", leaf.path, "%s", leaf.message)
+			}
+		} else {
+			fail("SCHEMA", "", "%v", err)
+		}
+		return nil, issues
+	}
+
+	p := &Policy{Doc: doc}
+	p.ID, _ = doc["id"].(string)
+	if n, ok := doc["version"].(json.Number); ok {
+		i, _ := n.Int64()
+		p.Version = int(i)
+	}
+	p.Mode, _ = doc["mode"].(string)
+	if l, ok := doc["log"].(map[string]any); ok {
+		list, _ := l["redact"].([]any)
+		p.redaction = newRedaction(list)
+	}
+	p.Language, _ = doc["language"].(string)
+
+	// 2. Semantic rules (spec/policy.md).
+	if p.Mode != "enforce" {
+		fail("UNSUPPORTED_MODE", "/mode", "mode %s is not available yet; only enforce exists in Phase 1", p.Mode)
+	}
+	eng, ok := engines.EngineFor(p.Language)
+	if !ok {
+		fail("UNSUPPORTED_LANGUAGE", "/language", "no engine is registered for the language %s (supported: %s)", p.Language, strings.Join(engines.Languages(), ", "))
+	}
+	p.eng = eng
+
+	inputSchema, _ := doc["inputSchema"].(map[string]any)
+	p.inputSchema, err = compileSchema(inputSchema)
+	if err != nil {
+		fail("INVALID_INPUT_SCHEMA", "/inputSchema", "inputSchema is not a valid JSON Schema: %v", firstLine(err))
+	}
+	p.inputTypes = typesOf(inputSchema)
+
+	ot := doc["outcomeType"].(map[string]any)
+	if ot["kind"] == "enum" {
+		p.outcome.enum = true
+		p.outcome.closed, _ = ot["closed"].(string)
+		p.outcome.open, _ = ot["open"].(string)
+		var values []string
+		for _, v := range ot["values"].([]any) {
+			values = append(values, v.(string))
+		}
+		has := func(s string) bool {
+			for _, v := range values {
+				if v == s {
+					return true
+				}
+			}
+			return false
+		}
+		if p.outcome.closed != "" && !has(p.outcome.closed) {
+			fail("INVALID_OUTCOME_TYPE", "/outcomeType/closed", "closed value %s is not one of the values", p.outcome.closed)
+		}
+		if p.outcome.open != "" && !has(p.outcome.open) {
+			fail("INVALID_OUTCOME_TYPE", "/outcomeType/open", "open value %s is not one of the values", p.outcome.open)
+		}
+		if p.outcome.closed != "" && p.outcome.closed == p.outcome.open {
+			fail("INVALID_OUTCOME_TYPE", "/outcomeType/open", "closed and open must be different values")
+		}
+		// Rank for deny-overrides: closed first, then the declaration
+		// order, open last (spec/policy.md).
+		p.outcome.values, p.outcome.permit = map[string]int{}, map[string]int{}
+		rank := 1
+		for _, v := range values {
+			switch v {
+			case p.outcome.closed:
+				p.outcome.values[v], p.outcome.permit[v] = 0, len(values)+1
+			case p.outcome.open:
+				p.outcome.values[v], p.outcome.permit[v] = len(values)+1, 0
+			default:
+				p.outcome.values[v], p.outcome.permit[v] = rank, rank
+				rank++
+			}
+		}
+	} else {
+		switch ot["schema"].(map[string]any)["type"] {
+		case "number", "integer":
+			p.outcome.number = true
+		case "array":
+			p.outcome.array = true
+		}
+		p.outcome.schema, err = compileSchema(ot["schema"].(map[string]any))
+		if err != nil {
+			fail("INVALID_OUTCOME_TYPE", "/outcomeType/schema", "outcomeType.schema is not a valid JSON Schema: %v", firstLine(err))
+		}
+	}
+	checkOutcome := func(path string, v any) any {
+		plain := toPlain(v)
+		if msg := p.outcome.check(plain); msg != "" {
+			fail("INVALID_OUTCOME", path, "%s", msg)
+		}
+		return plain
+	}
+
+	switch d := doc["default"].(type) {
+	case map[string]any:
+		p.hasDefault = true
+		p.def.outcome = checkOutcome("/default/outcome", d["outcome"])
+		p.def.reason, _ = d["reason"].(string)
+	}
+	switch o := doc["onIndeterminate"].(type) {
+	case string:
+		switch o {
+		case "error":
+			p.onInd.kind = "error"
+		case "fail-closed":
+			p.onInd.kind, p.onInd.outcome = "outcome", p.outcome.closed
+		case "fail-open":
+			p.onInd.kind, p.onInd.outcome = "outcome", p.outcome.open
+		default:
+			fail("UNSUPPORTED_ON_INDETERMINATE", "/onIndeterminate", "%s is not available yet; it arrives in Phase 3", o)
+		}
+	case map[string]any:
+		p.onInd.kind = "outcome"
+		p.onInd.outcome = checkOutcome("/onIndeterminate/outcome", o["outcome"])
+		p.onInd.reason, _ = o["reason"].(string)
+	}
+
+	ids := map[string]string{}
+	compileAt := func(path, source string, kind engine.ResultKind) engine.Compiled {
+		if eng == nil {
+			return nil
+		}
+		c, errs := eng.Compile(source, kind, inputSchema)
+		for _, ce := range errs {
+			issues = append(issues, Issue{Severity: "error", Code: "EXPRESSION", Path: path, Message: ce.Message, Line: ce.Line, Column: ce.Column})
+		}
+		return c
+	}
+	// leaf fills in what a rule and a table row share: the then part. A row of
+	// a collect table produces one element of the outcome, so its outcome is
+	// not checked on its own.
+	leaf := func(n *node, path string, then map[string]any, checked bool) {
+		n.unchecked = !checked
+		n.reason, _ = then["reason"].(string)
+		if obs, ok := then["obligations"].([]any); ok {
+			for _, o := range obs {
+				n.obligations = append(n.obligations, toPlain(o).(map[string]any))
+			}
+		}
+		if src, ok := then["outcomeExpr"].(string); ok {
+			n.outcomeExpr = compileAt(path+"/then/outcomeExpr", src, engine.Value)
+		} else if checked {
+			n.outcome = checkOutcome(path+"/then/outcome", then["outcome"])
+		} else {
+			n.outcome = toPlain(then["outcome"])
+		}
+	}
+	var build func(path string, raw map[string]any, depth int) *node
+	build = func(path string, raw map[string]any, depth int) *node {
+		n := &node{path: path}
+		n.id, _ = raw["id"].(string)
+		if n.id != "" {
+			if prev, dup := ids[n.id]; dup {
+				fail("DUPLICATE_RULE_ID", path+"/id", "rule id %s is already used at %s", n.id, prev)
+			}
+			ids[n.id] = path
+		}
+		if raw["kind"] == "table" {
+			n.set = true
+			n.hitPolicy, _ = raw["hitPolicy"].(string)
+			if n.hitPolicy == "collect" && !p.outcome.array {
+				fail("COLLECT_NEEDS_ARRAY", path+"/hitPolicy", "collect returns a list: outcomeType.schema must have type array")
+			}
+			var columns []string
+			known := map[string]bool{}
+			for i, c := range raw["columns"].([]any) {
+				id, _ := c.(map[string]any)["id"].(string)
+				if known[id] {
+					fail("UNKNOWN_COLUMN", fmt.Sprintf("%s/columns/%d/id", path, i), "column id %s is used twice", id)
+				}
+				known[id] = true
+				columns = append(columns, id)
+			}
+			for i, r := range raw["rows"].([]any) {
+				rpath := fmt.Sprintf("%s/rows/%d", path, i)
+				rraw := r.(map[string]any)
+				row := &node{isRow: true, path: rpath}
+				row.id, _ = rraw["id"].(string)
+				if prev, dup := ids[row.id]; dup {
+					fail("DUPLICATE_RULE_ID", rpath+"/id", "rule id %s is already used at %s", row.id, prev)
+				}
+				ids[row.id] = rpath
+				if pr, has := rraw["priority"]; has {
+					if n.hitPolicy != "priority" {
+						fail("PRIORITY_NOT_USED", rpath+"/priority", "priority only has an effect in a table with hit policy priority; this one is %s", n.hitPolicy)
+					}
+					row.priority, _ = toPlain(pr).(int64)
+				}
+				when, _ := rraw["when"].(map[string]any)
+				names := make([]string, 0, len(when))
+				for name := range when {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				for _, name := range names {
+					if !known[name] {
+						fail("UNKNOWN_COLUMN", rpath+"/when/"+name, "%s is not a column of this table", name)
+					}
+				}
+				p.ruleCount++
+				for _, col := range columns {
+					if src, ok := when[col].(string); ok {
+						row.cells = append(row.cells, compileAt(rpath+"/when/"+col, src, engine.Condition))
+						row.sources = append(row.sources, src)
+					}
+				}
+				leaf(row, rpath, rraw["then"].(map[string]any), n.hitPolicy != "collect")
+				n.children = append(n.children, row)
+			}
+			if n.hitPolicy == "priority" {
+				n.order = append([]*node{}, n.children...)
+				sort.SliceStable(n.order, func(i, j int) bool { return n.order[i].priority > n.order[j].priority })
+			}
+			return n
+		}
+		if raw["kind"] == "ruleSet" {
+			n.set = true
+			n.combinator, _ = raw["combinator"].(string)
+			if (n.combinator == "sum" || n.combinator == "max") && !p.outcome.number {
+				fail("COMBINATOR_NEEDS_NUMBER", path+"/combinator", "%s combines numbers: outcomeType.schema must have type number or integer", n.combinator)
+			}
+			if raw["onChildIndeterminate"] == "skip" {
+				n.skip = true
+				issues = append(issues, Issue{Severity: "warning", Code: "SKIP_CHILD_INDETERMINATE", Path: path + "/onChildIndeterminate",
+					Message: "onChildIndeterminate: skip ignores rules that fail to evaluate; a failing deny rule will not deny"})
+			}
+			if depth > 0 {
+				fail("NESTING_NOT_SUPPORTED", path, "a rule set inside a rule set is not available yet; Phase 1 accepts one level of rules (ADR-013)")
+				return n
+			}
+			for i, c := range raw["rules"].([]any) {
+				cpath := fmt.Sprintf("%s/rules/%d", path, i)
+				child := build(cpath, c.(map[string]any), depth+1)
+				if pr, has := c.(map[string]any)["priority"]; has {
+					if n.combinator != "priority" {
+						fail("PRIORITY_NOT_USED", cpath+"/priority", "priority only has an effect under a rule set with combinator priority; this one is %s", n.combinator)
+					}
+					child.priority, _ = toPlain(pr).(int64)
+				}
+				n.children = append(n.children, child)
+			}
+			if n.combinator == "priority" {
+				n.order = append([]*node{}, n.children...)
+				sort.SliceStable(n.order, func(i, j int) bool { return n.order[i].priority > n.order[j].priority })
+			}
+			return n
+		}
+		p.ruleCount++
+		n.when = compileAt(path+"/when", raw["when"].(string), engine.Condition)
+		n.sources = []string{raw["when"].(string)}
+		leaf(n, path, raw["then"].(map[string]any), true)
+		return n
+	}
+	p.root = build("/body", doc["body"].(map[string]any), 0)
+	if _, has := doc["body"].(map[string]any)["priority"]; has {
+		fail("PRIORITY_NOT_USED", "/body/priority", "priority only has an effect under a rule set with combinator priority; the body has no parent")
+	}
+	if opts.MaxRules > 0 && p.ruleCount > opts.MaxRules {
+		fail("TOO_MANY_RULES", "/body", "the policy has %d rules, the limit is %d", p.ruleCount, opts.MaxRules)
+	}
+
+	sort.SliceStable(issues, func(i, j int) bool { return issues[i].Severity < issues[j].Severity })
+	if issues.HasErrors() {
+		return nil, issues
+	}
+	return p, issues
+}
+
+// check returns "" when v conforms to the outcome type, else why not.
+func (t *outcomeType) check(v any) string {
+	if v == nil {
+		return "an outcome cannot be null"
+	}
+	if t.enum {
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Sprintf("the outcome must be one of the declared values, got %v", v)
+		}
+		if _, ok := t.values[s]; !ok {
+			return fmt.Sprintf("%s is not one of the declared outcome values", s)
+		}
+		return ""
+	}
+	if t.schema == nil {
+		return ""
+	}
+	if err := t.schema.Validate(v); err != nil {
+		return "the outcome does not match outcomeType.schema: " + firstLine(lastLeaf(err))
+	}
+	return ""
+}
+
+func compileSchema(doc map[string]any) (*jsonschema.Schema, error) {
+	c := jsonschema.NewCompiler()
+	c.DefaultDraft(jsonschema.Draft2020)
+	// Self-contained schemas only: nothing is read from a file or a URL
+	// (spec/policy.md, "Input schema").
+	c.UseLoader(noLoader{})
+	const url = "urn:policy-manager:inline"
+	if err := c.AddResource(url, doc); err != nil {
+		return nil, err
+	}
+	return c.Compile(url)
+}
+
+type noLoader struct{}
+
+func (noLoader) Load(url string) (any, error) {
+	return nil, fmt.Errorf("a $ref may only point inside the same schema, not to %s", url)
+}
+
+type schemaLeaf struct{ path, message string }
+
+func schemaLeaves(ve *jsonschema.ValidationError) []schemaLeaf {
+	var out []schemaLeaf
+	seen := map[string]bool{}
+	var walk func(e *jsonschema.ValidationError)
+	walk = func(e *jsonschema.ValidationError) {
+		if len(e.Causes) > 0 {
+			for _, c := range e.Causes {
+				walk(c)
+			}
+			return
+		}
+		l := schemaLeaf{path: "/" + strings.Join(e.InstanceLocation, "/"), message: e.ErrorKind.LocalizedString(printer)}
+		if l.path == "/" {
+			l.path = ""
+		}
+		if key := l.path + "\x00" + l.message; !seen[key] {
+			seen[key] = true
+			out = append(out, l)
+		}
+	}
+	walk(ve)
+	return out
+}
+
+func lastLeaf(err error) error {
+	var ve *jsonschema.ValidationError
+	if errors.As(err, &ve) {
+		if leaves := schemaLeaves(ve); len(leaves) > 0 {
+			l := leaves[0]
+			if l.path == "" {
+				return errors.New(l.message)
+			}
+			return fmt.Errorf("%s: %s", l.path, l.message)
+		}
+	}
+	return err
+}
+
+func firstLine(err error) string {
+	s := err.Error()
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+// toPlain converts decoded JSON (json.Number, float64 or Go integers) to
+// the plain value model: integral numbers within the safe-integer range are
+// int64, other numbers float64. Maps and slices are copied.
+func toPlain(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = toPlain(e)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = toPlain(e)
+		}
+		return out
+	case json.Number:
+		f, err := x.Float64()
+		if err != nil {
+			return x.String()
+		}
+		return plainNumber(f)
+	case float64:
+		return plainNumber(x)
+	case float32:
+		return plainNumber(float64(x))
+	case int:
+		return int64(x)
+	case int32:
+		return int64(x)
+	case int64:
+		return x
+	}
+	return v
+}
+
+const maxSafeInteger = 1 << 53
+
+func plainNumber(f float64) any {
+	if f == math.Trunc(f) && math.Abs(f) <= maxSafeInteger {
+		return int64(f)
+	}
+	return f
+}

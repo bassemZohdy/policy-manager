@@ -1,0 +1,19 @@
+# Example Verdict configuration. Every key is optional except verdict.sync.url;
+# see docs/configuration.md for the full list. Secrets are better supplied
+# through PM_..._FILE than written here.
+verdict:
+  log: { level: info, format: json }
+  sync:
+    url: http://studio-api:8081/v1/bundles/latest
+    interval: 10s
+  interfaces:
+    http:
+      enabled: true
+      listen: "0.0.0.0:8080"
+      auth:
+        mode: apiKey          # the key comes from PM_VERDICT_INTERFACES_HTTP_AUTH_API_KEY_FILE
+    grpc:
+      enabled: false
+    management:
+      enabled: true
+      listen: "0.0.0.0:9090"

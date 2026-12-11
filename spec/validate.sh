@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Spec and config parse validation (TASK-002.1). Every *.json under spec/
-# and config/ must parse when a JSON parser (python3 json / ruby json) is
-# available; every *.yaml/*.yml under spec/ and
-# config/ must parse when a YAML parser (python3 yaml module or ruby -ryaml)
-# is available, otherwise YAML parsing is skipped with a notice. Full schema
-# validation is pending TASK-003.1 (policy schema) and TASK-003.3 (config
-# schema); conformance vectors are TASK-003.4.
+# Spec and config parse check (TASK-002.1). Every *.json, *.yaml and *.yml
+# under spec/ and config/ must parse, when python3 or ruby is available.
+# Schema validation, examples, OpenAPI checks and conformance vectors are Go
+# tests (go test ./spec/ ./config/ ./core/...), run by .todo/check.sh.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -29,7 +26,7 @@ if [ -n "$json_parser" ]; then
     json_files=$((json_files + 1))
   done < <(find spec config -type f -name '*.json' 2>/dev/null || true)
   if [ "$json_files" -eq 0 ]; then
-    echo "no JSON files under spec/ or config/ yet: schema validation pending TASK-003.1/TASK-003.3"
+    echo "no JSON files under spec/ or config/"
   fi
 else
   echo "no JSON parser available (python3 json / ruby missing): JSON parse skipped"
@@ -55,7 +52,7 @@ if [ -n "$yaml_parser" ]; then
     yaml_files=$((yaml_files + 1))
   done < <(find spec config -type f \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null || true)
   if [ "$yaml_files" -eq 0 ]; then
-    echo "no YAML files under spec/ or config/ yet: schema validation pending TASK-003.3"
+    echo "no YAML files under spec/ or config/"
   fi
 else
   echo "no YAML parser available (python3 yaml / ruby missing): YAML parse skipped"

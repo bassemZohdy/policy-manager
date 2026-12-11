@@ -1,0 +1,315 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: on-indeterminate
+description: A final INDETERMINATE is mapped at the policy root by onIndeterminate (ADR-011). When it produces an outcome the output is FIRED with trace.onIndeterminateApplied
+  true and the cause kept in trace.indeterminate.
+policies:
+- id: oi-outcome-reason
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate:
+    outcome: REVIEW
+    reason: Sent to manual review
+  mode: enforce
+- id: oi-outcome
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate:
+    outcome: REVIEW
+  mode: enforce
+- id: oi-fail-closed
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: oi-fail-open
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: fail-open
+  mode: enforce
+- id: oi-error
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: error
+  mode: enforce
+- id: oi-value
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: 10
+  default:
+    outcome: 1
+  onIndeterminate:
+    outcome: 0
+    reason: Could not price, charging nothing
+  mode: enforce
+cases:
+- name: an outcome with its own reason
+  covers: [adr-011/root/on-indeterminate]
+  policy: oi-outcome-reason
+  conditions: {r1: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: Sent to manual review
+      obligations: []
+      trace:
+        policy: oi-outcome-reason
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: an outcome without a reason takes the standard reason of the cause
+  covers: [adr-011/root/on-indeterminate]
+  policy: oi-outcome
+  conditions: {r1: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: oi-outcome
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: fail-closed is the closed value
+  covers: [adr-011/root/on-indeterminate]
+  policy: oi-fail-closed
+  conditions: {r1: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: oi-fail-closed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: fail-open is the open value
+  covers: [adr-011/root/on-indeterminate]
+  policy: oi-fail-open
+  conditions: {r1: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: oi-fail-open
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: error returns INDETERMINATE to the caller
+  covers: [adr-011/root/on-indeterminate]
+  policy: oi-error
+  conditions: {r1: error}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: oi-error
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: a typed value
+  covers: [adr-011/root/on-indeterminate]
+  policy: oi-value
+  conditions: {r1: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: 0
+      reason: Could not price, charging nothing
+      obligations: []
+      trace:
+        policy: oi-value
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: r1}
+        evaluated:
+        - {rule: r1, status: INDETERMINATE}
+- name: onIndeterminate is not applied when nothing fires
+  covers: [adr-011/root/default]
+  policy: oi-fail-open
+  conditions: {r1: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: oi-fail-open
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: NOT_APPLICABLE}
+- name: onIndeterminate is not applied when a rule fires
+  policy: oi-outcome
+  conditions: {r1: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: oi-outcome
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: r1, status: FIRED}

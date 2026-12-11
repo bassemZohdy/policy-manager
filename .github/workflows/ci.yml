@@ -11,6 +11,21 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    # The Registry's PostgreSQL adapter is tested against a real database.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pm
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: pmtest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pm -d pmtest"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      PM_TEST_DATABASE_URL: postgres://pm:ci-only-password@127.0.0.1:5432/pmtest?sslmode=disable
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -19,12 +34,67 @@ jobs:
       - name: Backlog lint, tests and spec validation
         run: bash .todo/check.sh
 
-  # Pending: the conformance suite runs once its vectors exist (TASK-003.4).
-  # if: false keeps the job visible but non-running until then.
+  # The conformance gate: both vector layers against every built-in engine,
+  # the registry refusing a broken engine, and the differential runner.
   conformance:
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Conformance suite (pending TASK-003.4)
-        run: echo "conformance vectors pending TASK-003.4"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Conformance suite
+        run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/ ./verdict/
+
+  # The Studio UI: types, a build that matches the committed dist, and a
+  # browser test that authors, tests and publishes a policy using only the UI.
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio-ui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio-ui/package-lock.json
+      - run: npm ci
+      - name: Type-check, build, and verify the committed dist
+        run: npm run check
+      - name: Browser test
+        run: |
+          npm install --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+          npm run e2e
+
+  # The quickstart exactly as a new user runs it: build the images, start the
+  # stack, and expect every demo request to get its decision.
+  quickstart:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Start the stack
+        run: docker compose up -d --build
+      - name: Demo requests
+        run: docker compose run --rm demo try
+      - name: Images run as a non-root user
+        run: |
+          for s in studio verdict; do
+            user=$(docker inspect --format '{{.Config.User}}' "$(docker compose ps -q $s)")
+            echo "$s runs as $user"
+            case "$user" in ""|0|0:*|root|root:*) echo "$s runs as root"; exit 1;; esac
+          done
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose down -v

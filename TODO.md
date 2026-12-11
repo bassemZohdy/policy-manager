@@ -2,71 +2,35 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-003** · P0 · mid · L · Phase 0 specs and conformance vectors
-  - Done when: all six deliverables reviewed and validated by CI; `bash .todo/check.sh`
-  - Links: Depends: TASK-001, TASK-002
-  - [ ] **TASK-003.1** · mid · Policy JSON Schema with valid/invalid examples, `default` required
-    - Done when: valid and invalid samples under `spec/examples/` pass or fail as expected, including a policy with no `default`; `bash .todo/check.sh`
-  - [ ] **TASK-003.2** · mid · Output contract and decide API: `spec/output.schema.json` and OpenAPI for `/v1/decide`, `/healthz`, `/readyz`, `/metrics` with the error model
-    - Done when: error model covers unknown policy, unknown version, no bundle, malformed request, oversize, bad credentials and disabled endpoint, mapped to HTTP and gRPC codes; `bash .todo/check.sh`
-  - [ ] **TASK-003.3** · mid · Configuration schema, precedence, option list and per-option env names under ADR-007 derivation, interface flags, profile format and three built-in profiles
-    - Done when: samples validate, the generated `docs/configuration.md` lists every option, and a fourth profile file needs no code change; `bash .todo/check.sh`
-  - [ ] **TASK-003.4** · high · Conformance vectors, two layers, at least 50 transport-neutral cases
-    - Done when: negative and boundary cases present (missing field, wrong type, expression error, default ALLOW and DENY with `defaultApplied`, every ADR-011 truth-table row), format documented and reviewed; `bash .todo/check.sh`
-  - [ ] **TASK-003.5** · mid · Studio API contract: OpenAPI for drafts CRUD, validate, test-run, publish, versions, profiles and the bundle endpoint with ETag
-    - Done when: reviewed against the Phase 1 Studio UI tasks; `bash .todo/check.sh`
-  - [ ] **TASK-003.6** · mid · Engine interface spec `spec/engine-interface.md`
-    - Done when: compile/evaluate contract, capabilities, errors as values, thread-safety and determinism, registry and conformance-gate rules consistent with ADR-015; `bash .todo/check.sh`
-- [ ] **TASK-009** · P0 · mid · Review ADR-017 runtime flavors, performance budget and Cedar
-  - Done when: ADR-017 reviewed, including a cedar-go maturity and conformance spike and the two conditions for a second runtime, with README section 5.10 and D13 consistent; `bash .todo/check.sh`
-  - Links: Ref: docs/adr/017-runtime-flavors-and-performance-budget.md · Depends: TASK-001
-  - State: next: decompose
-- [ ] **FEAT-004** · P1 · mid · XL · Phase 1 MVP: prove the loop end to end
-  - Done when: the nine Phase 1 exit criteria in the README are demonstrable; `bash .todo/check.sh`
-  - Links: Depends: TASK-003
-  - [ ] **FEAT-004.1** · mid · Evaluation core: loader/validator, compile-once conditions, rule evaluation, combinators, output contract, determinism test
-    - Done when: all conformance vectors pass and a default result is distinguishable in the trace; `bash .todo/check.sh`
-    - State: next: decompose
-  - [ ] **FEAT-004.2** · mid · Bundles: deterministic content-addressed builder, loader rejects corrupt or invalid bundles atomically
-    - Done when: same inputs give the same hash and a bad bundle changes no state; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.1
-    - State: next: decompose
-  - [ ] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container
-    - Done when: contract tests pass and a bad bundle keeps the old one serving; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.1, FEAT-004.2
-    - State: next: decompose
-  - [ ] **FEAT-004.4** · mid · Studio API: registry with immutable versions, draft CRUD, validate, test-run, publish, bundle endpoint with ETag, minimal auth, profiles endpoint
-    - Done when: publishing an invalid draft is refused and unchanged bundle returns 304; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.1, FEAT-004.2
-    - State: next: decompose
-  - [ ] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
-    - Done when: a policy can be created from scratch using only the UI; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.4
-    - State: next: decompose
-  - [ ] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes
-    - Done when: all three policies run on the same engine with no code change; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.3, FEAT-004.4
-    - State: next: decompose
-  - [ ] **FEAT-004.7** · mid · Validation: e2e test in CI, resilience tests, benchmark harness with baseline, conformance in both components, default-posture e2e
-    - Done when: stop-Studio-Verdict-keeps-answering and bad-bundle-rejected cases are automated; benchmark compares HTTP and gRPC and the targets in README section 5.10, recording profiles if p99 targets are missed; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.3, FEAT-004.6
-    - State: next: decompose
-  - [ ] **FEAT-004.8** · mid · Configuration: shared loader with precedence and secret masking, generated reference, built-in profiles at startup, ops-settings-never-change-decisions check
-    - Done when: conformance outputs are identical under different operational settings, automated in CI; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.1
-    - State: next: decompose
-  - [ ] **FEAT-004.9** · high · Engines and ports: interface and registry, scripted test engine, reference engine adapter, conformance runner and gate, differential runner, in-memory ports, language refusal
-    - Done when: a deliberately broken implementation cannot be registered and differential runner reports its differences; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.1
-    - State: next: decompose
-  - [ ] **FEAT-004.10** · high · Interfaces and feature flags: transport-neutral decision service, HTTP and gRPC unary adapters, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
-    - Done when: a disabled interface has no open port, unknown flags stop startup, and gRPC passes the same conformance vectors as HTTP with none and API-key authentication; `bash .todo/check.sh`
-    - Links: Depends: FEAT-004.3
-    - State: next: decompose
 - [ ] **FEAT-005** · P1 · mid · Phase 2 production core: security, environments, auditability, authoring quality and CLI
   - Done when: NFR-3 to NFR-5 and NFR-7 verified in tests, a policy change reviews in a pull request through the CLI, and the security review of the control plane and bundle path is done; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-005-phase-2-production-core.md · Depends: FEAT-004
-  - State: next: decompose
+  - [x] **FEAT-005.1** · mid · Offline start and batch decide: Verdict starts from a local bundle file; batch decide over HTTP and gRPC (FR-3.5, FR-4.6, FR-8.11)
+    - Done when: a Verdict with no reachable Studio answers from a bundle file, and a batch answers every item exactly as single decides do, through HTTP and gRPC; `bash .todo/check.sh`
+  - [x] **FEAT-005.2** · mid · Remaining combinators: permit-overrides, priority, sum, max (FR-1.4)
+    - Done when: policy vectors for each new combinator pass on both built-in engines and through both interfaces; `bash .todo/check.sh`
+  - [x] **FEAT-005.3** · high · Decision tables with hit policies unique, first, priority, collect (FR-1.8)
+    - Done when: table vectors pass on both engines and an ambiguous unique table is INDETERMINATE, never a silent pick; `bash .todo/check.sh`
+    - Links: Depends: FEAT-005.2
+  - [x] **FEAT-005.4** · mid · CLI and test cases: validate, test, publish, diff; saved test cases run before publish; version diff and rollback (FR-6.1, FR-2.7, FR-2.8)
+    - Done when: a failing saved test case blocks a publish, and the CLI validates, tests and diffs a policy file with exit codes usable in CI; `bash .todo/check.sh`
+  - [x] **FEAT-005.5** · mid · Auditability: audit log of every Studio change, per-policy redaction in the decision log (FR-2.13, FR-5.3)
+    - Done when: every change in the authoring loop has an audit entry with who, what and when, and a redacted field never reaches a decision sink; `bash .todo/check.sh`
+  - [x] **FEAT-005.6** · high · Signed bundles: ADR for the signing scheme, signing in Studio, verification in Verdict (FR-3.3)
+    - Done when: Verdict refuses an unsigned or wrongly signed bundle and keeps the one it has; `bash .todo/check.sh`
+  - [x] **FEAT-005.7** · high · Authentication: OIDC and roles for Studio, mTLS and JWT for the decision interfaces (FR-2.14, FR-8.6)
+    - Done when: each role can do exactly what its row in the role table allows, verified per endpoint, and both new decision modes pass the interface conformance run; `bash .todo/check.sh`
+  - [x] **FEAT-005.8** · mid · Environments and promotion, bundles per environment, custom profiles in the Registry (FR-2.11, FR-7.7)
+    - Done when: a version promoted from dev to prod reaches only Verdicts of that environment, byte for byte the version that was tested; `bash .todo/check.sh`
+    - Links: Depends: FEAT-005.5
+  - [x] **FEAT-005.9** · mid · Distribution and operations: SSE bundle notification with polling fallback, fleet view, Unix domain sockets (FR-3.4, FR-8.13, FR-2.12, FR-8.12)
+    - Done when: a publish is active within 5 s with push and within the poll interval when push is cut, measured in a test; `bash .todo/check.sh`
+  - [x] **FEAT-005.10** · mid · Authoring quality in the UI: static analysis warnings, visual rule builder, table editor (FR-2.10, FR-2.9)
+    - Done when: an unreachable rule and an overlap are reported before publish, and a table can be edited without writing an expression; `bash .todo/check.sh`
+    - Links: Depends: FEAT-005.3
+  - [/] **FEAT-005.11** · mid · Security review of the control plane and bundle path; NFR-3, NFR-4, NFR-5 and NFR-7 verified in tests
+    - Done when: the review is written with every finding fixed or tracked, and each of the four requirements names the test that verifies it; `bash .todo/check.sh`
+    - Links: Depends: FEAT-005.6, FEAT-005.7, FEAT-005.9
 - [ ] **FEAT-006** · P2 · mid · Phase 3 governance and lifecycle: rollout, review, decision data and namespaces
   - Done when: a policy runs in shadow mode, compares against live traffic, promotes through review, rolls out gradually and rolls back with a full audit trail, and a namespace constraint blocks a publish with the wrong default; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md · Depends: FEAT-005

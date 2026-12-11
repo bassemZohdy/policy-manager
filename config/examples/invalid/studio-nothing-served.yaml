@@ -1,0 +1,8 @@
+# INVALID: Studio must serve the API, the UI or bundles
+studio:
+  registry: { store: memory }
+  auth: { mode: none }
+  interfaces:
+    api: { enabled: false }
+    ui: { enabled: false }
+    bundles: { enabled: false }

@@ -1,0 +1,20 @@
+# INVALID (schema): the status and the trace of a decision cannot be kept out of the log
+id: maintenance-window
+scope: { kind: deployment }
+inputSchema:
+  type: object
+  required: [hourUtc]
+  properties:
+    hourUtc: { type: integer, minimum: 0, maximum: 23 }
+language: cel@1
+outcomeType: { kind: enum, values: [HOLD] }
+body:
+  kind: rule
+  id: night-freeze
+  when: input.hourUtc >= 22 || input.hourUtc < 5
+  then: { outcome: HOLD, reason: Change freeze between 22:00 and 05:00 UTC }
+default: none
+onIndeterminate: { outcome: HOLD, reason: "Cannot tell the time, holding" }
+mode: enforce
+log:
+  redact: [/output/trace]

@@ -1,0 +1,235 @@
+package studio
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core/authn"
+	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/registry"
+	"github.com/bassemZohdy/policy-manager/core/sign"
+)
+
+// Options are the ports of Studio (ADR-015). Zero values select the real
+// adapters named by the configuration.
+type Options struct {
+	Store   Store           // default: registry.store
+	Engines engine.Resolver // default: the built-in registry
+	UIFiles fs.FS           // default: interfaces.ui.dir, else none
+	Log     io.Writer       // default: stderr
+	Now     func() time.Time
+}
+
+// Runtime is one Studio instance.
+type Runtime struct {
+	authNote   string
+	signingKey string // the public key bundles are signed with, or empty
+	cfg        *config.Config
+	svc        *Service
+	log        *slog.Logger
+	handler    http.Handler
+	srv        *http.Server
+	push       *Notifier
+	listener   net.Listener
+	serveErr   chan error
+	ownStore   bool
+}
+
+// New builds Studio from a validated configuration: it opens the Registry
+// store and loads the profiles. It binds nothing.
+func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error) {
+	w := opts.Log
+	if w == nil {
+		w = os.Stderr
+	}
+	var level slog.Level
+	level.UnmarshalText([]byte(cfg.String("log.level")))
+	var h slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
+	if cfg.String("log.format") == "text" {
+		h = slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
+	}
+	r := &Runtime{cfg: cfg, log: slog.New(h).With("component", "studio"), serveErr: make(chan error, 1)}
+
+	engines := opts.Engines
+	if engines == nil {
+		reg, err := registry.Default()
+		if err != nil {
+			return nil, fmt.Errorf("the built-in engines failed the conformance gate: %w", err)
+		}
+		if err := reg.Select("cel@1", cfg.String("engines.cel.implementation")); err != nil {
+			return nil, fmt.Errorf("engines.cel.implementation: %w", err)
+		}
+		engines = reg
+	}
+	profiles, err := config.LoadProfiles(cfg.String("profiles.dir"))
+	if err != nil {
+		return nil, fmt.Errorf("profiles: %w", err)
+	}
+	store := opts.Store
+	if store == nil {
+		r.ownStore = true
+		switch cfg.String("registry.store") {
+		case "memory":
+			store = NewMemoryStore()
+		default:
+			store, err = OpenPostgres(ctx, cfg.String("registry.databaseUrl"), int(cfg.Int("registry.maxConnections")))
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	environments, err := ParseEnvironments(cfg.String("environments"))
+	if err != nil {
+		return nil, fmt.Errorf("environments: %w", err)
+	}
+	r.svc = &Service{
+		Store: store, Engines: engines, Profiles: profiles, Environments: environments,
+		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
+	}
+	if err := r.svc.Initialize(ctx); err != nil {
+		return nil, fmt.Errorf("registry: preparing the first environment: %w", err)
+	}
+	ui := opts.UIFiles
+	if dir := cfg.String("interfaces.ui.dir"); dir != "" {
+		ui = os.DirFS(dir)
+	}
+	token := ""
+	if cfg.String("auth.mode") == "token" {
+		token = cfg.String("auth.token")
+	}
+	var oidc *OIDC
+	if cfg.String("auth.mode") == "oidc" {
+		v, err := authn.New(authn.Config{
+			Issuer: cfg.String("auth.oidc.issuer"), Audience: cfg.String("auth.oidc.audience"),
+			JWKSURL: cfg.String("auth.oidc.jwksUrl"), JWKSFile: cfg.String("auth.oidc.jwksFile"),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("auth.oidc: %w", err)
+		}
+		oidc = &OIDC{
+			Verifier: v, Issuer: cfg.String("auth.oidc.issuer"), Log: r.log,
+			RolesClaim: cfg.String("auth.oidc.rolesClaim"), ActorClaim: cfg.String("auth.oidc.actorClaim"),
+			ClientID: cfg.String("auth.oidc.clientId"), ClientSecret: cfg.String("auth.oidc.clientSecret"), Scopes: cfg.String("auth.oidc.scopes"),
+		}
+		r.authNote = "oidc, keys from " + v.Source()
+	}
+	var signer *sign.Signer
+	if key := cfg.String("signing.privateKey"); key != "" {
+		var err error
+		if signer, err = sign.ParsePrivateKey(key); err != nil {
+			return nil, fmt.Errorf("signing.privateKey: %w", err)
+		}
+		r.signingKey = sign.PublicKeyText(signer.Public())
+	}
+	if cfg.Bool("distribution.push.sse.enabled") {
+		r.push = NewNotifier(r.svc, cfg.Duration("distribution.push.sse.keepAlive"))
+		r.push.Max = int(cfg.Int("distribution.push.sse.maxStreams"))
+	}
+	r.handler = Handler(r.svc, HandlerOptions{
+		Signer: signer, Push: r.push, Log: r.log, LocalOnly: token == "" && oidc == nil && localTCP(cfg.String("interfaces.listen")),
+		API: cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
+		Token: token, OIDC: oidc, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
+	})
+	return r, nil
+}
+
+// Service is the transport-neutral service behind the HTTP adapter.
+func (r *Runtime) Service() *Service { return r.svc }
+
+// Handler is the HTTP adapter, for tests that need no listener.
+func (r *Runtime) Handler() http.Handler { return r.handler }
+
+// Addr is the bound address, with the real port when 0 was configured.
+func (r *Runtime) Addr() string {
+	if r.listener == nil {
+		return ""
+	}
+	return r.listener.Addr().String()
+}
+
+// Start binds the listener and serves.
+func (r *Runtime) Start() error {
+	r.log.Info("effective configuration", "config", r.cfg.Masked())
+	if r.signingKey != "" {
+		r.log.Info("bundles are signed; give this public key to verdict.sync.trustedKeys", "publicKey", r.signingKey)
+	} else {
+		r.log.Warn("bundles are served unsigned; set signing.privateKey so runtimes can verify them (FR-3.3)")
+	}
+	switch mode := r.cfg.String("auth.mode"); mode {
+	case "oidc":
+		r.log.Info("authentication", "mode", r.authNote, "uiSignIn", r.cfg.String("auth.oidc.clientId") != "")
+	case "token":
+		r.log.Warn("authentication mode token: every holder of the token is admin and the audit log cannot tell people apart; use auth.mode oidc in production (FR-2.14)")
+	default:
+		r.log.Warn("authentication mode none: anyone who can reach the API is admin")
+	}
+	for _, w := range r.cfg.Warnings() {
+		r.log.Warn(w)
+	}
+	l, err := config.Listen(r.cfg.String("interfaces.listen"), r.cfg.String("interfaces.socketMode"))
+	if err != nil {
+		return fmt.Errorf("interfaces.listen: %w", err)
+	}
+	if r.cfg.Bool("interfaces.tls.enabled") {
+		cert, err := tls.LoadX509KeyPair(r.cfg.String("interfaces.tls.certFile"), r.cfg.String("interfaces.tls.keyFile"))
+		if err != nil {
+			l.Close()
+			return fmt.Errorf("interfaces.tls: %w", err)
+		}
+		l = tls.NewListener(l, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	}
+	r.listener = l
+	timeout := r.cfg.Duration("interfaces.requestTimeout")
+	r.srv = &http.Server{Handler: r.handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: timeout, WriteTimeout: timeout + 5*time.Second}
+	if r.push != nil {
+		// Open streams never go idle, so Shutdown would wait for them.
+		r.srv.RegisterOnShutdown(r.push.Close)
+		go r.push.Run()
+	}
+	r.log.Info("studio listening", "address", r.Addr(), "bundleNotification", r.push != nil,
+		"api", r.cfg.Bool("interfaces.api.enabled"), "ui", r.cfg.Bool("interfaces.ui.enabled"), "bundles", r.cfg.Bool("interfaces.bundles.enabled"))
+	go func() {
+		if err := r.srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			r.serveErr <- err
+		}
+	}()
+	return nil
+}
+
+// Errors reports a listener that stopped unexpectedly.
+func (r *Runtime) Errors() <-chan error { return r.serveErr }
+
+// Shutdown drains requests and closes the store Studio opened itself.
+func (r *Runtime) Shutdown(ctx context.Context) error {
+	var err error
+	if r.push != nil {
+		r.push.Close()
+	}
+	if r.srv != nil {
+		err = r.srv.Shutdown(ctx)
+	}
+	if r.ownStore {
+		if cerr := r.svc.Store.Close(); err == nil {
+			err = cerr
+		}
+	}
+	return err
+}
+
+// localTCP reports a listen address that is a loopback TCP address.
+func localTCP(listen string) bool {
+	if _, socket := config.SocketPath(listen); socket {
+		return false
+	}
+	return loopbackHost(listen)
+}

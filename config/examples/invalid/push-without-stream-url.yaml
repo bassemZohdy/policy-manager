@@ -1,0 +1,5 @@
+# INVALID: the notification stream cannot be derived from this bundle URL; set sync.push.url
+verdict:
+  sync:
+    url: "http://bundles.example.internal/current"
+    push: { enabled: true }

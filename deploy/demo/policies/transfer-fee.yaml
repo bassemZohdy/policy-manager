@@ -1,0 +1,28 @@
+# Demo policy 3 of 3: a business rule. The answer is a number computed from
+# the input, not an allow or deny.
+id: transfer-fee
+description: Fee charged for a transfer
+scope: { kind: pricing, product: transfers }
+inputSchema:
+  type: object
+  required: [amount, tier]
+  properties:
+    amount: { type: number, minimum: 0 }
+    tier: { type: string, enum: [standard, premium] }
+language: cel@1
+outcomeType:
+  kind: value
+  schema: { type: number, minimum: 0 }
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: premium-is-free
+      when: input.tier == "premium"
+      then: { outcome: 0 }
+    - id: large-transfer
+      when: input.amount >= 10000.0
+      then: { outcomeExpr: input.amount * 0.001, reason: 0.1 % of the amount }
+default: { outcome: 2.5, reason: Standard flat fee }
+onIndeterminate: error
+mode: enforce

@@ -1,0 +1,449 @@
+// Package studio is the control plane (ADR-002): the Registry of policies,
+// drafts and immutable versions, the authoring operations, and the bundle
+// endpoint Verdict pulls from. Like Verdict it is a transport-neutral
+// service with thin adapters, and it validates and test-runs with the same
+// Core that Verdict runs.
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Draft is the editable state of a policy.
+type Draft struct {
+	PolicyID       string
+	Revision       int
+	BasedOnVersion int // 0 when the policy was never published
+	Document       json.RawMessage
+	Valid          bool
+	UpdatedAt      time.Time
+}
+
+// Version is one published, immutable version of a policy.
+type Version struct {
+	PolicyID    string
+	Version     int
+	Document    json.RawMessage // carries the assigned version
+	PublishedAt time.Time
+	BundleHash  string
+}
+
+// Bundle is a built bundle. Each environment has its own (ADR-020).
+type Bundle struct {
+	Environment string
+	Hash        string
+	Raw         []byte
+	CreatedAt   time.Time
+}
+
+// Deployment records that a version of a policy became the active one in
+// an environment: by a publish, into the first environment, or by a
+// promotion. Deployments are only added; the newest one of a policy in an
+// environment is its active version there.
+type Deployment struct {
+	Environment string
+	PolicyID    string
+	Version     int
+	At          time.Time
+}
+
+// AuditEntry records one change made through Studio: who, what and when
+// (FR-2.13). Entries are written in the transaction of the change they
+// describe, so there is no change without its entry and no entry without
+// its change. They are never updated or removed.
+type AuditEntry struct {
+	Seq      int64          `json:"seq"` // assigned by the store, ascending
+	Time     time.Time      `json:"time"`
+	Actor    string         `json:"actor"`
+	Action   string         `json:"action"`
+	PolicyID string         `json:"policy"`
+	Details  map[string]any `json:"details,omitempty"`
+}
+
+// Store is the Registry repository port (ADR-012, ADR-015). The adapters
+// are PostgreSQL and memory. All access goes through a transaction, so an
+// operation such as publish is applied completely or not at all.
+type Store interface {
+	// View runs fn in a read-only transaction.
+	View(ctx context.Context, fn func(Tx) error) error
+	// Update runs fn in a read-write transaction. Updates are serialized:
+	// two publishes can never both take the same version number.
+	Update(ctx context.Context, fn func(Tx) error) error
+	// The fleet (FR-2.12, ADR-021): what runtimes last said about
+	// themselves. It is not Registry content: it is overwritten with every
+	// report, forgotten when old, and written outside Update so that many
+	// polling runtimes never wait for, or delay, a publish.
+	// ReportRuntime keeps the latest status of an instance. Once
+	// MaxRuntimes are known, a new instance takes the place of the one
+	// that reported longest ago.
+	ReportRuntime(ctx context.Context, r RuntimeStatus) error
+	Runtimes(ctx context.Context) ([]RuntimeStatus, error) // sorted by id
+	ForgetRuntimes(ctx context.Context, before time.Time) error
+	Close() error
+}
+
+// RuntimeStatus is what one runtime instance last reported with a bundle
+// request, and when.
+type RuntimeStatus struct {
+	ID          string
+	Environment string
+	Bundle      string // the hash of its active bundle; empty when it has none
+	LastError   string // its last synchronization error; empty when the last one went well
+	Push        string // connected, disconnected, or empty when it does not listen for notifications
+	StartedAt   time.Time
+	PollSeconds int
+	LastSeen    time.Time
+}
+
+// MaxRuntimes bounds the fleet records, so that whoever holds the bundle
+// key cannot fill the store with invented instances. A full fleet drops
+// its oldest record for a new instance: invented instances cannot keep the
+// real ones out, because a real one reports again at its next poll.
+const MaxRuntimes = 2000
+
+// Tx is the set of primitive operations on the Registry. Versions and
+// bundles can only be added; nothing changes or removes them.
+type Tx interface {
+	PolicyIDs() ([]string, error)
+	Draft(id string) (*Draft, error) // nil when there is none
+	PutDraft(d Draft) error
+	DeleteDraft(id string) error
+	Versions(id string) ([]Version, error) // newest first
+	Version(id string, version int) (*Version, error)
+	LatestVersions() ([]Version, error) // the latest version of every policy, sorted by id
+	AddVersion(v Version) error
+	PutBundle(b Bundle) error
+	Tests(id string) (json.RawMessage, error) // the saved test cases of a policy; nil when there are none
+	PutTests(id string, doc json.RawMessage) error
+	AddAudit(e AuditEntry) error
+	// Audit returns entries newest first: of one policy, or of all when
+	// policyID is empty; only those with seq below before when it is
+	// positive; at most limit.
+	Audit(policyID string, before int64, limit int) ([]AuditEntry, error)
+	// CurrentBundle is the newest bundle of an environment; nil while
+	// nothing was deployed there.
+	CurrentBundle(environment string) (*Bundle, error)
+	// BundleHash is the hash of CurrentBundle, or empty.
+	BundleHash(environment string) (string, error)
+	AddDeployment(d Deployment) error
+	// Active returns the active version of every policy deployed in an
+	// environment.
+	Active(environment string) (map[string]int, error)
+	// Deployed reports whether this version was ever active in the
+	// environment.
+	Deployed(environment, id string, version int) (bool, error)
+	// AnyDeployment reports whether the Registry holds any deployment.
+	AnyDeployment() (bool, error)
+	// Custom profiles (FR-7.7), by id.
+	Profiles() (map[string]json.RawMessage, error)
+	PutProfile(id string, doc json.RawMessage) error
+	DeleteProfile(id string) error
+}
+
+// ErrImmutable is returned when a version would be overwritten.
+var ErrImmutable = errors.New("a published version cannot be changed")
+
+// MemoryStore is the in-memory adapter of the Registry port. It keeps
+// nothing across restarts and is for tests and demos.
+type MemoryStore struct {
+	mu   sync.RWMutex
+	data memData
+
+	fleetMu sync.Mutex
+	fleet   map[string]RuntimeStatus
+}
+
+func (m *MemoryStore) ReportRuntime(_ context.Context, r RuntimeStatus) error {
+	m.fleetMu.Lock()
+	defer m.fleetMu.Unlock()
+	if m.fleet == nil {
+		m.fleet = map[string]RuntimeStatus{}
+	}
+	if _, known := m.fleet[r.ID]; !known && len(m.fleet) >= MaxRuntimes {
+		oldest := ""
+		for id, x := range m.fleet {
+			if oldest == "" || x.LastSeen.Before(m.fleet[oldest].LastSeen) || (x.LastSeen.Equal(m.fleet[oldest].LastSeen) && id < oldest) {
+				oldest = id
+			}
+		}
+		delete(m.fleet, oldest)
+	}
+	m.fleet[r.ID] = r
+	return nil
+}
+
+func (m *MemoryStore) Runtimes(context.Context) ([]RuntimeStatus, error) {
+	m.fleetMu.Lock()
+	defer m.fleetMu.Unlock()
+	out := make([]RuntimeStatus, 0, len(m.fleet))
+	for _, r := range m.fleet {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) ForgetRuntimes(_ context.Context, before time.Time) error {
+	m.fleetMu.Lock()
+	defer m.fleetMu.Unlock()
+	for id, r := range m.fleet {
+		if r.LastSeen.Before(before) {
+			delete(m.fleet, id)
+		}
+	}
+	return nil
+}
+
+type memData struct {
+	drafts   map[string]Draft
+	versions map[string][]Version // ascending
+	bundles  map[string]*Bundle   // by environment
+	deployed []Deployment         // ascending
+	profiles map[string]json.RawMessage
+	tests    map[string]json.RawMessage
+	audit    []AuditEntry // ascending
+}
+
+// NewMemoryStore returns an empty in-memory Registry.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, profiles: map[string]json.RawMessage{}}}
+}
+
+func (d memData) clone() memData {
+	c := memData{drafts: make(map[string]Draft, len(d.drafts)), versions: make(map[string][]Version, len(d.versions)), tests: make(map[string]json.RawMessage, len(d.tests)),
+		bundles: make(map[string]*Bundle, len(d.bundles)), profiles: make(map[string]json.RawMessage, len(d.profiles))}
+	for k, v := range d.bundles {
+		c.bundles[k] = v
+	}
+	for k, v := range d.profiles {
+		c.profiles[k] = v
+	}
+	c.deployed = append([]Deployment(nil), d.deployed...)
+	for k, v := range d.tests {
+		c.tests[k] = v
+	}
+	c.audit = append([]AuditEntry(nil), d.audit...)
+	for k, v := range d.drafts {
+		c.drafts[k] = v
+	}
+	for k, v := range d.versions {
+		c.versions[k] = append([]Version(nil), v...)
+	}
+	return c
+}
+
+func (m *MemoryStore) View(_ context.Context, fn func(Tx) error) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return fn(&memTx{d: &m.data, readOnly: true})
+}
+
+func (m *MemoryStore) Update(_ context.Context, fn func(Tx) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	work := m.data.clone()
+	if err := fn(&memTx{d: &work}); err != nil {
+		return err // work is dropped: nothing was applied
+	}
+	m.data = work
+	return nil
+}
+
+func (m *MemoryStore) Close() error { return nil }
+
+type memTx struct {
+	d        *memData
+	readOnly bool
+}
+
+var errReadOnly = errors.New("write in a read-only transaction")
+
+func (t *memTx) PolicyIDs() ([]string, error) {
+	seen := map[string]bool{}
+	for id := range t.d.drafts {
+		seen[id] = true
+	}
+	for id, v := range t.d.versions {
+		if len(v) > 0 {
+			seen[id] = true
+		}
+	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+func (t *memTx) Draft(id string) (*Draft, error) {
+	if d, ok := t.d.drafts[id]; ok {
+		return &d, nil
+	}
+	return nil, nil
+}
+
+func (t *memTx) PutDraft(d Draft) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.drafts[d.PolicyID] = d
+	return nil
+}
+
+func (t *memTx) DeleteDraft(id string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.drafts, id)
+	return nil
+}
+
+func (t *memTx) Versions(id string) ([]Version, error) {
+	v := t.d.versions[id]
+	out := make([]Version, len(v))
+	for i := range v {
+		out[len(v)-1-i] = v[i]
+	}
+	return out, nil
+}
+
+func (t *memTx) Version(id string, version int) (*Version, error) {
+	for _, v := range t.d.versions[id] {
+		if v.Version == version {
+			return &v, nil
+		}
+	}
+	return nil, nil
+}
+
+func (t *memTx) LatestVersions() ([]Version, error) {
+	var out []Version
+	for _, v := range t.d.versions {
+		if len(v) > 0 {
+			out = append(out, v[len(v)-1])
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PolicyID < out[j].PolicyID })
+	return out, nil
+}
+
+func (t *memTx) AddVersion(v Version) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	for _, e := range t.d.versions[v.PolicyID] {
+		if e.Version >= v.Version {
+			return ErrImmutable
+		}
+	}
+	t.d.versions[v.PolicyID] = append(t.d.versions[v.PolicyID], v)
+	return nil
+}
+
+func (t *memTx) PutBundle(b Bundle) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.bundles[b.Environment] = &b
+	return nil
+}
+
+func (t *memTx) Tests(id string) (json.RawMessage, error) { return t.d.tests[id], nil }
+
+func (t *memTx) PutTests(id string, doc json.RawMessage) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.tests[id] = doc
+	return nil
+}
+
+func (t *memTx) AddAudit(e AuditEntry) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	e.Seq = int64(len(t.d.audit)) + 1
+	t.d.audit = append(t.d.audit, e)
+	return nil
+}
+
+func (t *memTx) Audit(policyID string, before int64, limit int) ([]AuditEntry, error) {
+	out := []AuditEntry{}
+	for i := len(t.d.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		e := t.d.audit[i]
+		if (policyID == "" || e.PolicyID == policyID) && (before <= 0 || e.Seq < before) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (t *memTx) CurrentBundle(environment string) (*Bundle, error) {
+	return t.d.bundles[environment], nil
+}
+
+func (t *memTx) BundleHash(environment string) (string, error) {
+	if b := t.d.bundles[environment]; b != nil {
+		return b.Hash, nil
+	}
+	return "", nil
+}
+
+func (t *memTx) AddDeployment(d Deployment) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.deployed = append(t.d.deployed, d)
+	return nil
+}
+
+func (t *memTx) Active(environment string) (map[string]int, error) {
+	out := map[string]int{}
+	for _, d := range t.d.deployed {
+		if d.Environment == environment {
+			out[d.PolicyID] = d.Version
+		}
+	}
+	return out, nil
+}
+
+func (t *memTx) Deployed(environment, id string, version int) (bool, error) {
+	for _, d := range t.d.deployed {
+		if d.Environment == environment && d.PolicyID == id && d.Version == version {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (t *memTx) AnyDeployment() (bool, error) { return len(t.d.deployed) > 0, nil }
+
+func (t *memTx) Profiles() (map[string]json.RawMessage, error) {
+	out := make(map[string]json.RawMessage, len(t.d.profiles))
+	for k, v := range t.d.profiles {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (t *memTx) PutProfile(id string, doc json.RawMessage) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.profiles[id] = doc
+	return nil
+}
+
+func (t *memTx) DeleteProfile(id string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.profiles, id)
+	return nil
+}

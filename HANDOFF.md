@@ -1,28 +1,182 @@
 # Project handoff
 
-Snapshot: 2026-12-09.
+Snapshot: 2026-12-11.
 
 ## Status
 
-- TASK-001 and TASK-002 are complete and recorded in `CHANGELOG.md`.
-- The repository skeleton and CI check exist. Conformance is deliberately
-  disabled until TASK-003.4 supplies vectors. Specs and configuration schemas
-  are not implemented yet.
-- The development stack has a PostgreSQL Registry store and idle Verdict,
-  Studio API and Studio UI placeholders; the placeholders do not serve traffic.
-- TASK-003 covers the Phase 0 specs and vectors; TASK-003.1 is the first
-  remaining child. TASK-009 tracks the proposed ADR-017 review and cedar-go
-  spike. FEAT-004 and later phases remain pending.
-- Remote main's Phase 1 gRPC unary amendment and proposed ADR-017 were
-  reconciled with the local task tree. ADR-017 remains proposed.
+- **Phase 0 and Phase 1 are complete** and recorded in `CHANGELOG.md`
+  (TASK-001 to TASK-003, TASK-009, FEAT-004). The backlog in `TODO.md` now
+  holds Phases 2 to 5 (FEAT-005 to FEAT-008), each waiting to be decomposed
+  from its plan in `docs/plans/`.
+- What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
+  and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
+  web UI (`studio-ui/`, built into the Studio binary), the Compose quickstart
+  with three demo policies (`deploy/`), end-to-end tests (`e2e/`), and the
+  benchmark with its first baseline (`bench/`).
+- The nine Phase 1 exit criteria are each covered by an automated test or, for
+  the benchmark, by `bench/BASELINE.md`.
+
+- Phase 2 (FEAT-005) is decomposed into eleven tasks in `TODO.md`. Done so
+  far: FEAT-005.1, Verdict starting from a local bundle file
+  (`verdict.sync.bundleFile`, `verdict.sync.saveBundle`) and batch decide over
+  HTTP and gRPC (off by default, `...endpoints.batch`). FEAT-005.2, the combinators
+  permit-overrides, priority, sum and max. Their semantics were chosen in
+  `spec/policy.md` without an ADR and are for the owner to confirm: the rank
+  order of permit-overrides, `priority` as an integer on a child with
+  document order among equals, sum and max evaluating every child and turning
+  any INDETERMINATE child into INDETERMINATE, and sum joining reasons with
+  `; ` and concatenating obligations. FEAT-005.3, decision tables (`kind: table`
+  as a policy body). Also for the owner to confirm: a cell is a boolean
+  expression in the policy language, `priority` is a number on the row (not
+  an order over output values, as in DMN), `collect` returns the list of
+  outcomes with no built-in aggregation, and an ambiguous `unique` table is
+  INDETERMINATE with the new cause `AMBIGUOUS_MATCH`. The Studio form shows a
+  table read-only; the table editor is FEAT-005.10. FEAT-005.4, saved test
+  cases that gate a publish (`TESTS_FAILED`), version diff and rollback in
+  the Studio API and UI, and the `pm` command line (`cli/README.md`). Choices
+  to confirm: test cases are stored per policy beside it, not per version and
+  not in the bundle; a rollback replaces the draft and is published as a new
+  version through the same gate; `pm` reads `POLICY_STUDIO_URL` and
+  `POLICY_STUDIO_TOKEN`. FEAT-005.5, the audit log (`GET /v1/audit`, the
+  Activity list in the UI) and `log.redact` in the policy. To know: until
+  FEAT-005.7 brings named identities, the actor of every audit entry is
+  `api-token` (or `anonymous` without authentication), so the log says what
+  and when but cannot tell two people apart. Redaction is part of the policy
+  document, not of Verdict's configuration; that is a choice to confirm. FEAT-005.6,
+  signed bundles: Studio signs each bundle it serves with an Ed25519 key
+  (`studio.signing.privateKey`), Verdict accepts only bundles signed by a key
+  in `verdict.sync.trustedKeys`, and `pm keygen` makes the pair
+  (`deploy/README.md`, "Signed bundles"). To know: verification is opt-in, an
+  empty key list accepts unsigned bundles and the startup log says so; a
+  signature covers the bundle hash only, so an attacker who can answer for
+  Studio can replay an older signed bundle (no rollback protection); and the
+  Compose quickstart stays unsigned. FEAT-005.7, authentication: `jwt`
+  and `mtls` on Verdict's decision interfaces, `oidc` for Studio with the
+  five roles enforced from `spec/roles.yaml`, and sign-in in the UI
+  (`deploy/README.md`, "Sign-in and roles"). To know: it was tested against a
+  test issuer written for the tests, never against a real identity provider
+  (Keycloak, Entra ID, Okta); the UI keeps the ID token in session storage
+  and there is no token refresh, so a session ends when the token expires;
+  the shared token and mode `none` still exist and act as `admin`; mTLS
+  accepts every certificate of the configured CA. FEAT-005.8, environments:
+  `studio.environments` lists them in order, a publish reaches the first,
+  `POST /v1/policies/{id}/promote` (History tab, `pm promote`) moves a
+  version on, each environment has its own bundle and a Verdict with
+  `sync.environment` takes no other. Custom profiles are stored in the
+  Registry through `PUT` and `DELETE /v1/profiles/{id}`. To know:
+  `studio.environment` was replaced by `studio.environments`, which stops a
+  Studio that still sets the old name; custom profiles have an API and no
+  editor in the UI; one bundle key opens every environment's bundle; and
+  the Compose quickstart still has one environment. FEAT-005.9, distribution
+  and operations: Studio offers `GET /v1/bundles/events` (SSE, off by
+  default) and Verdict listens with `sync.push.enabled`, then pulls as
+  always; polling never stops. Verdict describes itself in headers of the
+  bundle request and Studio shows the fleet at `GET /v1/runtimes` and on the
+  Runtimes page. `listen: unix:/path` works on every interface. Measured in
+  `e2e.TestNotificationAndPollingFallback`: about 0.1 to 0.25 s with
+  notification, under the 2 s poll interval with the stream cut. To know:
+  the Compose quickstart does not switch notification on; there is no limit
+  on open notification streams; the fleet view is as old as each runtime's
+  last request. FEAT-005.10, authoring quality: `(*core.Policy).Analyze`
+  reports rules that never match, unreachable rules, and overlaps, conflicts
+  and gaps of tables as warnings (codes in `spec/policy.md`), and Studio
+  adds them to every validation; the UI lists them before publish and asks
+  before publishing with one. A rule's condition is built from controls when
+  it is comparisons joined by `&&`, and a decision table is edited cell by
+  cell (`studio-ui/src/builder.tsx`). To know: the analysis only reads such
+  comparisons over fields with a declared type, so silence is not proof; a
+  condition with `||` stays an expression in the UI; nested rule sets are
+  edited in the raw view.
+
+## Not verified
+
+- **Container images and the Compose quickstart have never been built or
+  run.** The development container has no Docker daemon. The same topology
+  was run from the built binaries against PostgreSQL, and `docker compose
+  config` accepts the file. The `quickstart` CI job builds the images and runs
+  the demo; look at its first run.
+- **No CI run has been seen for this branch.** The workflow triggers on pull
+  requests and on `main`; nothing has been opened. The `ui` job installs
+  Playwright in CI and has not run yet either.
+- The benchmark ran on a shared 4-core cloud VM with the load generator in the
+  same process. It is a baseline to compare against, not a sizing figure.
+
+## For the owner to decide
+
+- **ADR-021 (D17), fleet view and bundle notification**, is Proposed.
+  Choices in it: the fleet is fed by headers on the bundle request, on by
+  default; a notification is only a hint and polling always continues;
+  Studio instances find each other's publishes by looking at the Registry
+  every second; a Unix socket counts as loopback for the
+  unauthenticated-interface rule.
+- **ADR-020 (D16), environments and promotion**, is Proposed. Choices in it:
+  promotion is per policy version, not per bundle; a version may go to an
+  environment if it was ever active in the one before; saved tests are not
+  run again at promotion; the environment list is configuration; whoever
+  may publish may promote to the last environment.
+- **ADR-019 (D15), authentication and roles**, is Proposed. The role table
+  is a choice: writing and publishing are separate roles, `reviewer` reads
+  policies and the audit log and nothing more until Phase 3, and only
+  `reviewer` and `admin` read the audit log. Roles come from a claim of the
+  identity provider; Studio stores no role assignments. It adds the
+  dependency `github.com/golang-jwt/jwt/v5`.
+- **ADR-018 (D14), bundle signing**, is Proposed. Open in it: whether
+  verification should become mandatory outside development (FEAT-005.11
+  revisits this), and whether rollback protection is needed.
+- **ADR-017 (D13)** is reviewed and still Proposed. The review corrected two
+  things: Cedar is an evaluator leaf for Phase 4, not a condition language;
+  and the two conditions for a second runtime are alternatives. Accepting the
+  record, and whether to add a Cedar evaluator to the Phase 4 plan, are open.
+- **The 1,000-rule performance target.** A 1,000-rule policy evaluated to its
+  last rule takes 2.51 ms against a target of 0.2 ms. The cost is expression
+  evaluation, not the runtime. The targets in README section 5.10 are left
+  unchanged; they need either rule indexing (Phase 5) or a figure per rule
+  evaluated. `bench/BASELINE.md` lists three cheaper things to try first.
+- **The Phase 0 specs were reviewed by an independent automated pass, not by
+  the owner.** Decisions taken while writing them:
+  - The policy document carries its rules under `body`, and `outcomeType` is
+    an object (`kind: enum` or `kind: value`).
+  - Trace entries carry a `status` per rule, and the trace has
+    `onIndeterminateApplied` and `indeterminate`.
+  - The prefix `PM_` is reserved: an unknown `PM_*` environment variable
+    stops startup. The Compose file uses other `PM_*` names on the host for
+    interpolation only and passes none of them into the components.
+  - The operations interface has no authentication in Phase 1. On a
+    non-loopback address it logs a warning instead of requiring the
+    acknowledgment that ADR-016 asks of decision interfaces.
+  - Studio's bundle holds the latest version of every policy, so a request
+    that pins an older version gets VERSION_NOT_FOUND from Verdict.
+  - An invalid input to a policy with `onIndeterminate: fail-closed` answers
+    with status FIRED and the closed outcome, and the trace records the
+    INDETERMINATE cause.
 
 ## Working locally
 
-Run `bash .todo/check.sh` from the repository root. Start the development
-environment with `cd deploy && docker compose up -d`; see
-`deploy/README.md` for configuration and shutdown. Ports bind to loopback by
-default. The documented PostgreSQL password is for local development only.
+Run `bash .todo/check.sh` from the repository root: backlog lint, all Go tests
+and spec validation. Set `PM_TEST_DATABASE_URL` to a scratch PostgreSQL
+database to include the PostgreSQL adapter of the Registry; without it those
+tests are skipped. Narrower runs:
 
-The local check passed, Compose configuration validated, and an isolated
-Compose stack started with PostgreSQL healthy. The full schema and conformance
-checks remain pending; confirm the GitHub Actions result after pushing.
+```
+go test ./core/conformance/ -v         # both vector layers on the built-in engines
+go test ./verdict/ -v                  # Verdict, including vectors through HTTP and gRPC
+go test ./studio-api/ -v               # Studio, including vectors through the test run
+go test ./e2e/ ./deploy/... -v         # the two components together, and the demo
+go run ./config/cmd/configdoc          # regenerate docs/configuration.md
+go run ./bench/cmd/pmbench -h          # the benchmark (bench/README.md)
+```
+
+The UI: `cd studio-ui && npm ci && npm run check`. After changing anything
+under `studio-ui/src`, run `npm run build` and commit `studio-api/ui/dist`
+with it; CI fails when they differ. `npm run e2e` drives a real Studio in
+Chromium and needs Playwright (see `studio-ui/README.md`).
+
+Regenerating `spec/decisionpb` needs `protoc` with the Go plugins; the command
+is at the top of `spec/decision-api.proto`.
+
+## Where to start next
+
+FEAT-005.11, the security review, is the next and last task of Phase 2;
+candidates noted so far for it: no limit
+on open notification streams, one bundle key for all environments, and
+fleet reports that any holder of the bundle key can write.

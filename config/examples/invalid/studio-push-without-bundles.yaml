@@ -1,0 +1,8 @@
+# INVALID: the notification stream is part of the bundle endpoint, which is switched off
+studio:
+  registry: { store: memory }
+  auth: { mode: none }
+  interfaces:
+    bundles: { enabled: false }
+  distribution:
+    push: { sse: { enabled: true } }

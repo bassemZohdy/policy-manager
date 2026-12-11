@@ -1,0 +1,533 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: deny-overrides
+description: deny-overrides is a maximum over F(closed) > INDETERMINATE > other F(x) > NOT_APPLICABLE (ADR-011). Children are evaluated in order and evaluation stops
+  at the first F(closed). Among other outcomes the rank is the order of outcomeType.values with open last; equal ranks keep the first rule.
+policies:
+- id: do
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: a
+      when: a
+      then:
+        outcome: ALLOW
+        reason: a allows
+    - id: m
+      when: m
+      then:
+        outcome: MODIFY
+        reason: m modifies
+        obligations:
+        - type: redact
+          field: email
+    - id: d
+      when: d
+      then:
+        outcome: DENY
+        reason: d denies
+        obligations:
+        - type: log
+    - id: d2
+      when: d2
+      then:
+        outcome: DENY
+        reason: d2 denies
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: do-guardrail
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: a
+      when: a
+      then:
+        outcome: ALLOW
+        reason: a allows
+    - id: m
+      when: m
+      then:
+        outcome: MODIFY
+        reason: m modifies
+        obligations:
+        - type: redact
+          field: email
+    - id: d
+      when: d
+      then:
+        outcome: DENY
+        reason: d denies
+        obligations:
+        - type: log
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: do-rank
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - FLAG
+    - MODIFY
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: allow
+      when: allow
+      then:
+        outcome: ALLOW
+    - id: modify
+      when: modify
+      then:
+        outcome: MODIFY
+        reason: first modify
+    - id: flag
+      when: flag
+      then:
+        outcome: FLAG
+        reason: flagged
+    - id: modify2
+      when: modify2
+      then:
+        outcome: MODIFY
+        reason: second modify
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: do-no-open
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - LOW
+    - HIGH
+    - BLOCK
+    closed: BLOCK
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: high
+      when: high
+      then:
+        outcome: HIGH
+    - id: low
+      when: low
+      then:
+        outcome: LOW
+  default: none
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: 'row 1: a deny wins'
+  covers: [adr-011/deny-overrides/1]
+  policy: do
+  conditions: {a: false, m: false, d: true, d2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: [{type: log}]
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: FIRED}
+- name: 'row 1: a deny wins even if another child is indeterminate'
+  covers: [adr-011/deny-overrides/1]
+  policy: do
+  conditions: {a: error, m: false, d: true, d2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: [{type: log}]
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: INDETERMINATE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: FIRED}
+- name: 'row 1: a deny wins over allow and modify'
+  covers: [adr-011/deny-overrides/1]
+  policy: do
+  conditions: {a: true, m: true, d: true, d2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: [{type: log}]
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: FIRED}
+        - {rule: m, status: FIRED}
+        - {rule: d, status: FIRED}
+- name: 'row 1: evaluation stops at the first deny'
+  covers: [adr-011/deny-overrides/1]
+  policy: do
+  conditions: {a: false, m: false, d: true, d2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: [{type: log}]
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: FIRED}
+- name: 'row 1: a later deny still wins over an earlier indeterminate'
+  covers: [adr-011/deny-overrides/1]
+  policy: do
+  conditions: {a: false, m: error, d: false, d2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d2 denies
+      obligations: []
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: INDETERMINATE}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: FIRED}
+- name: 'row 2: no deny and an indeterminate child is indeterminate'
+  covers: [adr-011/deny-overrides/2, boundary/expression-error]
+  policy: do
+  conditions: {a: true, m: error, d: false, d2: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: m}
+        evaluated:
+        - {rule: a, status: FIRED}
+        - {rule: m, status: INDETERMINATE}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: NOT_APPLICABLE}
+- name: 'row 2: an indeterminate child alone is indeterminate'
+  covers: [adr-011/deny-overrides/2]
+  policy: do
+  conditions: {a: error, m: false, d: false, d2: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: a}
+        evaluated:
+        - {rule: a, status: INDETERMINATE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: NOT_APPLICABLE}
+- name: 'row 2: the first indeterminate child is reported'
+  covers: [adr-011/deny-overrides/2]
+  policy: do
+  conditions: {a: error, m: error, d: false, d2: error}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: a}
+        evaluated:
+        - {rule: a, status: INDETERMINATE}
+        - {rule: m, status: INDETERMINATE}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: INDETERMINATE}
+- name: 'row 3: a single allow'
+  covers: [adr-011/deny-overrides/3]
+  policy: do
+  conditions: {a: true, m: false, d: false, d2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: a allows
+      obligations: []
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: FIRED}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: NOT_APPLICABLE}
+- name: 'row 3: modify ranks above allow'
+  covers: [adr-011/deny-overrides/3]
+  policy: do
+  conditions: {a: true, m: true, d: false, d2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: m modifies
+      obligations: [{type: redact, field: email}]
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: FIRED}
+        - {rule: m, status: FIRED}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: NOT_APPLICABLE}
+- name: 'row 3: a single modify carries its obligations'
+  covers: [adr-011/deny-overrides/3]
+  policy: do
+  conditions: {a: false, m: true, d: false, d2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: m modifies
+      obligations: [{type: redact, field: email}]
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: FIRED}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: NOT_APPLICABLE}
+- name: 'row 4: all not applicable is not applicable'
+  covers: [adr-011/deny-overrides/4]
+  policy: do
+  conditions: {a: false, m: false, d: false, d2: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: do
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: NOT_APPLICABLE}
+        - {rule: d2, status: NOT_APPLICABLE}
+- name: 'root: not applicable takes the default'
+  covers: [adr-011/root/default, default/allow]
+  policy: do-guardrail
+  conditions: {a: false, m: false, d: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: do-guardrail
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: NOT_APPLICABLE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: NOT_APPLICABLE}
+- name: 'root: indeterminate with fail-closed returns the closed value'
+  covers: [adr-011/root/on-indeterminate, adr-011/deny-overrides/2]
+  policy: do-guardrail
+  conditions: {a: true, m: error, d: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: do-guardrail
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate: {cause: EXPRESSION_ERROR, rule: m}
+        evaluated:
+        - {rule: a, status: FIRED}
+        - {rule: m, status: INDETERMINATE}
+        - {rule: d, status: NOT_APPLICABLE}
+- name: 'root: a rule deny next to an indeterminate child is the rule''s deny'
+  covers: [adr-011/deny-overrides/1]
+  policy: do-guardrail
+  conditions: {a: error, m: false, d: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: d denies
+      obligations: [{type: log}]
+      trace:
+        policy: do-guardrail
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: a, status: INDETERMINATE}
+        - {rule: m, status: NOT_APPLICABLE}
+        - {rule: d, status: FIRED}
+- name: 'rank: declaration order decides between other outcomes'
+  covers: [adr-011/deny-overrides/3]
+  policy: do-rank
+  conditions: {allow: true, modify: true, flag: true, modify2: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: FLAG
+      reason: flagged
+      obligations: []
+      trace:
+        policy: do-rank
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: allow, status: FIRED}
+        - {rule: modify, status: FIRED}
+        - {rule: flag, status: FIRED}
+        - {rule: modify2, status: NOT_APPLICABLE}
+- name: 'rank: equal outcomes keep the first rule'
+  covers: [adr-011/deny-overrides/3]
+  policy: do-rank
+  conditions: {allow: true, modify: true, flag: false, modify2: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: first modify
+      obligations: []
+      trace:
+        policy: do-rank
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: allow, status: FIRED}
+        - {rule: modify, status: FIRED}
+        - {rule: flag, status: NOT_APPLICABLE}
+        - {rule: modify2, status: FIRED}
+- name: 'rank: without an open value the declaration order applies'
+  covers: [adr-011/deny-overrides/3]
+  policy: do-no-open
+  conditions: {high: true, low: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: LOW
+      obligations: []
+      trace:
+        policy: do-no-open
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: FIRED}
+        - {rule: low, status: FIRED}

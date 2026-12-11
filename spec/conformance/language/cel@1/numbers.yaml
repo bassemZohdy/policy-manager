@@ -1,0 +1,30 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: numbers
+category: numbers
+description: Integers are 64-bit and overflow is an error, never a wrap. Integer and double arithmetic do not mix without an explicit conversion. A result that is not a finite number is not a plain value.
+cases:
+  - { name: integer addition, expr: input.a + input.b, input: { a: 1, b: 2 }, expect: { value: 3 } }
+  - { name: integer division truncates toward zero, expr: input.a / input.b, input: { a: -7, b: 2 }, expect: { value: -3 } }
+  - { name: integer modulo keeps the sign of the dividend, expr: input.a % input.b, input: { a: -7, b: 2 }, expect: { value: -1 } }
+  - { name: integer division by zero is an error, expr: input.a / input.zero, input: { a: 1, zero: 0 }, expect: { error: true } }
+  - { name: integer modulo by zero is an error, expr: input.a % input.zero, input: { a: 1, zero: 0 }, expect: { error: true } }
+  - { name: integer addition overflow is an error, expr: 9223372036854775807 + input.one, input: { one: 1 }, expect: { error: true } }
+  - { name: integer subtraction overflow is an error, expr: -9223372036854775807 - input.two, input: { two: 2 }, expect: { error: true } }
+  - { name: integer multiplication overflow is an error, expr: 4611686018427387904 * input.two, input: { two: 2 }, expect: { error: true } }
+  - { name: the largest integer is representable, expr: 9223372036854775806 + input.one == 9223372036854775807, input: { one: 1 }, expect: { value: true } }
+  - { name: unsigned subtraction below zero is an error, expr: uint(input.one) - 2u, input: { one: 1 }, expect: { error: true } }
+  - { name: a negative number does not convert to unsigned, expr: uint(input.n), input: { n: -1 }, expect: { error: true } }
+  - { name: double arithmetic, expr: input.x * 0.5, input: { x: 2.5 }, expect: { value: 1.25 } }
+  - { name: integer times double is an error without a conversion, expr: input.count * 0.5, input: { count: 3 }, expect: { error: true } }
+  - { name: an explicit conversion makes mixed arithmetic work, expr: double(input.count) * 0.5, input: { count: 3 }, expect: { value: 1.5 } }
+  - { name: integer and double compare by value, expr: input.count < 3.5, input: { count: 3 }, expect: { value: true } }
+  - { name: integer and double are equal by value, expr: input.count == 3.0, input: { count: 3 }, expect: { value: true } }
+  - { name: double to integer truncates toward zero, expr: int(input.x), input: { x: -2.7 }, expect: { value: -2 } }
+  - { name: a double beyond the integer range does not convert, expr: int(input.x), input: { x: 1.0e+300 }, expect: { error: true } }
+  - { name: double division by zero compares as infinity, expr: input.x / 0.0 > 1.0e+308, input: { x: 1.5 }, expect: { value: true } }
+  - { name: an infinite result is not a plain value, expr: input.x / 0.0, input: { x: 1.5 }, expect: { error: true } }
+  - { name: not-a-number is not a plain value, expr: (input.x - input.x) / 0.0, input: { x: 1.5 }, expect: { error: true } }
+  - { name: not-a-number is not equal to itself, expr: (input.x - input.x) / 0.0 == (input.x - input.x) / 0.0, input: { x: 1.5 }, expect: { value: false } }
+  - { name: a numeric string converts explicitly, expr: int(input.s) + 1, input: { s: "41" }, expect: { value: 42 } }
+  - { name: a non-numeric string does not convert, expr: int(input.s), input: { s: "abc" }, expect: { error: true } }

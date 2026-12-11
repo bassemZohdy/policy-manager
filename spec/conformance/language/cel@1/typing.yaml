@@ -1,0 +1,39 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: typing
+category: typing
+description: How JSON numbers reach the language (spec/policy.md, input value model). A field declared number is always a double, a field declared integer is always an integer, and any other number is an integer when its value is integral, else a double.
+inputSchema:
+  type: object
+  properties:
+    amount: { type: number }
+    count: { type: integer }
+    order:
+      type: object
+      properties:
+        total: { type: number }
+    items:
+      type: array
+      items:
+        type: object
+        properties:
+          price: { type: number }
+cases:
+  - { name: a number field holding an integral value is a double, expr: type(input.amount) == double, input: { amount: 5 }, expect: { value: true } }
+  - { name: so arithmetic with a double literal works on it, expr: input.amount * 0.5, input: { amount: 5 }, expect: { value: 2.5 } }
+  - { name: and arithmetic with an integer literal is an error, expr: input.amount * 2, input: { amount: 5 }, expect: { error: true } }
+  - { name: an integer field is an integer, expr: type(input.count) == int, input: { count: 5 }, expect: { value: true } }
+  - { name: an integer field written with a fraction of zero is an integer, expr: type(input.count) == int, input: { count: 5.0 }, expect: { value: true } }
+  - { name: an undeclared integral number is an integer, expr: type(input.other) == int, input: { other: 5 }, expect: { value: true } }
+  - { name: an undeclared fractional number is a double, expr: type(input.other) == double, input: { other: 5.5 }, expect: { value: true } }
+  - { name: an undeclared number beyond the safe integer range is a double, expr: type(input.other) == double, input: { other: 9007199254740994 }, expect: { value: true } }
+  - { name: typing follows nested properties, expr: type(input.order.total) == double, input: { order: { total: 10 } }, expect: { value: true } }
+  - { name: typing follows array items, expr: 'input.items.all(i, type(i.price) == double)', input: { items: [{ price: 1 }, { price: 2.5 }] }, expect: { value: true } }
+  - { name: a sum over typed items, expr: 'input.items.map(i, i.price)[0] + input.items.map(i, i.price)[1]', input: { items: [{ price: 1 }, { price: 2.5 }] }, expect: { value: 3.5 } }
+  - { name: an integral double result is a plain number, expr: input.amount * 2.0, input: { amount: 5 }, expect: { value: 10 } }
+  - { name: strings stay strings, expr: type(input.s) == string, input: { s: "5" }, expect: { value: true } }
+  - { name: booleans stay booleans, expr: type(input.b) == bool, input: { b: false }, expect: { value: true } }
+  - { name: a type list containing number is a double, expr: type(input.x) == double, inputSchema: { type: object, properties: { x: { type: [number, "null"] } } }, input: { x: 5 }, expect: { value: true } }
+  - { name: a type list containing integer is an integer, expr: type(input.x) == int, inputSchema: { type: object, properties: { x: { type: [integer, "null"] } } }, input: { x: 5.0 }, expect: { value: true } }
+  - { name: exactly two to the power of 53 is still an integer, expr: type(input.other) == int, input: { other: 9007199254740992 }, expect: { value: true } }
+  - { name: a format does not fail an input, expr: input.when, inputSchema: { type: object, properties: { when: { type: string, format: date-time } } }, input: { when: tomorrow }, expect: { value: tomorrow } }

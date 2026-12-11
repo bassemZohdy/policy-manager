@@ -1,0 +1,5 @@
+# INVALID: only verdict and studio exist at the top level
+verdict:
+  sync: { url: "http://studio-api:8081/v1/bundles/latest" }
+gateway:
+  enabled: true

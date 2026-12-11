@@ -1,0 +1,7 @@
+# The bundle endpoint carries every policy; without a key on a non-loopback
+# address it needs the acknowledgment (FR-8.6).
+studio:
+  registry: { store: memory }
+  auth: { mode: token, token: "0123456789abcdef0123" }
+  interfaces:
+    listen: "0.0.0.0:8081"

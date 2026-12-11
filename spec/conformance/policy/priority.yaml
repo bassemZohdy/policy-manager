@@ -1,0 +1,251 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: priority
+description: priority is first-match over the children in descending order of their priority (default 0); equal priorities keep document order. The trace lists the
+  rules in the order they were tried.
+policies:
+- id: pr
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: priority
+    rules:
+    - id: base
+      when: base
+      then:
+        outcome: ALLOW
+        reason: base allows
+    - id: low
+      priority: -5
+      when: low
+      then:
+        outcome: MODIFY
+        reason: low modifies
+    - id: high
+      priority: 10
+      when: high
+      then:
+        outcome: DENY
+        reason: high denies
+        obligations:
+        - type: log
+    - id: high2
+      priority: 10
+      when: high2
+      then:
+        outcome: MODIFY
+        reason: high2 modifies
+    - id: mid
+      priority: 3
+      when: mid
+      then:
+        outcome: ALLOW
+        reason: mid allows
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: pr-skip
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - MODIFY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: priority
+    onChildIndeterminate: skip
+    rules:
+    - id: base
+      when: base
+      then:
+        outcome: ALLOW
+        reason: base allows
+    - id: top
+      priority: 1
+      when: top
+      then:
+        outcome: DENY
+        reason: top denies
+  default: none
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: the highest priority that applies decides, whatever the document order
+  covers: [fr-1.4/priority]
+  policy: pr
+  conditions: {base: true, low: true, high: true, high2: true, mid: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: high denies
+      obligations: [{type: log}]
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: FIRED}
+- name: equal priorities keep document order
+  covers: [fr-1.4/priority]
+  policy: pr
+  conditions: {base: true, low: true, high: false, high2: true, mid: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: high2 modifies
+      obligations: []
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: NOT_APPLICABLE}
+        - {rule: high2, status: FIRED}
+- name: rules are tried from the highest priority down
+  covers: [fr-1.4/priority]
+  policy: pr
+  conditions: {base: true, low: true, high: false, high2: false, mid: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: base allows
+      obligations: []
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: NOT_APPLICABLE}
+        - {rule: high2, status: NOT_APPLICABLE}
+        - {rule: mid, status: NOT_APPLICABLE}
+        - {rule: base, status: FIRED}
+- name: a rule without a priority has priority 0, above a negative one
+  covers: [fr-1.4/priority]
+  policy: pr
+  conditions: {base: false, low: true, high: false, high2: false, mid: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: MODIFY
+      reason: low modifies
+      obligations: []
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: NOT_APPLICABLE}
+        - {rule: high2, status: NOT_APPLICABLE}
+        - {rule: mid, status: NOT_APPLICABLE}
+        - {rule: base, status: NOT_APPLICABLE}
+        - {rule: low, status: FIRED}
+- name: no child applies
+  covers: [fr-1.4/priority]
+  policy: pr
+  conditions: {base: false, low: false, high: false, high2: false, mid: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: NOT_APPLICABLE}
+        - {rule: high2, status: NOT_APPLICABLE}
+        - {rule: mid, status: NOT_APPLICABLE}
+        - {rule: base, status: NOT_APPLICABLE}
+        - {rule: low, status: NOT_APPLICABLE}
+- name: an indeterminate child stops evaluation before lower priorities
+  covers: [fr-1.4/priority, boundary/expression-error]
+  policy: pr
+  conditions: {base: true, low: true, high: false, high2: error, mid: true}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: high2}
+        evaluated:
+        - {rule: high, status: NOT_APPLICABLE}
+        - {rule: high2, status: INDETERMINATE}
+- name: a higher priority decides before a failing lower one is reached
+  covers: [fr-1.4/priority]
+  policy: pr
+  conditions: {base: error, low: false, high: false, high2: false, mid: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: mid allows
+      obligations: []
+      trace:
+        policy: pr
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: high, status: NOT_APPLICABLE}
+        - {rule: high2, status: NOT_APPLICABLE}
+        - {rule: mid, status: FIRED}
+- name: a skipped child lets the next priority decide
+  covers: [fr-1.4/priority, adr-011/skip]
+  policy: pr-skip
+  conditions: {base: true, top: error}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: base allows
+      obligations: []
+      trace:
+        policy: pr-skip
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: top, status: INDETERMINATE, skipped: true}
+        - {rule: base, status: FIRED}

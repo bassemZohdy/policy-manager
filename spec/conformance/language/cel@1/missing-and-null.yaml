@@ -1,0 +1,30 @@
+# Language-layer conformance vectors. Format: spec/conformance/README.md
+language: cel@1
+suite: missing-and-null
+category: missing-and-null
+description: A missing field is an error, not null and not false. null is a value of its own. has() tests presence of the last field only. Logical operators absorb an error when the other side decides the result.
+cases:
+  - { name: reading a missing field is an error, expr: input.a == 1, input: {}, expect: { error: true } }
+  - { name: has is false for a missing field, expr: has(input.a), input: {}, expect: { value: false } }
+  - { name: has is true for a present field, expr: has(input.a), input: { a: 0 }, expect: { value: true } }
+  - { name: has is true for a field that is null, expr: has(input.a), input: { a: null }, expect: { value: true } }
+  - { name: null equals null, expr: input.a == null, input: { a: null }, expect: { value: true } }
+  - { name: null is not equal to a number, expr: input.a == 1, input: { a: null }, expect: { value: false } }
+  - { name: null is not equal to false, expr: input.a == false, input: { a: null }, expect: { value: false } }
+  - { name: null is not equal to an empty string, expr: input.a == "", input: { a: null }, expect: { value: false } }
+  - { name: ordering null against a number is an error, expr: input.a > 1, input: { a: null }, expect: { error: true } }
+  - { name: null is not a condition, expr: input.a, input: { a: null }, expect: { value: null } }
+  - { name: a missing nested field is an error, expr: input.user.name == "ada", input: { user: {} }, expect: { error: true } }
+  - { name: has guards the last field, expr: has(input.user.name), input: { user: {} }, expect: { value: false } }
+  - { name: has does not guard a missing parent, expr: has(input.user.name), input: {}, expect: { error: true } }
+  - { name: guarding each level works, expr: has(input.user) && has(input.user.name), input: {}, expect: { value: false } }
+  - { name: a guard before the read, expr: has(input.a) && input.a > 1, input: {}, expect: { value: false } }
+  - { name: false and an error is false, expr: input.flag && input.missing, input: { flag: false }, expect: { value: false } }
+  - { name: an error and false is false, expr: input.missing && input.flag, input: { flag: false }, expect: { value: false } }
+  - { name: true and an error is an error, expr: input.flag && input.missing, input: { flag: true }, expect: { error: true } }
+  - { name: true or an error is true, expr: input.missing || input.flag, input: { flag: true }, expect: { value: true } }
+  - { name: false or an error is an error, expr: input.flag || input.missing, input: { flag: false }, expect: { error: true } }
+  - { name: the conditional evaluates one branch only, expr: 'has(input.a) ? input.a : 0', input: {}, expect: { value: 0 } }
+  - { name: an error in the conditional's test is an error, expr: 'input.missing ? 1 : 0', input: {}, expect: { error: true } }
+  - { name: selecting a field of a string is an error, expr: input.s.x, input: { s: text }, expect: { error: true } }
+  - { name: an empty string is present, expr: has(input.s) && input.s == "", input: { s: "" }, expect: { value: true } }

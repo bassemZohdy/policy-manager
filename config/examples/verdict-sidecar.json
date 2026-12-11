@@ -1,0 +1,11 @@
+{
+  "verdict": {
+    "sync": { "url": "https://studio.internal.example/v1/bundles/latest", "interval": "30s", "timeout": "5s" },
+    "decisionLog": { "sink": "stdout", "includeInput": false },
+    "interfaces": {
+      "http": { "listen": "127.0.0.1:8080", "maxRequestBytes": 65536, "requestTimeout": "500ms" },
+      "grpc": { "enabled": true, "listen": "127.0.0.1:9000" },
+      "management": { "listen": "127.0.0.1:9090" }
+    }
+  }
+}

@@ -1,0 +1,308 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: max
+description: max returns the greatest outcome of the fired children, with the reason and obligations of the rule that produced it; equal outcomes keep the first rule.
+  It needs a numeric value outcome type. Any INDETERMINATE child makes the result INDETERMINATE; no fired child is NOT_APPLICABLE.
+policies:
+- id: max-fee
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+      minimum: 0
+      maximum: 100
+  body:
+    kind: ruleSet
+    id: total
+    combinator: max
+    rules:
+    - id: base
+      when: base
+      then:
+        outcome: 2.5
+        reason: base fee
+        obligations:
+        - type: log
+    - id: extra
+      when: extra
+      then:
+        outcomeExpr: extra
+        reason: extra fee
+        obligations:
+        - type: notify
+          who: ops
+    - id: flat
+      when: flat
+      then:
+        outcome: 10
+    - id: surcharge
+      when: surcharge
+      then:
+        outcomeExpr: surcharge
+        reason: surcharge
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: max-skip
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+      minimum: 0
+      maximum: 100
+  body:
+    kind: ruleSet
+    combinator: max
+    onChildIndeterminate: skip
+    rules:
+    - id: base
+      when: base
+      then:
+        outcome: 2.5
+        reason: base fee
+        obligations:
+        - type: log
+    - id: extra
+      when: extra
+      then:
+        outcomeExpr: extra
+        reason: extra fee
+        obligations:
+        - type: notify
+          who: ops
+    - id: flat
+      when: flat
+      then:
+        outcome: 10
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: max-count
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: integer
+  body:
+    kind: ruleSet
+    combinator: max
+    rules:
+    - id: one
+      when: one
+      then:
+        outcome: 1
+    - id: big
+      when: big
+      then:
+        outcomeExpr: big
+    - id: other
+      when: other
+      then:
+        outcomeExpr: other
+  default: none
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: the greatest outcome wins with its own reason and obligations
+  covers: [fr-1.4/max]
+  policy: max-fee
+  conditions: {base: true, extra: true, flat: false, surcharge: false}
+  values: {extra: 7.5}
+  expect:
+    output:
+      status: FIRED
+      outcome: 7.5
+      reason: extra fee
+      obligations: [{type: notify, who: ops}]
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: base, status: FIRED}
+        - {rule: extra, status: FIRED}
+        - {rule: flat, status: NOT_APPLICABLE}
+        - {rule: surcharge, status: NOT_APPLICABLE}
+- name: every child is evaluated
+  covers: [fr-1.4/max]
+  policy: max-fee
+  conditions: {base: true, extra: true, flat: true, surcharge: true}
+  values: {extra: 8, surcharge: 0.25}
+  expect:
+    output:
+      status: FIRED
+      outcome: 10
+      obligations: []
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: base, status: FIRED}
+        - {rule: extra, status: FIRED}
+        - {rule: flat, status: FIRED}
+        - {rule: surcharge, status: FIRED}
+- name: equal outcomes keep the first rule
+  covers: [fr-1.4/max]
+  policy: max-fee
+  conditions: {base: false, extra: true, flat: true, surcharge: true}
+  values: {extra: 10, surcharge: 10.0}
+  expect:
+    output:
+      status: FIRED
+      outcome: 10
+      reason: extra fee
+      obligations: [{type: notify, who: ops}]
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: base, status: NOT_APPLICABLE}
+        - {rule: extra, status: FIRED}
+        - {rule: flat, status: FIRED}
+        - {rule: surcharge, status: FIRED}
+- name: integers and negative numbers compare by value
+  covers: [fr-1.4/max]
+  policy: max-count
+  conditions: {one: false, big: true, other: true}
+  values: {big: -7, other: -2}
+  expect:
+    output:
+      status: FIRED
+      outcome: -2
+      obligations: []
+      trace:
+        policy: max-count
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: one, status: NOT_APPLICABLE}
+        - {rule: big, status: FIRED}
+        - {rule: other, status: FIRED}
+- name: one fired rule decides alone
+  covers: [fr-1.4/max]
+  policy: max-fee
+  conditions: {base: true, extra: false, flat: false, surcharge: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: 2.5
+      reason: base fee
+      obligations: [{type: log}]
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: base, status: FIRED}
+        - {rule: extra, status: NOT_APPLICABLE}
+        - {rule: flat, status: NOT_APPLICABLE}
+        - {rule: surcharge, status: NOT_APPLICABLE}
+- name: no child applies
+  covers: [fr-1.4/max]
+  policy: max-fee
+  conditions: {base: false, extra: false, flat: false, surcharge: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: base, status: NOT_APPLICABLE}
+        - {rule: extra, status: NOT_APPLICABLE}
+        - {rule: flat, status: NOT_APPLICABLE}
+        - {rule: surcharge, status: NOT_APPLICABLE}
+- name: an indeterminate child makes the result indeterminate, after every child is evaluated
+  covers: [fr-1.4/max, boundary/expression-error]
+  policy: max-fee
+  conditions: {base: true, extra: error, flat: true, surcharge: false}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: extra}
+        evaluated:
+        - {rule: base, status: FIRED}
+        - {rule: extra, status: INDETERMINATE}
+        - {rule: flat, status: FIRED}
+        - {rule: surcharge, status: NOT_APPLICABLE}
+- name: a child whose outcome is not a number is indeterminate
+  covers: [fr-1.4/max]
+  policy: max-fee
+  conditions: {base: true, extra: true, flat: false, surcharge: false}
+  values: {extra: free}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: max-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: INVALID_OUTCOME, rule: extra}
+        evaluated:
+        - {rule: base, status: FIRED}
+        - {rule: extra, status: INDETERMINATE}
+        - {rule: flat, status: NOT_APPLICABLE}
+        - {rule: surcharge, status: NOT_APPLICABLE}
+- name: a skipped child is left out
+  covers: [fr-1.4/max, adr-011/skip]
+  policy: max-skip
+  conditions: {base: true, extra: error, flat: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: 10
+      obligations: []
+      trace:
+        policy: max-skip
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: base, status: FIRED}
+        - {rule: extra, status: INDETERMINATE, skipped: true}
+        - {rule: flat, status: FIRED}

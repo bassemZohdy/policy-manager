@@ -1,0 +1,16 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: no-bundle
+description: Before the first bundle is loaded nothing can be decided (NFR-12). The answer is an explicit error, not a decision.
+noBundle: true
+policies: []
+cases:
+- name: any request without a bundle
+  policy: known
+  conditions: {}
+  expect:
+    error: NO_BUNDLE
+- name: a malformed request is still malformed without a bundle
+  request:
+    policy: known
+  expect:
+    error: MALFORMED_REQUEST

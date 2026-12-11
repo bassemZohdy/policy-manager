@@ -1,0 +1,272 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: defaults
+description: What happens when no rule fires is the policy's explicit default (ADR-006). A default result is FIRED with trace.defaultApplied true, so a default deny
+  can be told from a rule that denied.
+policies:
+- id: default-allow
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: blocked
+      when: blocked
+      then:
+        outcome: DENY
+        reason: Blocked by rule
+  default:
+    outcome: ALLOW
+  onIndeterminate: error
+  mode: enforce
+- id: default-deny
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: permitted
+      when: permitted
+      then:
+        outcome: ALLOW
+    - id: banned
+      when: banned
+      then:
+        outcome: DENY
+        reason: Banned by rule
+  default:
+    outcome: DENY
+    reason: No rule allows this
+  onIndeterminate: error
+  mode: enforce
+- id: default-value
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: value
+    schema:
+      type: number
+      minimum: 0
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: free
+      when: free
+      then:
+        outcome: 0
+        reason: Free tier
+  default:
+    outcome: 2.5
+    reason: Standard fee
+  onIndeterminate: error
+  mode: enforce
+- id: default-none
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: blocked
+      when: blocked
+      then:
+        outcome: DENY
+  default: none
+  onIndeterminate: error
+  mode: enforce
+cases:
+- name: default ALLOW when nothing fires
+  covers: [default/allow, adr-011/root/default]
+  policy: default-allow
+  conditions: {blocked: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: default-allow
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: blocked, status: NOT_APPLICABLE}
+- name: a rule that fires is not a default result
+  policy: default-allow
+  conditions: {blocked: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked by rule
+      obligations: []
+      trace:
+        policy: default-allow
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: blocked, status: FIRED}
+- name: default DENY when nothing fires, with the default reason
+  covers: [default/deny, adr-011/root/default]
+  policy: default-deny
+  conditions: {permitted: false, banned: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: No rule allows this
+      obligations: []
+      trace:
+        policy: default-deny
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: permitted, status: NOT_APPLICABLE}
+        - {rule: banned, status: NOT_APPLICABLE}
+- name: a rule that denies is distinguishable from the default deny
+  covers: [default/deny]
+  policy: default-deny
+  conditions: {permitted: false, banned: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Banned by rule
+      obligations: []
+      trace:
+        policy: default-deny
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: permitted, status: NOT_APPLICABLE}
+        - {rule: banned, status: FIRED}
+- name: a rule that allows overrides the default deny
+  policy: default-deny
+  conditions: {permitted: true, banned: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: default-deny
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: permitted, status: FIRED}
+- name: a typed default value
+  policy: default-value
+  conditions: {free: false}
+  expect:
+    output:
+      status: FIRED
+      outcome: 2.5
+      reason: Standard fee
+      obligations: []
+      trace:
+        policy: default-value
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: free, status: NOT_APPLICABLE}
+- name: a literal outcome of zero is still an outcome
+  policy: default-value
+  conditions: {free: true}
+  expect:
+    output:
+      status: FIRED
+      outcome: 0
+      reason: Free tier
+      obligations: []
+      trace:
+        policy: default-value
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: free, status: FIRED}
+- name: default none returns NOT_APPLICABLE
+  covers: [default/none, adr-011/root/default]
+  policy: default-none
+  conditions: {blocked: false}
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: default-none
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - {rule: blocked, status: NOT_APPLICABLE}
+- name: the default is not applied to an indeterminate evaluation
+  covers: [boundary/expression-error]
+  policy: default-allow
+  conditions: {blocked: error}
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: default-allow
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate: {cause: EXPRESSION_ERROR, rule: blocked}
+        evaluated:
+        - {rule: blocked, status: INDETERMINATE}

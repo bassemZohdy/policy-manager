@@ -1,0 +1,751 @@
+import { render } from 'preact';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { ApiError, api, can, clearToken, hasToken, setPermissions, setToken, setUnauthenticatedHandler } from './api';
+import { finishSignIn, returning, startSignIn } from './auth';
+import type { AuthInfo, Session, Environment, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import { IssueList, JsonField, TextField } from './fields';
+import { PolicyForm } from './form';
+
+// ---- routing: /, /new, /policies/:id ---------------------------------
+
+function useRoute(): [string, (to: string) => void] {
+  const [path, setPath] = useState(location.pathname);
+  useEffect(() => {
+    const on = () => setPath(location.pathname);
+    addEventListener('popstate', on);
+    return () => removeEventListener('popstate', on);
+  }, []);
+  const go = useCallback((to: string) => { history.pushState(null, '', to); setPath(to); }, []);
+  return [path, go];
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function when(iso?: string): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+const shortHash = (h: string) => h.replace('sha256:', '').slice(0, 12);
+
+// ---- sign in ---------------------------------------------------------
+
+function SignIn(props: { onDone: () => void; failed: boolean }) {
+  const [value, setValue] = useState('');
+  return (
+    <main class="signin">
+      <form class="card" onSubmit={e => { e.preventDefault(); setToken(value.trim()); props.onDone(); }}>
+        <h1>Policy Manager Studio</h1>
+        <p>Enter the Studio access token. It is the value of <code>studio.auth.token</code> in this installation's configuration.</p>
+        <label for="token">Access token</label>
+        <input id="token" type="password" autocomplete="off" value={value} onInput={e => setValue((e.target as HTMLInputElement).value)} />
+        {props.failed && <p class="field-error" role="alert">That token was not accepted. Check it and try again.</p>}
+        <button type="submit" class="primary" disabled={!value.trim()}>Sign in</button>
+      </form>
+    </main>
+  );
+}
+
+// ProviderSignIn is the sign-in screen of mode oidc.
+function ProviderSignIn(props: { auth: AuthInfo; problem: string; ended: boolean }) {
+  const [error, setError] = useState('');
+  const signIn = props.auth.signIn;
+  return (
+    <main class="signin">
+      <div class="card">
+        <h1>Policy Manager Studio</h1>
+        {signIn
+          ? <p>{props.ended ? 'Your session has ended. Sign in again to continue.' : "Sign in with your organisation's account."}</p>
+          : <p>Signing in is not available right now: Studio has no sign-in configured, or cannot reach the identity provider. Try again in a moment, or ask whoever runs this Studio.</p>}
+        {(props.problem || error) && <p class="field-error" role="alert">{props.problem || error}</p>}
+        {signIn
+          ? <button type="button" class="primary" onClick={() => startSignIn(signIn).catch(e => setError(message(e)))}>Sign in</button>
+          : <button type="button" onClick={() => location.reload()}>Try again</button>}
+      </div>
+    </main>
+  );
+}
+
+// ---- policy list -----------------------------------------------------
+
+function PolicyList(props: { go: (to: string) => void; selected?: string; refresh: number }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState<PolicySummary[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    const t = setTimeout(() => {
+      api.listPolicies(q).then(l => { if (live) { setList(l); setError(''); } }).catch(e => { if (live) setError(message(e)); });
+    }, q ? 200 : 0);
+    return () => { live = false; clearTimeout(t); };
+  }, [q, props.refresh]);
+  return (
+    <nav class="sidebar" aria-label="Policies">
+      <div class="sidebar-head">
+        {can('write') && <button type="button" class="primary" onClick={() => props.go('/new')}>New policy</button>}
+        <label class="visually-hidden" for="search">Search policies</label>
+        <input id="search" type="search" placeholder="Search policies" value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
+      </div>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {list && list.length === 0 && <p class="empty">{q ? 'No policy matches that search.' : (can('write') ? 'No policies yet. Create the first one.' : 'No policies yet.')}</p>}
+      <ul class="policy-list">
+        {(list ?? []).map(p => (
+          <li key={p.id}>
+            <a href={`/policies/${p.id}`} class={p.id === props.selected ? 'selected' : ''} aria-current={p.id === props.selected ? 'page' : undefined}
+              onClick={e => { e.preventDefault(); props.go(`/policies/${p.id}`); }}>
+              <span class="policy-id">{p.id}</span>
+              <span class="policy-meta">
+                {p.latestVersion ? <span class="chip">v{p.latestVersion}</span> : <span class="chip muted">not published</span>}
+                {p.hasDraft && <span class={p.draftValid ? 'chip draft' : 'chip invalid'}>{p.draftValid ? 'draft' : 'draft has errors'}</span>}
+              </span>
+              {p.description && <span class="policy-desc">{p.description}</span>}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+// ---- new policy ------------------------------------------------------
+
+function NewPolicy(props: { go: (to: string) => void; created: () => void }) {
+  const [profiles, setProfiles] = useState<Profile[] | null>(null);
+  const [profileId, setProfileId] = useState('');
+  const [id, setId] = useState('');
+  const [fields, setFields] = useState<Record<string, unknown>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.listProfiles().then(setProfiles).catch(e => setError(message(e))); }, []);
+  const profile = profiles?.find(p => p.id === profileId);
+  const choose = (p: Profile) => {
+    setProfileId(p.id);
+    setFields(Object.fromEntries((p.authorMustSet ?? []).map(f => [f.field, f.example])));
+  };
+  const idOk = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(id) && id.length <= 63;
+  const create = async (e: Event) => {
+    e.preventDefault();
+    if (!profile || !idOk) return;
+    setBusy(true); setError('');
+    try {
+      await api.createPolicy({ id, ...structuredClone(profile.template), ...fields });
+      props.created();
+      props.go(`/policies/${id}`);
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'CONFLICT' ? `A policy named ${id} already exists. Choose another id.` : message(err));
+    } finally { setBusy(false); }
+  };
+  return (
+    <main class="content">
+      <h1>New policy</h1>
+      <form onSubmit={create}>
+        <section class="card">
+          <h2>1. Choose a starting point</h2>
+          <p class="section-note">A profile fills in a new policy. The policy then carries every value itself; nothing is inherited later.</p>
+          {!profiles && !error && <p class="empty">Loading profiles…</p>}
+          <div class="profiles" role="radiogroup" aria-label="Profile">
+            {(profiles ?? []).map(p => (
+              <label key={p.id} class={p.id === profileId ? 'profile selected' : 'profile'}>
+                <input type="radio" name="profile" value={p.id} checked={p.id === profileId} onChange={() => choose(p)} />
+                <span class="profile-name">{p.name}</span>
+                <span class="profile-desc">{p.description}</span>
+              </label>
+            ))}
+          </div>
+        </section>
+        <section class="card">
+          <h2>2. Name it</h2>
+          <TextField label="Policy id" code value={id} onChange={v => setId(v.trim())} placeholder="agent-tool-guardrail"
+            hint="Lower-case letters, digits and single hyphens, starting with a letter. Callers use this id, and it cannot change." />
+          {id !== '' && !idOk && <p class="field-error" role="alert">Use lower-case letters, digits and single hyphens, starting with a letter.</p>}
+        </section>
+        {profile && (profile.authorMustSet ?? []).length > 0 && (
+          <section class="card">
+            <h2>3. Decide what this profile leaves to you</h2>
+            {(profile.authorMustSet ?? []).map(f => (
+              <JsonField key={profile.id + f.field} label={f.field} hint={f.hint} value={fields[f.field]} onChange={v => setFields({ ...fields, [f.field]: v })} />
+            ))}
+          </section>
+        )}
+        {error && <p class="field-error" role="alert">{error}</p>}
+        <div class="row">
+          <button type="submit" class="primary" disabled={!profile || !idOk || busy}>Create draft</button>
+          <button type="button" onClick={() => props.go('/')}>Cancel</button>
+        </div>
+      </form>
+    </main>
+  );
+}
+
+// ---- test console ----------------------------------------------------
+
+function sampleInput(schema: Doc | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const props = schema?.properties;
+  if (typeof props !== 'object' || props === null) return out;
+  for (const [name, p] of Object.entries<any>(props)) {
+    if (Array.isArray(p?.enum) && p.enum.length) { out[name] = p.enum[0]; continue; }
+    switch (p?.type) {
+      case 'string': out[name] = ''; break;
+      case 'number': case 'integer': out[name] = 0; break;
+      case 'boolean': out[name] = false; break;
+      case 'array': out[name] = []; break;
+      case 'object': out[name] = sampleInput(p); break;
+    }
+  }
+  return out;
+}
+
+function OutputView({ output }: { output: Output }) {
+  const t = output.trace;
+  return (
+    <div class="output" aria-live="polite">
+      <p class="result-line">
+        <span class={`status ${output.status.toLowerCase()}`}>{output.status}</span>
+        {output.status === 'FIRED' && <code class="outcome">{JSON.stringify(output.outcome)}</code>}
+        {t.defaultApplied && <span class="chip">default applied</span>}
+        {t.onIndeterminateApplied && <span class="chip invalid">failure setting applied</span>}
+      </p>
+      {output.reason && <p><strong>Reason:</strong> {output.reason}</p>}
+      {t.indeterminate && <p><strong>Why it failed:</strong> {t.indeterminate.cause}{t.indeterminate.rule ? ` in rule ${t.indeterminate.rule}` : ''}{t.indeterminate.message ? `: ${t.indeterminate.message}` : ''}</p>}
+      {output.obligations.length > 0 && <p><strong>Obligations:</strong> <code>{JSON.stringify(output.obligations)}</code></p>}
+      <table class="trace">
+        <caption>Trace: rules in the order they were evaluated</caption>
+        <thead><tr><th scope="col">Rule</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
+        <tbody>
+          {t.evaluated.length === 0 && <tr><td colSpan={3}>No rule was evaluated.</td></tr>}
+          {t.evaluated.map((n, i) => (
+            <tr key={i}><td><code>{n.rule}</code></td><td><span class={`status ${n.status.toLowerCase()}`}>{n.status}</span>{n.skipped ? ' (skipped)' : ''}</td><td>{n.error ?? ''}</td></tr>
+          ))}
+        </tbody>
+      </table>
+      <details><summary>Full output (JSON)</summary><pre>{JSON.stringify(output, null, 2)}</pre></details>
+    </div>
+  );
+}
+
+function TestConsole({ id, doc }: { id: string; doc: Doc }) {
+  const [ranInput, setRanInput] = useState<Record<string, unknown> | null>(null);
+  const [saved, setSaved] = useState(0);
+  const [input, setInput] = useState<unknown>(() => sampleInput(doc.inputSchema));
+  const [output, setOutput] = useState<Output | null>(null);
+  const [error, setError] = useState('');
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true); setError(''); setIssues([]);
+    try {
+      if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('The input must be a JSON object.');
+      setOutput(await api.testRun(doc, input as Record<string, unknown>));
+      setRanInput(input as Record<string, unknown>);
+    } catch (e) {
+      setOutput(null);
+      if (e instanceof ApiError && e.code === 'INVALID_POLICY') { setError('Fix the errors in the policy before testing it.'); setIssues(e.details?.issues ?? []); } else setError(message(e));
+    } finally { setBusy(false); }
+  };
+  return (
+    <section class="card">
+      <h3>Try the policy</h3>
+      <p class="section-note">Runs the policy as it is in the editor, saved or not, with the engine the runtime uses. Nothing is stored.</p>
+      <JsonField label="Input" wide value={input} onChange={setInput} rows={8} />
+      <div class="row">
+        <button type="button" class="primary" onClick={run} disabled={busy}>{busy ? 'Running…' : 'Run'}</button>
+        <button type="button" class="quiet" onClick={() => setInput(sampleInput(doc.inputSchema))}>Reset to an empty sample</button>
+      </div>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      <IssueList issues={issues} />
+      {output && <OutputView output={output} />}
+      {output && ranInput && can('write') && <SaveCase id={id} input={ranInput} output={output} done={() => setSaved(n => n + 1)} />}
+      <SavedTests id={id} refresh={saved} />
+    </section>
+  );
+}
+
+// SaveCase keeps the run that was just made as a saved test case: this
+// input must keep giving this status and outcome.
+function SaveCase(props: { id: string; input: Record<string, unknown>; output: Output; done: () => void }) {
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const save = async () => {
+    setError('');
+    try {
+      const tests = await api.getTests(props.id);
+      if (tests.some(t => t.name === name.trim())) throw new Error(`There is already a test case named ${name.trim()}.`);
+      const expect: Record<string, unknown> = { status: props.output.status };
+      if (props.output.outcome !== undefined) expect.outcome = props.output.outcome;
+      await api.putTests(props.id, [...tests, { name: name.trim(), input: props.input, expect }]);
+      setName(''); props.done();
+    } catch (e) { setError(message(e)); }
+  };
+  return (
+    <div class="grid">
+      <TextField label="Keep this result as a test case" value={name} placeholder="what this case shows" onChange={setName}
+        hint="Saved test cases run before every publish. A draft that fails one is not published." />
+      <div class="row"><button type="button" onClick={save} disabled={!name.trim()}>Save test case</button></div>
+      {error && <p class="field-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SavedTests({ id, refresh }: { id: string; refresh: number }) {
+  const [tests, setTests] = useState<TestCase[] | null>(null);
+  const [report, setReport] = useState<TestReport | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { setReport(null); api.getTests(id).then(setTests).catch(e => setError(message(e))); }, [id, refresh]);
+  const run = () => { setError(''); api.runTests(id).then(setReport).catch(e => { setReport(null); setError(e instanceof ApiError && e.code === 'INVALID_POLICY' ? 'The saved draft has errors. Fix and save it, then run the test cases.' : message(e)); }); };
+  const remove = (name: string) => { setError(''); api.putTests(id, (tests ?? []).filter(t => t.name !== name)).then(t => { setTests(t); setReport(null); }).catch(e => setError(message(e))); };
+  const result = (name: string) => report?.results.find(r => r.name === name);
+  return (
+    <>
+      <h4>Saved test cases</h4>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {tests && tests.length === 0 && <p class="empty">None yet. Run the policy above, then keep the result as a test case.</p>}
+      {tests && tests.length > 0 && (
+        <>
+          <table class="trace">
+            <caption>Run against the saved draft, not unsaved changes in the editor</caption>
+            <thead><tr><th scope="col">Test case</th><th scope="col">Expects</th><th scope="col">Result</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+            <tbody>
+              {tests.map(t => {
+                const r = result(t.name);
+                return (
+                  <tr key={t.name}>
+                    <td>{t.name}</td>
+                    <td><code>{JSON.stringify(t.expect)}</code></td>
+                    <td>{r ? (r.passed ? 'Passed' : <span class="field-error">Failed: {(r.failures ?? []).join('; ')}</span>) : 'Not run'}</td>
+                    <td>{can('write') && <button type="button" class="quiet danger" onClick={() => remove(t.name)} aria-label={`Remove test case ${t.name}`}>Remove</button>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div class="row">
+            <button type="button" onClick={run}>Run saved test cases</button>
+            {report && <span role="status">{report.passed ? `All ${report.total} passed` : `${report.failed} of ${report.total} failed`}</span>}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+// ---- history ---------------------------------------------------------
+
+function History({ id, refresh, draftRevision, restored, environments }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void; environments: Environment[] }) {
+  const [versions, setVersions] = useState<VersionSummary[] | null>(null);
+  const [deployed, setDeployed] = useState<Record<string, number>>({});
+  const [promoted, setPromoted] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [open, setOpen] = useState<Version | null>(null);
+  const [changes, setChanges] = useState<{ title: string; list: Change[] } | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    setOpen(null); setChanges(null);
+    api.listVersions(id).then(setVersions).catch(e => setError(message(e)));
+    api.getPolicy(id).then(p => setDeployed(Object.fromEntries((p.deployed ?? []).map(d => [d.environment, d.version])))).catch(e => setError(message(e)));
+    if (can('audit')) api.listAudit(id).then(setAudit).catch(e => setError(message(e)));
+  }, [id, refresh, draftRevision, promoted]);
+  const names = environments.map(e => e.name);
+  // Where a version is active, and where it can go next: the environment
+  // after one it is active in, unless it is active there already.
+  const activeIn = (v: number) => names.filter(n => deployed[n] === v);
+  const nextFor = (v: number) => names.filter((n, i) => i > 0 && deployed[names[i - 1]] === v && deployed[n] !== v);
+  const promote = (v: number, to: string) => {
+    const now = deployed[to];
+    if (!confirm(`Make version ${v} of ${id} active in ${to}?${now ? ` It replaces version ${now} there.` : ''} Runtimes of ${to} pick it up at their next poll.`)) return;
+    setError(''); setNotice('');
+    api.promote(id, v, to).then(() => { setNotice(`Version ${v} is active in ${to}.`); setPromoted(n => n + 1); }).catch(e => setError(message(e)));
+  };
+  const did = (e: AuditEntry) => {
+    const d = e.details ?? {};
+    switch (e.action) {
+      case 'policy.create': return 'Created the policy';
+      case 'draft.save': return `Saved draft revision ${d.revision}`;
+      case 'draft.discard': return `Discarded draft revision ${d.revision}`;
+      case 'policy.publish': return `Published version ${d.version}`;
+      case 'policy.promote': return `Made version ${d.version} active in ${d.environment}`;
+      case 'policy.rollback': return `Restored version ${d.fromVersion} as the draft`;
+      case 'tests.replace': return `Saved ${d.testCases} test ${d.testCases === 1 ? 'case' : 'cases'}`;
+      default: return e.action;
+    }
+  };
+  const latest = versions?.[0]?.version;
+  // Compare a version with what is current: the draft when one is stored, else the latest version.
+  const compare = (v: number) => {
+    const to = draftRevision !== undefined ? 'draft' : String(latest);
+    setError('');
+    api.diff(id, String(v), to).then(list => setChanges({ title: `Changes from version ${v} to ${to === 'draft' ? 'the draft' : `version ${to}`}`, list })).catch(e => setError(message(e)));
+  };
+  const restore = (v: number) => {
+    if (draftRevision !== undefined && !confirm(`Replace the current draft of ${id} with version ${v}?`)) return;
+    setError('');
+    api.rollback(id, v, draftRevision).then(() => restored(v)).catch(e => setError(message(e)));
+  };
+  const show = (x: unknown) => (x === undefined ? '' : JSON.stringify(x));
+  return (
+    <section class="card">
+      <h3>Published versions</h3>
+      <p class="section-note">A published version never changes. Publishing a draft adds the next one{names.length > 1 ? ` and makes it active in ${names[0]}. The other environments (${names.slice(1).join(', ')}) keep their version until one is promoted to them, in that order` : ''}.</p>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {notice && <p class="notice" role="status">{notice}</p>}
+      {versions && versions.length === 0 && <p class="empty">Not published yet.</p>}
+      {versions && versions.length > 0 && (
+        <table class="trace">
+          <thead><tr><th scope="col">Version</th><th scope="col">Published</th>{names.length > 1 ? <th scope="col">Active in</th> : <th scope="col">Bundle</th>}<th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+          <tbody>
+            {versions.map(v => (
+              <tr key={v.version}>
+                <td>v{v.version}</td><td>{when(v.publishedAt)}</td>
+                {names.length > 1 ? <td>{activeIn(v.version).join(', ') || '—'}</td> : <td><code title={v.bundle}>{shortHash(v.bundle)}</code></td>}
+                <td><button type="button" class="quiet" aria-expanded={open?.version === v.version}
+                  onClick={() => (open?.version === v.version ? setOpen(null) : api.getVersion(id, v.version).then(setOpen).catch(e => setError(message(e))))}>
+                  {open?.version === v.version ? 'Hide' : 'View'}</button>
+                  {(draftRevision !== undefined || v.version !== latest) && <button type="button" class="quiet" onClick={() => compare(v.version)} aria-label={`Compare version ${v.version} with the current policy`}>Compare</button>}
+                  {can('publish') && nextFor(v.version).map(to => <button key={to} type="button" class="quiet" onClick={() => promote(v.version, to)} aria-label={`Promote version ${v.version} to ${to}`}>Promote to {to}</button>)}
+                  {v.version !== latest && can('write') && <button type="button" class="quiet" onClick={() => restore(v.version)} aria-label={`Restore version ${v.version} as the draft`}>Restore as draft</button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {changes && (
+        <>
+          <h4>{changes.title}</h4>
+          {changes.list.length === 0 ? <p class="empty">No differences.</p> : (
+            <table class="trace">
+              <thead><tr><th scope="col">Where</th><th scope="col">Change</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+              <tbody>{changes.list.map(c => <tr key={c.path + c.op}><td><code>{c.path}</code></td><td>{c.op}</td><td><code>{show(c.from)}</code></td><td><code>{show(c.to)}</code></td></tr>)}</tbody>
+            </table>
+          )}
+        </>
+      )}
+      {open && <><h4>Version {open.version}</h4><pre>{JSON.stringify(open.document, null, 2)}</pre></>}
+      {can('audit') && <>
+      <h4>Activity</h4>
+      <p class="section-note">Every change to this policy: who, what and when. Entries cannot be edited or removed.</p>
+      {audit && audit.length === 0 && <p class="empty">No changes recorded.</p>}
+      {audit && audit.length > 0 && (
+        <table class="trace">
+          <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th></tr></thead>
+          <tbody>{audit.map(e => <tr key={e.seq}><td>{when(e.time)}</td><td>{e.actor}</td><td>{did(e)}</td></tr>)}</tbody>
+        </table>
+      )}
+      </>}
+    </section>
+  );
+}
+
+// ---- editor ----------------------------------------------------------
+
+type Tab = 'form' | 'raw' | 'test' | 'history';
+const TABS: { id: Tab; label: string }[] = [{ id: 'form', label: 'Edit' }, { id: 'raw', label: 'Raw JSON' }, { id: 'test', label: 'Test' }, { id: 'history', label: 'History' }];
+
+function Editor(props: { id: string; go: (to: string) => void; changed: () => void; environments: Environment[] }) {
+  const { id } = props;
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [doc, setDoc] = useState<Doc>({});
+  const [dirty, setDirty] = useState(false);
+  const [validation, setValidation] = useState<Validation | null>(null);
+  const [tab, setTab] = useState<Tab>('form');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [history, setHistory] = useState(0);
+  const seq = useRef(0);
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const d = await api.getDraft(id);
+      setDraft(d); setDoc(d.document); setValidation(d.validation); setDirty(false);
+    } catch (e) {
+      setDraft(null);
+      setError(e instanceof ApiError && e.code === 'NOT_FOUND' ? `There is no policy named ${id}.` : message(e));
+    }
+  }, [id]);
+  useEffect(() => { setDraft(null); setNotice(''); setTab('form'); load(); }, [load]);
+
+  // Live validation, shortly after the last change.
+  useEffect(() => {
+    if (!dirty) return;
+    const mine = ++seq.current;
+    const t = setTimeout(() => {
+      api.validate(doc).then(v => { if (mine === seq.current) setValidation(v); }).catch(() => { /* the next change retries */ });
+    }, 300);
+    return () => clearTimeout(t);
+  }, [doc, dirty]);
+
+  // Leaving with unsaved changes asks first.
+  useEffect(() => {
+    if (!dirty) return;
+    const on = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    addEventListener('beforeunload', on);
+    return () => removeEventListener('beforeunload', on);
+  }, [dirty]);
+
+  const update = useCallback((change: (d: Doc) => void) => {
+    setDoc(prev => { const next = structuredClone(prev); change(next); return next; });
+    setDirty(true); setNotice('');
+  }, []);
+
+  if (!draft) return <main class="content">{error ? <p class="field-error" role="alert">{error}</p> : <p class="empty">Loading…</p>}</main>;
+
+  const stored = draft.revision > 0;
+  const issues = validation?.issues ?? [];
+  const errors = issues.filter(i => i.severity === 'error').length;
+  const warnings = issues.filter(i => i.severity === 'warning');
+  const act = async (label: string, fn: () => Promise<void>) => {
+    setBusy(label); setError(''); setNotice('');
+    try { await fn(); } catch (e) {
+      if (e instanceof ApiError && e.code === 'CONFLICT') setError('Someone else changed this draft since you opened it. Copy what you need from the raw view, then reload to see their version.');
+      else if (e instanceof ApiError && e.code === 'INVALID_POLICY') { setError('The draft has errors and was not published. Nothing changed.'); if (e.details?.issues) setValidation({ valid: false, issues: e.details.issues }); } else if (e instanceof ApiError && e.code === 'TESTS_FAILED') setError(`Not published, and nothing changed: ${e.message}. Open the Test tab to see the saved test cases.`); else setError(message(e));
+    } finally { setBusy(''); }
+  };
+  const save = async (): Promise<Draft> => {
+    const d = await api.saveDraft(id, doc, draft.revision);
+    setDraft(d); setValidation(d.validation); setDirty(false); props.changed();
+    return d;
+  };
+  const publish = () => act('publish', async () => {
+    // What the analysis found is put in front of the publisher once more.
+    if (warnings.length > 0 && !confirm(`Publish with ${warnings.length === 1 ? 'this warning' : `these ${warnings.length} warnings`}?\n\n${warnings.slice(0, 5).map(w => `• ${w.message}`).join('\n')}${warnings.length > 5 ? `\n… and ${warnings.length - 5} more` : ''}`)) return;
+    const d = dirty || !stored ? await save() : draft;
+    const v = await api.publish(id, d.revision);
+    await load(); setHistory(h => h + 1); props.changed();
+    const envs = props.environments;
+    setNotice(envs.length > 1
+      ? `Published version ${v.version}. It is active in ${envs[0].name}; promote it from the History tab to reach ${envs[1].name}.`
+      : `Published version ${v.version}. Runtimes pick up bundle ${shortHash(v.bundle)} at their next poll.`);
+  });
+  const discard = () => act('discard', async () => {
+    if (!confirm(draft.basedOnVersion ? `Discard the draft of ${id}? Version ${draft.basedOnVersion} stays published.` : `Discard ${id}? It was never published, so the policy is removed.`)) return;
+    if (stored) await api.deleteDraft(id);
+    props.changed();
+    if (draft.basedOnVersion) await load(); else props.go('/');
+  });
+
+  const state = stored
+    ? `Draft, revision ${draft.revision}${draft.basedOnVersion ? `, based on version ${draft.basedOnVersion}` : ', never published'}`
+    : `Published version ${draft.basedOnVersion}, no draft`;
+
+  return (
+    <main class="content">
+      <header class="editor-head">
+        <div>
+          <h1>{id}</h1>
+          <p class="state">{state}{dirty ? ' · unsaved changes' : ''}{draft.updatedAt ? ` · saved ${when(draft.updatedAt)}` : ''}</p>
+        </div>
+        <div class="row">
+          {can('write') && <button type="button" onClick={() => act('save', async () => { await save(); setNotice('Draft saved.'); })} disabled={!dirty || !!busy}>{busy === 'save' ? 'Saving…' : 'Save draft'}</button>}
+          {can('publish') && <button type="button" class="primary" onClick={publish} disabled={!!busy || errors > 0 || (!stored && !dirty) || (dirty && !can('write'))}
+            title={errors > 0 ? 'Fix the errors first' : (!stored && !dirty ? 'There are no changes to publish' : (dirty && !can('write') ? 'Your role publishes what is saved. Undo your changes first.' : ''))}>{busy === 'publish' ? 'Publishing…' : (dirty && can('write') ? 'Save and publish' : 'Publish')}</button>}
+          {((stored && can('write')) || dirty) && <button type="button" class="quiet danger" onClick={stored && can('write') ? discard : () => load()} disabled={!!busy}>{stored && can('write') ? 'Discard draft' : 'Undo changes'}</button>}
+        </div>
+      </header>
+      {!can('write') && <p class="section-note" role="note">{can('publish') ? 'Your role publishes drafts and cannot change them. Changes you make here cannot be saved.' : 'You can read this policy. Your role does not let you change it; changes you make here cannot be saved.'}</p>}
+      <div aria-live="polite">
+        {notice && <p class="notice">{notice}</p>}
+        {error && <p class="field-error" role="alert">{error}</p>}
+      </div>
+      <p class={errors ? 'validity bad' : 'validity good'} role="status">
+        {validation === null ? 'Checking…' : errors ? `${errors} ${errors === 1 ? 'error' : 'errors'} to fix before publishing` : (warnings.length ? `Valid, with ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'} to review before publishing` : 'Valid')}
+      </p>
+      <div class="tabs" role="tablist" aria-label="Policy views">
+        {TABS.map(t => (
+          <button key={t.id} type="button" role="tab" id={`tab-${t.id}`} aria-selected={tab === t.id} aria-controls="tabpanel" class={tab === t.id ? 'tab selected' : 'tab'} onClick={() => setTab(t.id)}>{t.label}</button>
+        ))}
+      </div>
+      <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+        {tab === 'form' && (
+          <>
+            {errors === 0 && warnings.length > 0 && (
+              <section class="card review">
+                <h3>To review before publishing</h3>
+                <p class="section-note">The policy is valid. These findings point at rules that may not do what was meant; each is also shown at the rule it is about.</p>
+                <IssueList issues={warnings} />
+              </section>
+            )}
+            {issues.filter(i => !/^\/(inputSchema|outcomeType|body|default|onIndeterminate)(\/|$)/.test(i.path)).length > 0 && (
+              <section class="card"><h3>To fix</h3><IssueList issues={issues.filter(i => !/^\/(inputSchema|outcomeType|body|default|onIndeterminate)(\/|$)/.test(i.path))} /></section>
+            )}
+            <PolicyForm doc={doc} update={update} issues={issues} />
+          </>
+        )}
+        {tab === 'raw' && (
+          <section class="card">
+            <h3>Policy document</h3>
+            <p class="section-note">The same document the form edits. Changes here show in the form and the other way round.</p>
+            <JsonField label="Document (JSON)" wide value={doc} rows={28}
+              onChange={v => { if (typeof v === 'object' && v !== null && !Array.isArray(v)) { setDoc(v as Doc); setDirty(true); setNotice(''); } }} />
+            <IssueList issues={issues} />
+          </section>
+        )}
+        {tab === 'test' && <TestConsole id={id} doc={doc} />}
+        {tab === 'history' && <History id={id} refresh={history} environments={props.environments} draftRevision={stored ? draft.revision : undefined}
+          restored={v => { load().then(() => { props.changed(); setTab('form'); setNotice(`Version ${v} is now the draft. Publish it to go back to it; the saved test cases run first.`); }); }} />}
+      </div>
+    </main>
+  );
+}
+
+// ---- fleet (FR-2.12) -------------------------------------------------
+
+const runtimeState: Record<Runtime['status'], { label: string; chip: string; means: string }> = {
+  healthy: { label: 'Up to date', chip: 'chip good', means: 'asked lately and runs the current bundle' },
+  behind: { label: 'Behind', chip: 'chip draft', means: 'runs another bundle than the current one' },
+  failing: { label: 'Sync failing', chip: 'chip invalid', means: 'its last attempt to get the bundle failed' },
+  silent: { label: 'Not responding', chip: 'chip invalid', means: 'has not asked for a bundle for three of its poll intervals' },
+};
+
+function ago(iso: string, now: number): string {
+  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (s < 5) return 'just now';
+  if (s < 90) return `${s} seconds ago`;
+  if (s < 5400) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} hours ago`;
+  return when(iso);
+}
+
+function Fleet() {
+  const [list, setList] = useState<Runtime[] | null>(null);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    let live = true;
+    const load = () => api.listRuntimes().then(l => { if (live) { setList(l); setNow(Date.now()); setError(''); } }).catch(e => { if (live) setError(message(e)); });
+    load();
+    const t = setInterval(load, 5000);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  const count = (s: Runtime['status']) => (list ?? []).filter(r => r.status === s).length;
+  const attention = (list ?? []).filter(r => r.status !== 'healthy').length;
+  return (
+    <main class="content wide">
+      <h1>Runtimes</h1>
+      <p class="section-note">The decision runtimes that asked this Studio for a bundle in the last day, as of their last request. The list refreshes every few seconds.</p>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {!list && !error && <p role="status">Loading…</p>}
+      {list && list.length === 0 && (
+        <section class="card">
+          <p>No runtime has asked for a bundle yet.</p>
+          <p class="section-note">A runtime appears here once it polls this Studio's bundle endpoint. Runtimes that only read a bundle file, or have reporting switched off, are not listed.</p>
+        </section>
+      )}
+      {list && list.length > 0 && (
+        <section class="card">
+          <p role="status">
+            <strong>{list.length} {list.length === 1 ? 'runtime' : 'runtimes'}.</strong>{' '}
+            {attention === 0 ? 'All are up to date.' : (['behind', 'failing', 'silent'] as const).filter(s => count(s) > 0).map(s => `${count(s)} ${runtimeState[s].label.toLowerCase()}`).join(', ') + '.'}
+          </p>
+          <div class="scroll-x">
+            <table class="fleet">
+              <thead><tr><th scope="col">Instance</th><th scope="col">Environment</th><th scope="col">State</th><th scope="col">Bundle</th><th scope="col">Last request</th><th scope="col">Notification</th></tr></thead>
+              <tbody>
+                {list.map(r => (
+                  <tr key={r.id}>
+                    <th scope="row"><code>{r.id}</code>{r.startedAt && <span class="sub">started {when(r.startedAt)}</span>}</th>
+                    <td>{r.environment}</td>
+                    <td>
+                      <span class={runtimeState[r.status].chip} title={`This runtime ${runtimeState[r.status].means}.`}>{runtimeState[r.status].label}</span>
+                      {r.lastError && <span class="sub field-error">{r.lastError}</span>}
+                    </td>
+                    <td>
+                      {r.bundle ? <code title={r.bundle}>{shortHash(r.bundle)}</code> : 'none'}
+                      {r.expectedBundle && r.bundle !== r.expectedBundle && <span class="sub">current is <code title={r.expectedBundle}>{shortHash(r.expectedBundle)}</code></span>}
+                      {!r.expectedBundle && <span class="sub">nothing is deployed to {r.environment}</span>}
+                    </td>
+                    <td>{ago(r.lastSeen, now)}{r.pollSeconds ? <span class="sub">asks every {r.pollSeconds < 120 ? `${r.pollSeconds} s` : `${Math.round(r.pollSeconds / 60)} min`}</span> : null}</td>
+                    <td>{r.push === 'connected' ? 'Listening' : r.push === 'disconnected' ? 'Stream down, polling' : 'Polling only'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </main>
+  );
+}
+
+// ---- shell -----------------------------------------------------------
+
+function App() {
+  const [path, go] = useRoute();
+  const [auth, setAuth] = useState<AuthInfo | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
+  const [ended, setEnded] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [attempts, setAttempts] = useState(0);
+  const [refresh, setRefresh] = useState(0);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
+  useEffect(() => {
+    setUnauthenticatedHandler(() => { setEnded(hasToken()); clearToken(); setSession(null); setSignedOut(true); });
+    (async () => {
+      let info: AuthInfo = { mode: 'token' };
+      try { info = await api.getAuth(); } catch (e) { setProblem(message(e)); }
+      if (info.mode === 'oidc' && returning()) {
+        try { setToken((await finishSignIn()).token ?? ''); } catch (e) { clearToken(); setProblem(message(e)); }
+      }
+      if (info.mode === 'oidc' && !hasToken()) setSignedOut(true);
+      setAuth(info);
+    })();
+  }, []);
+  // Who is signed in and what they may do, read again after every sign-in.
+  useEffect(() => {
+    if (!auth || signedOut) return;
+    let live = true;
+    api.getSession().then(s => { if (live) { setPermissions(s.permissions); setSession(s); setProblem(''); if (s.permissions.includes('read')) api.listEnvironments().then(l => { if (live) setEnvironments(l); }).catch(() => { /* the history then shows one environment */ }); } }).catch(e => { if (live && !(e instanceof ApiError && e.status === 401)) setProblem(message(e)); });
+    return () => { live = false; };
+  }, [auth, signedOut, attempts]);
+
+  if (!auth) return <main class="signin"><p role="status">Loading…</p></main>;
+  if (signedOut) {
+    return auth.mode === 'oidc'
+      ? <ProviderSignIn auth={auth} problem={problem} ended={ended} />
+      : <SignIn failed={attempts > 0} onDone={() => { setAttempts(a => a + 1); setSignedOut(false); setRefresh(r => r + 1); }} />;
+  }
+  if (!session) return <main class="signin"><p role={problem ? 'alert' : 'status'}>{problem || 'Loading…'}</p></main>;
+
+  const match = /^\/policies\/([a-z0-9-]+)$/.exec(path);
+  const selected = match?.[1];
+  const changed = () => setRefresh(r => r + 1);
+  const signOut = () => { clearToken(); setPermissions([]); setSession(null); setAttempts(0); setEnded(false); setProblem(''); setSignedOut(true); };
+  return (
+    <div class="shell">
+      <header class="topbar">
+        <a href="/" class="brand" onClick={e => { e.preventDefault(); go('/'); }}>Policy Manager <span>Studio</span></a>
+        <div class="row">
+          {can('read') && <a href="/fleet" class={path === '/fleet' ? 'toplink current' : 'toplink'} aria-current={path === '/fleet' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/fleet'); }}>Runtimes</a>}
+          {auth.mode === 'oidc' && <span class="who">{session.actor} · {session.roles.length ? session.roles.join(', ') : 'no role'}</span>}
+          {auth.mode !== 'none' && <button type="button" class="quiet" onClick={signOut}>Sign out</button>}
+        </div>
+      </header>
+      {!can('read') ? (
+        <main class="content welcome">
+          <h1>No access yet</h1>
+          <p>You are signed in as {session.actor}, but your account has no Studio role. Ask whoever manages access for one of these: viewer, author, reviewer, publisher, admin. Then sign out and in again.</p>
+        </main>
+      ) : path === '/fleet' ? <Fleet /> : (
+        <div class="layout">
+          <PolicyList go={go} selected={selected} refresh={refresh} />
+          {path === '/new' && can('write') ? <NewPolicy go={go} created={changed} />
+            : selected ? <Editor key={`${selected}:${attempts}`} id={selected} go={go} changed={changed} environments={environments} />
+            : (
+              <main class="content welcome">
+                <h1>Policies</h1>
+                <p>Choose a policy on the left{can('write') ? ', or create one' : ''}. A policy is edited as a draft, tested here, and published as an immutable version that the decision runtime picks up at its next poll.</p>
+                {can('write') && <button type="button" class="primary" onClick={() => go('/new')}>New policy</button>}
+              </main>
+            )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+render(<App />, document.getElementById('app')!);

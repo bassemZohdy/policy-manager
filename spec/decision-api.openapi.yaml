@@ -1,0 +1,408 @@
+openapi: 3.1.0
+info:
+  title: Policy Manager decision API (Verdict)
+  version: 1.0.0
+  summary: The reference decision interface and the operations interface of Verdict.
+  description: |
+    HTTP and JSON is the reference decision interface (ADR-016, FR-8.2). The
+    request, the output contract and the error model are transport-neutral:
+    every other interface (gRPC in Phase 1) carries the same shapes and maps
+    the same error codes, as listed in `error-model.yaml`.
+
+    A returned decision is always a success. `NOT_APPLICABLE` and
+    `INDETERMINATE` are decisions and answer with 200. Errors are only for
+    requests that cannot be answered, and an error never reads as an allow.
+
+    Decision endpoints and operations endpoints are served by two separate
+    listeners, each with its own switch (FR-8.7). The `servers` entry of each
+    path says which listener serves it.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://127.0.0.1:8080
+    description: Decision listener (verdict.interfaces.http.listen)
+tags:
+  - name: decision
+    description: Decision interface
+  - name: operations
+    description: Operations interface, on its own listener
+paths:
+  /v1/decide:
+    post:
+      tags: [decision]
+      operationId: decide
+      summary: Evaluate one policy against one input
+      description: |
+        Looks the policy up in the loaded bundle, validates the input against
+        its `inputSchema` and evaluates it in memory. Invalid input yields an
+        `INDETERMINATE` evaluation mapped by the policy's `onIndeterminate`,
+        never a silent allow (FR-4.2).
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: 'decide-request.schema.json'
+            examples:
+              guardrail:
+                summary: Ask the active version
+                value:
+                  policy: agent-tool-guardrail
+                  input: { agent: support-bot, tool: send_email, recipientDomain: external.com }
+              pinned:
+                summary: Ask a specific version
+                value:
+                  policy: records-access
+                  version: 7
+                  input: { action: read, user: ada, resource: { owner: ada } }
+      responses:
+        '200':
+          description: A decision, of any status.
+          content:
+            application/json:
+              schema:
+                $ref: 'output.schema.json'
+              examples:
+                ruleFired:
+                  summary: A rule fired
+                  value:
+                    status: FIRED
+                    outcome: DENY
+                    reason: External email is not allowed
+                    obligations: [{ type: log }]
+                    trace:
+                      policy: agent-tool-guardrail
+                      version: 7
+                      bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                      mode: enforce
+                      defaultApplied: false
+                      onIndeterminateApplied: false
+                      evaluated:
+                        - { rule: block-external-email, status: FIRED }
+                defaultDeny:
+                  summary: No rule fired and the default denied
+                  value:
+                    status: FIRED
+                    outcome: DENY
+                    reason: No rule allows this access
+                    obligations: []
+                    trace:
+                      policy: records-access
+                      version: 7
+                      bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                      mode: enforce
+                      defaultApplied: true
+                      onIndeterminateApplied: false
+                      evaluated:
+                        - { rule: owner-can-read, status: NOT_APPLICABLE }
+                        - { rule: auditor-can-read, status: NOT_APPLICABLE }
+                notApplicable:
+                  summary: No rule fired and the default is none
+                  value:
+                    status: NOT_APPLICABLE
+                    obligations: []
+                    trace:
+                      policy: maintenance-window
+                      version: 2
+                      bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                      mode: enforce
+                      defaultApplied: false
+                      onIndeterminateApplied: false
+                      evaluated:
+                        - { rule: night-freeze, status: NOT_APPLICABLE }
+                invalidInputFailClosed:
+                  summary: Invalid input, mapped by fail-closed
+                  value:
+                    status: FIRED
+                    outcome: DENY
+                    reason: Input does not match the input schema
+                    obligations: []
+                    trace:
+                      policy: records-access
+                      version: 7
+                      bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                      mode: enforce
+                      defaultApplied: false
+                      onIndeterminateApplied: true
+                      indeterminate: { cause: INVALID_INPUT, message: "missing property 'action'" }
+                      evaluated: []
+                indeterminate:
+                  summary: An expression error with onIndeterminate error
+                  value:
+                    status: INDETERMINATE
+                    reason: A rule could not be evaluated
+                    obligations: []
+                    trace:
+                      policy: transfer-fee
+                      version: 4
+                      bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                      mode: enforce
+                      defaultApplied: false
+                      onIndeterminateApplied: false
+                      indeterminate: { cause: EXPRESSION_ERROR, rule: large-transfer, message: no such key }
+                      evaluated:
+                        - { rule: premium-is-free, status: NOT_APPLICABLE }
+                        - { rule: large-transfer, status: INDETERMINATE, error: no such key }
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: |
+            Unknown policy (`POLICY_NOT_FOUND`), unknown version
+            (`VERSION_NOT_FOUND`), or the decide endpoint is switched off on
+            this listener (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+              examples:
+                unknownPolicy:
+                  value: { error: { code: POLICY_NOT_FOUND, message: "policy 'agent-tool-guardrial' is not in the loaded bundle" } }
+                unknownVersion:
+                  value: { error: { code: VERSION_NOT_FOUND, message: "policy 'records-access' has no version 3 in the loaded bundle" } }
+                endpointDisabled:
+                  value: { error: { code: ENDPOINT_DISABLED, message: "the decide endpoint is disabled on this interface" } }
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          description: No bundle is loaded yet (`NO_BUNDLE`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+              examples:
+                noBundle:
+                  value: { error: { code: NO_BUNDLE, message: "no bundle is loaded" } }
+        '504':
+          $ref: '#/components/responses/Timeout'
+  /v1/decide/batch:
+    post:
+      tags: [decision]
+      operationId: decideBatch
+      summary: Evaluate several requests in one call
+      description: |
+        Answers every entry of `requests` exactly as `POST /v1/decide` would,
+        in the same order, against one bundle: the bundle active when the
+        batch arrives (FR-4.6, NFR-5). An entry that cannot be answered gets
+        an `error` in its own result and does not affect the others.
+
+        The call itself fails only for what concerns the whole call: a body
+        that is not the envelope below, more entries than the runtime allows
+        (`MALFORMED_REQUEST`), a body over the size limit, or missing
+        authentication. Without a bundle the call still answers, and every
+        well-formed entry gets `NO_BUNDLE`. The endpoint is off by default
+        (`verdict.interfaces.http.endpoints.batch`).
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: 'decide-batch-request.schema.json'
+            examples:
+              two:
+                summary: Two requests, the second for a policy that is not loaded
+                value:
+                  requests:
+                    - policy: agent-tool-guardrail
+                      input: { tool: send_email, recipientDomain: external.com }
+                    - policy: no-such-policy
+                      input: {}
+      responses:
+        '200':
+          description: One result per request, in order.
+          content:
+            application/json:
+              schema:
+                $ref: 'decide-batch-response.schema.json'
+              examples:
+                two:
+                  value:
+                    results:
+                      - output:
+                          status: FIRED
+                          outcome: DENY
+                          reason: External email is not allowed
+                          obligations: [{ type: log }]
+                          trace:
+                            policy: agent-tool-guardrail
+                            version: 7
+                            bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                            mode: enforce
+                            defaultApplied: false
+                            onIndeterminateApplied: false
+                            evaluated:
+                              - { rule: block-external-email, status: FIRED }
+                      - error: { code: POLICY_NOT_FOUND, message: "policy 'no-such-policy' is not in the loaded bundle" }
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: The batch endpoint is switched off on this listener (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '504':
+          description: The batch did not finish within the request timeout (`TIMEOUT`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+  /healthz:
+    servers:
+      - url: http://127.0.0.1:9090
+        description: Operations listener (verdict.interfaces.management.listen)
+    get:
+      tags: [operations]
+      operationId: health
+      summary: Liveness
+      description: Answers 200 while the process runs. It does not depend on a bundle or on Studio.
+      security: []
+      responses:
+        '200':
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              examples:
+                ok:
+                  value: { status: ok }
+  /readyz:
+    servers:
+      - url: http://127.0.0.1:9090
+        description: Operations listener (verdict.interfaces.management.listen)
+    get:
+      tags: [operations]
+      operationId: ready
+      summary: Readiness
+      description: Ready only after the first bundle is loaded (FR-4.5). A failed sync after that keeps the last-known-good bundle and stays ready.
+      security: []
+      responses:
+        '200':
+          description: A bundle is loaded and decisions are served.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+              examples:
+                ready:
+                  value:
+                    status: ready
+                    bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
+                    policies: 3
+        '503':
+          description: No bundle is loaded yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Readiness'
+              examples:
+                notReady:
+                  value: { status: not-ready, reason: no bundle loaded, lastSyncError: "connection refused" }
+  /metrics:
+    servers:
+      - url: http://127.0.0.1:9090
+        description: Operations listener (verdict.interfaces.management.listen)
+    get:
+      tags: [operations]
+      operationId: metrics
+      summary: Metrics in the Prometheus text exposition format
+      description: |
+        Latency histograms, decision counts by policy, status and interface,
+        the active bundle and bundle load errors (NFR-9, FR-8.9).
+      security: []
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: |
+        Static API key (`auth.mode: apiKey`), sent as `Authorization: Bearer <key>`.
+        With `auth.mode: none` no credentials are needed. gRPC sends the same
+        value as the `authorization` metadata entry.
+  responses:
+    MalformedRequest:
+      description: The request is not valid JSON or does not match the request schema (`MALFORMED_REQUEST`).
+      content:
+        application/json:
+          schema:
+            $ref: 'error.schema.json'
+          examples:
+            missingInput:
+              value: { error: { code: MALFORMED_REQUEST, message: "missing property 'input'" } }
+    Unauthenticated:
+      description: Missing or wrong credentials (`UNAUTHENTICATED`).
+      content:
+        application/json:
+          schema:
+            $ref: 'error.schema.json'
+          examples:
+            badKey:
+              value: { error: { code: UNAUTHENTICATED, message: "missing or invalid credentials" } }
+    RequestTooLarge:
+      description: The request body is over `maxRequestBytes` (`REQUEST_TOO_LARGE`).
+      content:
+        application/json:
+          schema:
+            $ref: 'error.schema.json'
+          examples:
+            tooLarge:
+              value: { error: { code: REQUEST_TOO_LARGE, message: "request body is larger than 1048576 bytes" } }
+    Timeout:
+      description: The request did not finish within `requestTimeout` (`TIMEOUT`).
+      content:
+        application/json:
+          schema:
+            $ref: 'error.schema.json'
+          examples:
+            timeout:
+              value: { error: { code: TIMEOUT, message: "request timed out" } }
+    Internal:
+      description: Unexpected failure (`INTERNAL`).
+      content:
+        application/json:
+          schema:
+            $ref: 'error.schema.json'
+          examples:
+            internal:
+              value: { error: { code: INTERNAL, message: "internal error" } }
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { const: ok }
+    Readiness:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { enum: [ready, not-ready] }
+        bundle: { type: string, description: Hash of the active bundle. }
+        policies: { type: integer, description: Number of policies in the active bundle. }
+        reason: { type: string }
+        lastSyncError: { type: string, description: The most recent bundle sync failure, if the last attempt failed. }

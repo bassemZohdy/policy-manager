@@ -1,0 +1,10 @@
+# Example Verdict configuration without a bundle endpoint (FR-3.5): Verdict
+# serves the bundle in a local file and never contacts Studio. Deliver a new
+# bundle by replacing the file and restarting Verdict.
+verdict:
+  sync:
+    bundleFile: /var/lib/policy-manager/bundle.tar.gz
+  interfaces:
+    http:
+      enabled: true
+      listen: "127.0.0.1:8080"
