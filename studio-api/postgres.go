@@ -133,6 +133,15 @@ var migrations = []string{
 	);
 	CREATE INDEX pm_decisions_time ON pm_decisions (time DESC, id DESC);
 	CREATE INDEX pm_decisions_policy ON pm_decisions (policy_id, time DESC, id DESC);`,
+	// Gradual rollout and rollback (ADR-027). A rollback can take a policy
+	// out of an environment again: a deployment that says so. The rollout
+	// in progress of an environment is one row, replaced and removed.
+	`ALTER TABLE pm_deployments ADD COLUMN removed boolean NOT NULL DEFAULT false;
+	CREATE INDEX pm_bundles_hash ON pm_bundles (environment, hash);
+	CREATE TABLE pm_rollouts (
+		environment text PRIMARY KEY,
+		document    text NOT NULL
+	);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -578,13 +587,72 @@ func (t *pgTx) BundleHash(environment string) (string, error) {
 }
 
 func (t *pgTx) AddDeployment(d Deployment) error {
-	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_deployments (environment, policy_id, version, at) VALUES ($1, $2, $3, $4)`, d.Environment, d.PolicyID, d.Version, d.At)
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_deployments (environment, policy_id, version, at, removed) VALUES ($1, $2, $3, $4, $5)`, d.Environment, d.PolicyID, d.Version, d.At, d.Removed)
+	return err
+}
+
+func (t *pgTx) LastDeployment(environment string) (*Deployment, error) {
+	d := Deployment{Environment: environment}
+	err := t.tx.QueryRowContext(t.ctx, `SELECT policy_id, version, at, removed FROM pm_deployments WHERE environment = $1 ORDER BY seq DESC LIMIT 1`, environment).Scan(&d.PolicyID, &d.Version, &d.At, &d.Removed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.At = d.At.UTC()
+	return &d, nil
+}
+
+func (t *pgTx) Bundle(environment, hash string) (*Bundle, error) {
+	b := Bundle{Environment: environment, Hash: hash}
+	err := t.tx.QueryRowContext(t.ctx, `SELECT content, created_at FROM pm_bundles WHERE environment = $1 AND hash = $2 ORDER BY seq DESC LIMIT 1`, environment, hash).Scan(&b.Raw, &b.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.CreatedAt = b.CreatedAt.UTC()
+	return &b, nil
+}
+
+func (t *pgTx) Rollout(environment string) (*Rollout, error) {
+	var doc string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT document FROM pm_rollouts WHERE environment = $1`, environment).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r Rollout
+	if err := json.Unmarshal([]byte(doc), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (t *pgTx) PutRollout(r Rollout) error {
+	doc, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO pm_rollouts (environment, document) VALUES ($1, $2)
+		ON CONFLICT (environment) DO UPDATE SET document = EXCLUDED.document`, r.Environment, string(doc))
+	return err
+}
+
+func (t *pgTx) DeleteRollout(environment string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_rollouts WHERE environment = $1`, environment)
 	return err
 }
 
 func (t *pgTx) Active(environment string) (map[string]int, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT ON (policy_id) policy_id, version FROM pm_deployments
-		WHERE environment = $1 ORDER BY policy_id, seq DESC`, environment)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT policy_id, version FROM (
+			SELECT DISTINCT ON (policy_id) policy_id, version, removed FROM pm_deployments
+			WHERE environment = $1 ORDER BY policy_id, seq DESC) latest
+		WHERE NOT removed`, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -603,12 +671,12 @@ func (t *pgTx) Active(environment string) (map[string]int, error) {
 
 func (t *pgTx) Deployed(environment, id string, version int) (bool, error) {
 	var found bool
-	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments WHERE environment = $1 AND policy_id = $2 AND version = $3)`, environment, id, version).Scan(&found)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments WHERE environment = $1 AND policy_id = $2 AND version = $3 AND NOT removed)`, environment, id, version).Scan(&found)
 	return found, err
 }
 
 func (t *pgTx) History(environment, id string) ([]int, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT version FROM pm_deployments
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT version, removed FROM pm_deployments
 		WHERE environment = $1 AND policy_id = $2 ORDER BY seq DESC`, environment, id)
 	if err != nil {
 		return nil, err
@@ -617,8 +685,12 @@ func (t *pgTx) History(environment, id string) ([]int, error) {
 	var out []int
 	for rows.Next() {
 		var v int
-		if err := rows.Scan(&v); err != nil {
+		var removed bool
+		if err := rows.Scan(&v, &removed); err != nil {
 			return nil, err
+		}
+		if removed {
+			break
 		}
 		out = append(out, v)
 	}

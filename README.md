@@ -299,7 +299,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-3.3 | Bundles are signed and Verdict verifies signatures. An unsigned or wrongly signed bundle is rejected and the active bundle stays ([ADR-018](docs/adr/018-bundle-signing.md)). | 2 |
 | FR-3.4 | Notification of new bundles over SSE (FR-8.13), with polling as fallback. | 2 |
 | FR-3.5 | Verdict can start from a local bundle file (Studio down at boot, air-gapped). | 2 |
-| FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle. | 3 |
+| FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle: a change first reaches a share of an environment's runtimes, the share is raised in one step, and a rollback gives every runtime the versions from before ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). | 3 |
 | FR-3.7 | Multi-region distribution through relays or mirrors. | 5 |
 
 ### 5.4 Decision runtime (Verdict)
@@ -508,6 +508,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D20 | Namespaces and their constraints | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a policy names a namespace in a field fixed at creation, namespaces and what they require are declared in a file and checked with every validation, and a role can be limited to one namespace as `role@namespace` ([ADR-024](docs/adr/024-namespaces-and-namespace-constraints.md)). |
 | D21 | Review and approval | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: where review is required, a publish or a promotion is a request that the approval of a second person carries out; the approver is neither the one who asked nor an author of the draft ([ADR-025](docs/adr/025-review-and-approval.md)). |
 | D22 | Decision store and explorer | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict ships decision records in batches to Studio, off the decision path and best effort; Studio keeps them in the Registry store for a retention and shows them with filters and the trace of each ([ADR-026](docs/adr/026-decision-store-and-explorer.md)). |
+| D23 | Gradual rollout and rollback | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: in environments listed in `studio.distribution.rollout.initialShare` a change first reaches a share of the runtimes, chosen by instance id; the share is raised in one step, and an environment is rolled back in one step to the versions from before, in a new bundle every runtime accepts ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). |
 
 Where each decision is recorded:
 
@@ -532,6 +533,7 @@ Where each decision is recorded:
 | D20 | ADR-024 |
 | D21 | ADR-025 |
 | D22 | ADR-026 |
+| D23 | ADR-027 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

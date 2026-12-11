@@ -18,7 +18,7 @@ permissions:
   - id: write
     description: Create a policy, save or discard its draft, replace its saved test cases, restore an earlier version as the draft
   - id: publish
-    description: Publish a draft as the next version, which makes it active in the first environment, and promote a version to a later environment
+    description: Publish a draft as the next version, which makes it active in the first environment, and promote a version to a later environment. Without a namespace limit, also raise the share of a rollout and roll an environment back
   - id: audit
     description: Read the audit log and the stored decisions, which hold request inputs, and replay those inputs against a version or a draft
   - id: review

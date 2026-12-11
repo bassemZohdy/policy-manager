@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -46,6 +47,11 @@ type (
 		Policies  int        `json:"policies"`
 		Bundle    string     `json:"bundle,omitempty"`
 		UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+		// InitialShare: a change to this environment first goes to this
+		// percent of its runtimes (ADR-027). Absent when it goes to all.
+		InitialShare int `json:"initialShare,omitempty"`
+		// Rollout is the rollout in progress, if any.
+		Rollout *RolloutView `json:"rollout,omitempty"`
 	}
 	// PromotionView is the result of a promotion.
 	PromotionView struct {
@@ -272,6 +278,7 @@ func (s *Service) promoteTx(ctx context.Context, tx Tx, id string, version int, 
 			return &PromotionView{ID: id, Version: version, Environment: environment, Bundle: b.Hash}, nil
 		}
 	}
+	before := maps.Clone(active)
 	active[id] = version
 	raw, hash, err := s.buildBundle(tx, environment, active, nil)
 	if err != nil {
@@ -280,6 +287,10 @@ func (s *Service) promoteTx(ctx context.Context, tx Tx, id string, version int, 
 	if dryRun {
 		return &PromotionView{ID: id, Version: version, Environment: environment}, nil
 	}
+	stable, err := tx.CurrentBundle(environment)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
 	if err := tx.AddDeployment(Deployment{Environment: environment, PolicyID: id, Version: version, At: now}); err != nil {
 		return nil, err
@@ -287,7 +298,14 @@ func (s *Service) promoteTx(ctx context.Context, tx Tx, id string, version int, 
 	if err := tx.PutBundle(Bundle{Environment: environment, Hash: hash, Raw: raw, CreatedAt: now}); err != nil {
 		return nil, err
 	}
+	share, err := s.stage(ctx, tx, environment, stable, before, hash)
+	if err != nil {
+		return nil, err
+	}
 	details := map[string]any{"version": version, "environment": environment, "bundle": hash, "mode": modeOf(v.Document)}
+	if share < 100 {
+		details["rolloutShare"] = share
+	}
 	if previous != 0 {
 		details["previousVersion"] = previous
 	}
@@ -334,6 +352,7 @@ func (s *Service) Initialize(ctx context.Context) error {
 // ListEnvironments returns the environments in promotion order.
 func (s *Service) ListEnvironments(ctx context.Context) ([]EnvironmentView, *Error) {
 	out := []EnvironmentView{}
+	rolling := false
 	err := s.Store.View(ctx, func(tx Tx) error {
 		for _, name := range s.environments() {
 			active, err := tx.Active(name)
@@ -349,12 +368,43 @@ func (s *Service) ListEnvironments(ctx context.Context) ([]EnvironmentView, *Err
 				at := b.CreatedAt
 				e.Bundle, e.UpdatedAt = b.Hash, &at
 			}
+			if share := s.RolloutShares[name]; share >= 1 && share <= 99 {
+				e.InitialShare = share
+			}
+			r, err := tx.Rollout(name)
+			if err != nil {
+				return err
+			}
+			if r != nil {
+				e.Rollout = &RolloutView{Share: r.Share, Bundle: e.Bundle, StableBundle: r.StableBundle, StartedAt: r.StartedAt, StartedBy: r.StartedBy}
+				rolling = true
+			}
 			out = append(out, e)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, internal(err)
+	}
+	if rolling {
+		// How the runtimes seen lately divide between the two bundles.
+		runtimes, err := s.Store.Runtimes(ctx)
+		if err != nil {
+			return nil, internal(err)
+		}
+		for i := range out {
+			if r := out[i].Rollout; r != nil {
+				for _, rt := range runtimes {
+					switch {
+					case rt.Environment != out[i].Name:
+					case inShare(rt.ID, r.Share):
+						r.RuntimesInShare++
+					default:
+						r.RuntimesOutside++
+					}
+				}
+			}
+		}
 	}
 	return out, nil
 }

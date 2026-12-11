@@ -39,7 +39,7 @@ func stores(t *testing.T) map[string]Store {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit", "pm_profiles", "pm_runtimes", "pm_reviews", "pm_decisions"} {
+		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit", "pm_profiles", "pm_runtimes", "pm_reviews", "pm_decisions", "pm_rollouts"} {
 			if _, err := pg.db.Exec("TRUNCATE " + table); err != nil {
 				t.Fatal(err)
 			}
@@ -529,7 +529,7 @@ func TestStoreContract(t *testing.T) {
 			if err := tx.AddVersion(Version{PolicyID: "q", Version: 1, Document: []byte(`{"id":"q"}`), PublishedAt: now, BundleHash: "sha256:x"}); err != nil {
 				return err
 			}
-			for _, d := range []Deployment{{"dev", "p", 1, now}, {"dev", "q", 1, now}, {"dev", "p", 2, now}, {"prod", "p", 1, now}} {
+			for _, d := range []Deployment{{Environment: "dev", PolicyID: "p", Version: 1, At: now}, {Environment: "dev", PolicyID: "q", Version: 1, At: now}, {Environment: "dev", PolicyID: "p", Version: 2, At: now}, {Environment: "prod", PolicyID: "p", Version: 1, At: now}} {
 				if err := tx.AddDeployment(d); err != nil {
 					return err
 				}

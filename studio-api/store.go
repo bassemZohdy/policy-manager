@@ -53,6 +53,23 @@ type Deployment struct {
 	PolicyID    string
 	Version     int
 	At          time.Time
+	// Removed: the policy stopped being active in the environment, which
+	// only a rollback does (ADR-027). Version is the one that was active.
+	Removed bool
+}
+
+// Rollout is the gradual rollout in progress in an environment
+// (FR-3.6, ADR-027): the current bundle goes to a share of the runtimes,
+// and the others keep the stable bundle from before the rollout.
+type Rollout struct {
+	Environment string `json:"environment"`
+	Share       int    `json:"share"` // percent of the runtimes that get the current bundle, 1 to 99
+	// StableBundle is the hash of the bundle the other runtimes keep, and
+	// StableActive the versions that were active when it was built.
+	StableBundle string         `json:"stableBundle"`
+	StableActive map[string]int `json:"stableActive"`
+	StartedAt    time.Time      `json:"startedAt"`
+	StartedBy    string         `json:"startedBy"`
 }
 
 // Review is a request to publish a draft or to promote a version that
@@ -175,14 +192,26 @@ type Tx interface {
 	BundleHash(environment string) (string, error)
 	AddDeployment(d Deployment) error
 	// Active returns the active version of every policy deployed in an
-	// environment.
+	// environment. A policy whose newest deployment removed it is left out.
 	Active(environment string) (map[string]int, error)
 	// Deployed reports whether this version was ever active in the
 	// environment.
 	Deployed(environment, id string, version int) (bool, error)
 	// History returns the versions of a policy that were made active in
-	// the environment, newest first; the first one is the active version.
+	// the environment since it was last removed from it, newest first; the
+	// first one is the active version.
 	History(environment, id string) ([]int, error)
+	// LastDeployment is the newest deployment of an environment, nil when
+	// there is none.
+	LastDeployment(environment string) (*Deployment, error)
+	// Bundle is a bundle that was built for the environment, by its hash;
+	// nil when there is none.
+	Bundle(environment, hash string) (*Bundle, error)
+	// The rollout in progress in an environment (ADR-027); nil when there
+	// is none.
+	Rollout(environment string) (*Rollout, error)
+	PutRollout(r Rollout) error
+	DeleteRollout(environment string) error
 	// AnyDeployment reports whether the Registry holds any deployment.
 	AnyDeployment() (bool, error)
 	// Reviews (ADR-025). AddReview assigns and returns the id.
@@ -351,6 +380,8 @@ type memData struct {
 	drafts   map[string]Draft
 	versions map[string][]Version // ascending
 	bundles  map[string]*Bundle   // by environment
+	built    map[string]*Bundle   // every bundle, by environment and hash
+	rollouts map[string]Rollout   // by environment
 	deployed []Deployment         // ascending
 	profiles map[string]json.RawMessage
 	tests    map[string]json.RawMessage
@@ -360,7 +391,7 @@ type memData struct {
 
 // NewMemoryStore returns an empty in-memory Registry.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, profiles: map[string]json.RawMessage{}}}
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, built: map[string]*Bundle{}, rollouts: map[string]Rollout{}, profiles: map[string]json.RawMessage{}}}
 }
 
 func (d memData) clone() memData {
@@ -368,6 +399,13 @@ func (d memData) clone() memData {
 		bundles: make(map[string]*Bundle, len(d.bundles)), profiles: make(map[string]json.RawMessage, len(d.profiles))}
 	for k, v := range d.bundles {
 		c.bundles[k] = v
+	}
+	c.built, c.rollouts = make(map[string]*Bundle, len(d.built)), make(map[string]Rollout, len(d.rollouts))
+	for k, v := range d.built {
+		c.built[k] = v
+	}
+	for k, v := range d.rollouts {
+		c.rollouts[k] = v
 	}
 	for k, v := range d.profiles {
 		c.profiles[k] = v
@@ -501,7 +539,44 @@ func (t *memTx) PutBundle(b Bundle) error {
 		return errReadOnly
 	}
 	t.d.bundles[b.Environment] = &b
+	t.d.built[b.Environment+"\x00"+b.Hash] = &b
 	return nil
+}
+
+func (t *memTx) Bundle(environment, hash string) (*Bundle, error) {
+	return t.d.built[environment+"\x00"+hash], nil
+}
+
+func (t *memTx) Rollout(environment string) (*Rollout, error) {
+	if r, ok := t.d.rollouts[environment]; ok {
+		return &r, nil
+	}
+	return nil, nil
+}
+
+func (t *memTx) PutRollout(r Rollout) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.rollouts[r.Environment] = r
+	return nil
+}
+
+func (t *memTx) DeleteRollout(environment string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.rollouts, environment)
+	return nil
+}
+
+func (t *memTx) LastDeployment(environment string) (*Deployment, error) {
+	for i := len(t.d.deployed) - 1; i >= 0; i-- {
+		if d := t.d.deployed[i]; d.Environment == environment {
+			return &d, nil
+		}
+	}
+	return nil, nil
 }
 
 func (t *memTx) Tests(id string) (json.RawMessage, error) { return t.d.tests[id], nil }
@@ -556,7 +631,12 @@ func (t *memTx) AddDeployment(d Deployment) error {
 func (t *memTx) Active(environment string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, d := range t.d.deployed {
-		if d.Environment == environment {
+		if d.Environment != environment {
+			continue
+		}
+		if d.Removed {
+			delete(out, d.PolicyID)
+		} else {
 			out[d.PolicyID] = d.Version
 		}
 	}
@@ -565,7 +645,7 @@ func (t *memTx) Active(environment string) (map[string]int, error) {
 
 func (t *memTx) Deployed(environment, id string, version int) (bool, error) {
 	for _, d := range t.d.deployed {
-		if d.Environment == environment && d.PolicyID == id && d.Version == version {
+		if d.Environment == environment && d.PolicyID == id && d.Version == version && !d.Removed {
 			return true, nil
 		}
 	}
@@ -576,6 +656,9 @@ func (t *memTx) History(environment, id string) ([]int, error) {
 	var out []int
 	for i := len(t.d.deployed) - 1; i >= 0; i-- {
 		if d := t.d.deployed[i]; d.Environment == environment && d.PolicyID == id {
+			if d.Removed {
+				break
+			}
 			out = append(out, d.Version)
 		}
 	}

@@ -781,6 +781,19 @@
                   }
                 }
               }
+            },
+            "rollout": {
+              "description": "Gradual rollout of bundles (FR-3.6, ADR-027).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "initialShare": {
+                  "description": "The environments that take a change in steps, as environment=percent entries separated by commas, for example prod=10. A publish or a promotion into such an environment first reaches that percent of its runtimes; the others keep the bundle from before until the share is raised to 100 in the UI or with POST /v1/environments/{environment}/rollout, or the environment is rolled back. Which runtimes go first follows from their instance id (verdict.sync.report.instanceId), and a runtime that does not report one waits for the rollout to end. An environment that is not listed gives every change to all its runtimes at once.",
+                  "type": "string",
+                  "pattern": "^\\s*([a-z0-9][a-z0-9-]*\\s*=\\s*[0-9]{1,3}\\s*(,\\s*[a-z0-9][a-z0-9-]*\\s*=\\s*[0-9]{1,3}\\s*)*)?$",
+                  "default": ""
+                }
+              }
             }
           }
         },

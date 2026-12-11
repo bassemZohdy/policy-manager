@@ -578,7 +578,11 @@ function History({ id, refresh, draftRevision, restored, reviewed, environments 
     const effect = shadow ? ' It is in shadow mode: it will be evaluated and logged there, and the version that answers callers stays.' : (now ? ` It replaces version ${now} there.` : '');
     if (!confirm(`Make version ${v} of ${id} active in ${to}?${effect} Runtimes of ${to} pick it up at their next poll.`)) return;
     setError(''); setNotice('');
-    api.promote(id, v, to).then(r => { setNotice(isReview(r) ? `Review ${r.id} asks to promote version ${v} to ${to}. It happens when a second person approves it.` : `Version ${v} is active in ${to}.`); setPromoted(n => n + 1); }).catch(e => setError(message(e)));
+    api.promote(id, v, to).then(async r => {
+      setPromoted(n => n + 1);
+      if (isReview(r)) { setNotice(`Review ${r.id} asks to promote version ${v} to ${to}. It happens when a second person approves it.`); return; }
+      setNotice(`Version ${v} is active in ${to}.${await staged(to)}`);
+    }).catch(e => setError(message(e)));
   };
   const inMode = (m: unknown) => (m === 'shadow' || m === 'advisory' ? ` in ${m} mode` : '');
   // Where a shadow version is active, the version that still answers.
@@ -590,8 +594,8 @@ function History({ id, refresh, draftRevision, restored, reviewed, environments 
       case 'policy.create': return 'Created the policy';
       case 'draft.save': return `Saved draft revision ${d.revision}`;
       case 'draft.discard': return `Discarded draft revision ${d.revision}`;
-      case 'policy.publish': return `Published version ${d.version}${inMode(d.mode)}`;
-      case 'policy.promote': return `Made version ${d.version} active in ${d.environment}${inMode(d.mode)}`;
+      case 'policy.publish': return `Published version ${d.version}${inMode(d.mode)}${d.rolloutShare ? `, for ${d.rolloutShare} percent of the runtimes at first` : ''}`;
+      case 'policy.promote': return `Made version ${d.version} active in ${d.environment}${inMode(d.mode)}${d.rolloutShare ? `, for ${d.rolloutShare} percent of its runtimes at first` : ''}`;
       case 'policy.rollback': return `Restored version ${d.fromVersion} as the draft`;
       case 'review.request': return `Asked for review ${d.review}: ${d.kind === 'promote' ? `promote version ${d.version} to ${d.environment}` : `publish draft revision ${d.revision}`}`;
       case 'review.approve': return `Approved review ${d.review}, asked for by ${d.requestedBy}`;
@@ -757,9 +761,10 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
     }
     await load(); setHistory(h => h + 1); props.changed();
     const envs = props.environments;
+    const steps = await staged(envs[0]?.name ?? '');
     setNotice(envs.length > 1
-      ? `Published version ${v.version}. It is active in ${envs[0].name}; promote it from the History tab to reach ${envs[1].name}.`
-      : `Published version ${v.version}. Runtimes pick up bundle ${shortHash(v.bundle)} at their next poll.`);
+      ? `Published version ${v.version}. It is active in ${envs[0].name}; promote it from the History tab to reach ${envs[1].name}.${steps}`
+      : steps ? `Published version ${v.version}.${steps}` : `Published version ${v.version}. Runtimes pick up bundle ${shortHash(v.bundle)} at their next poll.`);
   });
   const discard = () => act('discard', async () => {
     if (!confirm(draft.basedOnVersion ? `Discard the draft of ${id}? Version ${draft.basedOnVersion} stays published.` : `Discard ${id}? It was never published, so the policy is removed.`)) return;
@@ -1035,17 +1040,99 @@ function Decisions({ go }: { go: (to: string) => void }) {
   );
 }
 
+// staged says, after a change reached an environment, whether it is being
+// rolled out in steps there.
+async function staged(environment: string): Promise<string> {
+  try {
+    const r = (await api.listEnvironments()).find(e => e.name === environment)?.rollout;
+    return r ? ` It is being rolled out: ${r.share} percent of the runtimes of ${environment} get it, the others keep what they have. Raise the share or roll back on the Runtimes page.` : '';
+  } catch { return ''; }
+}
+
+// Rollouts: the environments that take changes in steps, with the one
+// step that raises the share and the one that takes the change back.
+function Rollouts(props: { environments: Environment[]; changed: () => void }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const may = canEverywhere('publish');
+  const act = (key: string, question: string, run: () => Promise<Environment>, done: (e: Environment) => string) => {
+    if (!confirm(question)) return;
+    setBusy(key); setError(''); setNotice('');
+    run().then(e => { setNotice(done(e)); props.changed(); }).catch(e => setError(message(e))).finally(() => setBusy(''));
+  };
+  const next = (share: number) => [25, 50, 75].find(n => n > share);
+  const shown = props.environments.filter(e => e.bundle && (e.rollout || e.initialShare));
+  const others = props.environments.filter(e => e.bundle && !e.rollout && !e.initialShare);
+  if (shown.length === 0 && (!may || others.length === 0)) return null;
+  const rollBack = (e: Environment) => act(`back:${e.name}`,
+    e.rollout
+      ? `Roll ${e.name} back? The versions from before this rollout become active again and every runtime of ${e.name} gets them, the ${e.rollout.share} percent that have the change included.`
+      : `Roll ${e.name} back? The newest change to ${e.name} is undone: the policy it touched goes back to the version it had before, for every runtime of ${e.name}.`,
+    () => api.rollBackEnvironment(e.name),
+    r => `${e.name} is rolled back. Every runtime gets bundle ${shortHash(r.bundle ?? '')}.`);
+  return (
+    <section class="card" aria-labelledby="rollouts-title">
+      <h2 id="rollouts-title">Rollout</h2>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {notice && <p class="notice" role="status">{notice}</p>}
+      {shown.map(e => {
+        const r = e.rollout;
+        const step = r ? next(r.share) : undefined;
+        return (
+          <div class="rollout" key={e.name}>
+            <h3>{e.name}</h3>
+            {r ? (
+              <>
+                <p>
+                  <strong>{r.share} percent</strong> of the runtimes get bundle <code title={r.bundle}>{shortHash(r.bundle)}</code>; the others keep <code title={r.stableBundle}>{shortHash(r.stableBundle)}</code>.
+                  <span class="sub">Started {when(r.startedAt)} by {r.startedBy}. Of the runtimes seen lately, {r.runtimesInShare} {r.runtimesInShare === 1 ? 'is' : 'are'} in the share and {r.runtimesOutside} {r.runtimesOutside === 1 ? 'is' : 'are'} not.</span>
+                </p>
+                <div class="share-bar" role="img" aria-label={`${r.share} percent of the runtimes get the new bundle`}><span style={{ width: `${r.share}%` }} /></div>
+                {may && (
+                  <div class="actions">
+                    {step && <button type="button" disabled={busy !== ''} onClick={() => act(`raise:${e.name}`, `Give the new bundle to ${step} percent of the runtimes of ${e.name}? The share cannot be lowered again, only rolled back.`, () => api.raiseRollout(e.name, step), () => `${step} percent of the runtimes of ${e.name} now get the new bundle.`)}>Raise to {step} percent</button>}
+                    <button type="button" class="primary" disabled={busy !== ''} onClick={() => act(`all:${e.name}`, `Give the new bundle to every runtime of ${e.name}? This ends the rollout.`, () => api.raiseRollout(e.name, 100), () => `The rollout in ${e.name} is complete: every runtime gets the bundle.`)}>Give to all</button>
+                    <button type="button" class="danger" disabled={busy !== ''} onClick={() => rollBack(e)}>Roll back</button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <p>No rollout in progress. The next change to {e.name} first reaches {e.initialShare} percent of its runtimes.</p>
+                {may && <div class="actions"><button type="button" class="danger" disabled={busy !== ''} onClick={() => rollBack(e)}>Undo the last change</button></div>}
+              </>
+            )}
+          </div>
+        );
+      })}
+      {may && others.map(e => (
+        <div class="rollout" key={e.name}>
+          <h3>{e.name}</h3>
+          <p>Every change to {e.name} reaches all its runtimes at once.</p>
+          <div class="actions"><button type="button" class="danger" disabled={busy !== ''} onClick={() => rollBack(e)}>Undo the last change</button></div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 function Fleet() {
   const [list, setList] = useState<Runtime[] | null>(null);
+  const [environments, setEnvironments] = useState<Environment[]>([]);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     let live = true;
-    const load = () => api.listRuntimes().then(l => { if (live) { setList(l); setNow(Date.now()); setError(''); } }).catch(e => { if (live) setError(message(e)); });
+    const load = () => {
+      api.listRuntimes().then(l => { if (live) { setList(l); setNow(Date.now()); setError(''); } }).catch(e => { if (live) setError(message(e)); });
+      api.listEnvironments().then(l => { if (live) setEnvironments(l); }).catch(() => { /* the runtimes are still worth showing */ });
+    };
     load();
     const t = setInterval(load, 5000);
     return () => { live = false; clearInterval(t); };
-  }, []);
+  }, [reload]);
   const count = (s: Runtime['status']) => (list ?? []).filter(r => r.status === s).length;
   const attention = (list ?? []).filter(r => r.status !== 'healthy').length;
   return (
@@ -1054,6 +1141,7 @@ function Fleet() {
       <p class="section-note">The decision runtimes that asked this Studio for a bundle in the last day, as of their last request. The list refreshes every few seconds.</p>
       {error && <p class="field-error" role="alert">{error}</p>}
       {!list && !error && <p role="status">Loading…</p>}
+      <Rollouts environments={environments} changed={() => setReload(n => n + 1)} />
       {list && list.length === 0 && (
         <section class="card">
           <p>No runtime has asked for a bundle yet.</p>
@@ -1073,14 +1161,14 @@ function Fleet() {
                 {list.map(r => (
                   <tr key={r.id}>
                     <th scope="row"><code>{r.id}</code>{r.startedAt && <span class="sub">started {when(r.startedAt)}</span>}</th>
-                    <td>{r.environment}</td>
+                    <td>{r.environment}{r.rollout && <span class="sub">{r.rollout === 'new' ? 'in the rollout share' : 'outside the rollout share'}</span>}</td>
                     <td>
                       <span class={runtimeState[r.status].chip} title={`This runtime ${runtimeState[r.status].means}.`}>{runtimeState[r.status].label}</span>
                       {r.lastError && <span class="sub field-error">{r.lastError}</span>}
                     </td>
                     <td>
                       {r.bundle ? <code title={r.bundle}>{shortHash(r.bundle)}</code> : 'none'}
-                      {r.expectedBundle && r.bundle !== r.expectedBundle && <span class="sub">current is <code title={r.expectedBundle}>{shortHash(r.expectedBundle)}</code></span>}
+                      {r.expectedBundle && r.bundle !== r.expectedBundle && <span class="sub">{r.rollout === 'stable' ? 'is meant to keep' : 'current is'} <code title={r.expectedBundle}>{shortHash(r.expectedBundle)}</code></span>}
                       {!r.expectedBundle && <span class="sub">nothing is deployed to {r.environment}</span>}
                     </td>
                     <td>{ago(r.lastSeen, now)}{r.pollSeconds ? <span class="sub">asks every {r.pollSeconds < 120 ? `${r.pollSeconds} s` : `${Math.round(r.pollSeconds / 60)} min`}</span> : null}</td>

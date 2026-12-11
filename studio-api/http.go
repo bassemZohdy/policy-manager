@@ -270,7 +270,9 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			status.PollSeconds, _ = strconv.Atoi(r.Header.Get(HeaderInterval))
 			s.RecordRuntime(r.Context(), status)
 		}
-		b, e := s.EnvironmentBundle(r.Context(), environment)
+		// During a rollout the instance gets the new bundle or the stable
+		// one, by its place in the share (ADR-027).
+		b, e := s.BundleFor(r.Context(), environment, r.Header.Get(HeaderInstance))
 		if e != nil {
 			fail(w, e)
 			return
@@ -388,7 +390,8 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			case <-o.Push.closed:
 				return
 			case hash := <-events:
-				if hash != current {
+				again := strings.HasPrefix(hash, forced)
+				if hash = strings.TrimPrefix(hash, forced); again || hash != current {
 					current = hash
 					err = send(hash)
 				}
@@ -897,6 +900,40 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			return 202, out.Review, nil // it waits for a review
 		}
 		return 200, out.Promotion, nil
+	})
+
+	// Gradual rollout and rollback (FR-3.6, ADR-027). Both are about a
+	// whole environment, so a role limited to a namespace cannot do them.
+	environmentWide := func(r *http.Request) (string, *Error) {
+		if !identityOf(r.Context()).CanEverywhere(PermPublish) {
+			return "", errf(CodeForbidden, "this changes a whole environment and needs the permission '%s' without a namespace limit", PermPublish)
+		}
+		return r.PathValue("environment"), nil
+	}
+	api("POST /v1/environments/{environment}/rollout", PermPublish, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		environment, e := environmentWide(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in struct {
+			Share *int `json:"share"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if in.Share == nil {
+			return 0, nil, errf(CodeMalformed, "'share' (a percent from 1 to 100) is required")
+		}
+		out, e := s.RaiseRollout(r.Context(), environment, *in.Share)
+		return 200, out, e
+	})
+	api("POST /v1/environments/{environment}/rollback", PermPublish, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		environment, e := environmentWide(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		out, e := s.RollBackEnvironment(r.Context(), environment)
+		return 200, out, e
 	})
 
 	// Reviews (FR-2.15, ADR-025). A review belongs to its policy's

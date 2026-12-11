@@ -56,6 +56,9 @@ type RuntimeView struct {
 	PollSeconds    int        `json:"pollSeconds,omitempty"`
 	Push           string     `json:"push,omitempty"`
 	LastError      string     `json:"lastError,omitempty"`
+	// Rollout: during a rollout in its environment, whether the instance
+	// is meant to have the new bundle or the stable one.
+	Rollout string `json:"rollout,omitempty"`
 }
 
 // RecordRuntime keeps what a runtime said about itself with a bundle
@@ -104,6 +107,7 @@ func (s *Service) ListRuntimes(ctx context.Context) ([]RuntimeView, *Error) {
 		return nil, internal(err)
 	}
 	expected := map[string]string{}
+	rollouts := map[string]*Rollout{}
 	err = s.Store.View(ctx, func(tx Tx) error {
 		for _, env := range s.environments() {
 			hash, err := tx.BundleHash(env)
@@ -111,6 +115,9 @@ func (s *Service) ListRuntimes(ctx context.Context) ([]RuntimeView, *Error) {
 				return err
 			}
 			expected[env] = hash
+			if rollouts[env], err = tx.Rollout(env); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
@@ -126,6 +133,14 @@ func (s *Service) ListRuntimes(ctx context.Context) ([]RuntimeView, *Error) {
 		if !r.StartedAt.IsZero() {
 			started := r.StartedAt
 			v.StartedAt = &started
+		}
+		// During a rollout a runtime is meant to have the new bundle or
+		// the stable one, by its place in the share (ADR-027).
+		if ro := rollouts[r.Environment]; ro != nil {
+			v.Rollout = "new"
+			if !inShare(r.ID, ro.Share) {
+				v.Rollout, v.ExpectedBundle = "stable", ro.StableBundle
+			}
 		}
 		quiet := 3 * time.Duration(r.PollSeconds) * time.Second
 		if quiet < 30*time.Second {
@@ -169,7 +184,29 @@ type Notifier struct {
 func NewNotifier(svc *Service, keepAlive time.Duration) *Notifier {
 	n := &Notifier{svc: svc, KeepAlive: keepAlive, Check: time.Second, last: map[string]string{}, subs: map[string]map[chan string]struct{}{}, closed: make(chan struct{})}
 	svc.Announce = n.Announce
+	svc.Nudge = n.Nudge
 	return n
+}
+
+// forced marks a hash that a stream sends although it sent it before.
+const forced = "!"
+
+// Nudge delivers the bundle hash of an environment to its streams again:
+// the bundle is the same, and more runtimes are now meant to have it.
+func (n *Notifier) Nudge(environment, hash string) {
+	if hash == "" {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.last[environment] = hash
+	for ch := range n.subs[environment] {
+		select {
+		case <-ch:
+		default:
+		}
+		ch <- forced + hash
+	}
 }
 
 // Announce delivers the current bundle hash of an environment to its

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -119,6 +120,12 @@ type Service struct {
 	// Announce, when set, is told the new bundle of an environment after
 	// the change that built it is stored (FR-3.4).
 	Announce func(environment, hash string)
+	// Nudge, when set, is told that more runtimes of an environment are
+	// now meant to have its bundle, which itself did not change.
+	Nudge func(environment, hash string)
+	// RolloutShares: the environments that take a change in steps, and
+	// the percent of their runtimes that get it first (ADR-027).
+	RolloutShares map[string]int
 }
 
 func (s *Service) announce(environment, hash string) {
@@ -607,6 +614,7 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 	if err != nil {
 		return nil, err
 	}
+	before := maps.Clone(active)
 	active[id] = next
 	bundleRaw, hash, err := s.buildBundle(tx, env, active, map[string]map[string]any{id: doc})
 	if err != nil {
@@ -614,6 +622,10 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 	}
 	if dryRun {
 		return &VersionSummary{ID: id, Version: next, Mode: fmt.Sprint(doc["mode"])}, nil
+	}
+	stable, err := tx.CurrentBundle(env)
+	if err != nil {
+		return nil, err
 	}
 	now := s.now()
 	if err := tx.AddVersion(Version{PolicyID: id, Version: next, Document: raw, PublishedAt: now, BundleHash: hash}); err != nil {
@@ -634,7 +646,14 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 	if err := s.outdateReviews(ctx, tx, id, approving, "the draft was published without this review"); err != nil {
 		return nil, err
 	}
+	share, err := s.stage(ctx, tx, env, stable, before, hash)
+	if err != nil {
+		return nil, err
+	}
 	details := map[string]any{"version": next, "environment": env, "bundle": hash, "revision": draft.Revision, "testCases": len(cases), "mode": doc["mode"]}
+	if share < 100 {
+		details["rolloutShare"] = share
+	}
 	for k, v := range extra {
 		details[k] = v
 	}

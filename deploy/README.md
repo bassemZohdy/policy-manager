@@ -174,6 +174,39 @@ restored bundle, then remove it. When upgrading from a build without bundle
 sequences, upgrade the Verdicts before Studio: an older Verdict does not
 read the bundles the new Studio builds.
 
+## Rolling a change out in steps
+
+By default a publish or a promotion reaches every runtime of the
+environment. To let a change reach a share first, list the environment
+with its first share:
+
+```bash
+PM_STUDIO_DISTRIBUTION_ROLLOUT_INITIAL_SHARE=prod=10
+```
+
+A change to `prod` then goes to 10 percent of its runtimes, chosen by
+their instance id (`PM_VERDICT_SYNC_REPORT_INSTANCE_ID`, by default the
+host name); the others keep the bundle they have. The Runtimes page of
+Studio shows the rollout, with one button to raise the share, one to give
+the bundle to all, and one to roll back. The same steps over the API:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"share": 50}' "$STUDIO/v1/environments/prod/rollout"
+```
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "$STUDIO/v1/environments/prod/rollback"
+```
+
+A rollback makes the versions from before active again and gives them to
+every runtime in a new bundle, within the poll interval or about a second
+with notification. Without a rollout in progress it undoes the newest
+change to the environment. Both steps need the permission `publish`
+without a namespace limit and are in the audit log
+([ADR-027](../docs/adr/027-gradual-rollout-and-environment-rollback.md)).
+Keep instance ids stable across restarts, and note that a runtime with
+reporting switched off waits for the end of a rollout.
+
 ## Environments
 
 The quickstart has one environment. To keep, say, dev and prod apart

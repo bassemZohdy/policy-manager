@@ -122,8 +122,13 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if err != nil {
 		return nil, fmt.Errorf("namespaces.file: %w", err)
 	}
+	shares, err := ParseRolloutShares(cfg.String("distribution.rollout.initialShare"), environments)
+	if err != nil {
+		return nil, fmt.Errorf("distribution.rollout.initialShare: %w", err)
+	}
 	r.svc = &Service{
 		Store: store, Engines: engines, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
+		RolloutShares:    shares,
 		DecisionsEnabled: cfg.Bool("decisions.enabled"), DecisionRetention: cfg.Duration("decisions.retention"),
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
 	}

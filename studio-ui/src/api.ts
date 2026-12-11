@@ -41,7 +41,7 @@ export function isReview(v: unknown): v is Review { return typeof v === 'object'
 export interface Runtime {
   id: string; environment: string; status: 'healthy' | 'behind' | 'failing' | 'silent';
   bundle?: string; expectedBundle?: string; lastSeen: string; startedAt?: string; pollSeconds?: number;
-  push?: 'connected' | 'disconnected'; lastError?: string;
+  push?: 'connected' | 'disconnected'; lastError?: string; rollout?: 'new' | 'stable';
 }
 export interface DecisionSummary {
   id: string; time: string; environment: string; runtime?: string; policy: string; version: number; status: string; outcome?: string;
@@ -60,7 +60,10 @@ export interface ReplayReport {
   oldest?: string; newest?: string; transitions: { from: string; to: string; count: number }[];
   changes: { decision: string; time: string; environment: string; input: Record<string, unknown>; recorded: ReplayAnswer; replayed: ReplayAnswer }[];
 }
-export interface Environment { name: string; policies: number; bundle?: string; updatedAt?: string }
+export interface Rollout {
+  share: number; bundle: string; stableBundle: string; startedAt: string; startedBy: string; runtimesInShare: number; runtimesOutside: number;
+}
+export interface Environment { name: string; policies: number; bundle?: string; updatedAt?: string; initialShare?: number; rollout?: Rollout }
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: { issues?: Issue[] }) {
@@ -150,6 +153,8 @@ export const api = {
   rollback: (id: string, version: number, revision?: number) => call<Draft>('POST', `/v1/policies/${id}/rollback`, revision === undefined ? { version } : { version, revision }),
   listAudit: (id: string) => call<{ entries: AuditEntry[] }>('GET', `/v1/audit?policy=${encodeURIComponent(id)}&limit=50`).then(r => r.entries),
   listEnvironments: () => call<{ environments: Environment[] }>('GET', '/v1/environments').then(r => r.environments),
+  raiseRollout: (environment: string, share: number) => call<Environment>('POST', `/v1/environments/${environment}/rollout`, { share }),
+  rollBackEnvironment: (environment: string) => call<Environment>('POST', `/v1/environments/${environment}/rollback`),
   promote: (id: string, version: number, environment: string) => call<{ bundle: string } | Review>('POST', `/v1/policies/${id}/promote`, { version, environment }),
   listReviews: (policy?: string, status?: string) => {
     const params = new URLSearchParams();

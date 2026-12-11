@@ -89,7 +89,7 @@ func TestRolesPerEndpoint(t *testing.T) {
 		if op.permission == "" {
 			continue
 		}
-		path := strings.NewReplacer("{id}", "role-test", "{version}", "1", "{review}", "1").Replace(op.path)
+		path := strings.NewReplacer("{id}", "role-test", "{version}", "1", "{review}", "1", "{environment}", "default", "{decision}", "none").Replace(op.path)
 		var body any
 		if op.method != "GET" && op.method != "DELETE" {
 			body = map[string]any{}

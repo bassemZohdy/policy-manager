@@ -269,4 +269,18 @@ and lists the decisions whose answer would change
 redacted values are skipped and counted. The UI has it in the Test tab
 as "What if". It needs the permission `audit` and the decision store.
 
-Next in the backlog: FEAT-006.6 (gradual rollout and rollback).
+FEAT-006.6 is done: in the environments listed in
+`studio.distribution.rollout.initialShare` a publish or promotion first
+reaches a share of the runtimes, chosen by a bucket of the instance id
+(`studio-api/rollout.go`, ADR-027). `POST /v1/environments/{environment}/rollout`
+raises the share (100 ends the rollout), and
+`POST /v1/environments/{environment}/rollback` makes the versions from
+before active again in a new bundle for every runtime; without a rollout
+it undoes the newest deployment. Both need `publish` without a namespace
+limit and do not wait for review. New table `pm_rollouts`, new column
+`pm_deployments.removed` (one migration). The UI has both on the
+Runtimes page; `studio-ui/e2e/rollout.e2e.mjs` and
+`e2e/rollout_test.go` cover them.
+
+Next in the backlog: FEAT-006.7 (model growth: outcome types,
+composition by reference, escalate).

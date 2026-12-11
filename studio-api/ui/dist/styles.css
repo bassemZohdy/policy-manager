@@ -203,3 +203,10 @@ table.decisions .outcome { font-size: 1em; overflow-wrap: anywhere; }
 code.wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
 .row.end { align-items: end; }
 .row.end > .field { margin: 0; }
+
+/* Rollout of an environment (Runtimes page) */
+.rollout + .rollout { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: .25rem; }
+.rollout h3 { margin-bottom: .25rem; }
+.rollout .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.share-bar { height: .6rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; max-width: 28rem; }
+.share-bar span { display: block; height: 100%; background: var(--accent); }

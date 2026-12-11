@@ -913,7 +913,9 @@ paths:
 
         Actions: `policy.create`, `draft.save`, `draft.discard`,
         `policy.publish`, `policy.promote`, `policy.rollback`,
-        `tests.replace`, `profile.save`, `profile.delete`, and
+        `tests.replace`, `profile.save`, `profile.delete`, the `review.*`
+        actions, `rollout.start`, `rollout.raise`, `rollout.complete`,
+        `environment.rollback`, and
         `environment.initialize`, which Studio itself records once when it
         first starts on a Registry from before environments existed.
         `policy` is empty for the entries that are about no single policy.
@@ -1173,6 +1175,101 @@ paths:
                       - { name: prod, policies: 0 }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/environments/{environment}/rollout:
+    parameters:
+      - $ref: '#/components/parameters/EnvironmentName'
+    post:
+      tags: [versions]
+      operationId: raiseRollout
+      x-permission: publish
+      summary: Give the bundle being rolled out to a larger share of the runtimes
+      description: |
+        An environment listed in `studio.distribution.rollout.initialShare`
+        takes a change in steps (FR-3.6, ADR-027): a publish or a promotion
+        into it starts a rollout, in which the new bundle reaches that
+        percent of the environment's runtimes and the others keep the
+        bundle from before. This operation raises the share. A share of
+        100 ends the rollout: every runtime gets the bundle.
+
+        Which runtimes are in the share follows from their instance id, so
+        raising the share only adds runtimes and the same ones go first
+        every time. A runtime that reports no instance id waits for the
+        rollout to end. A change made while a rollout is in progress
+        joins it at its share.
+
+        The share cannot be lowered, because a runtime does not go back to
+        an older bundle (ADR-022). To take the change back, roll the
+        environment back.
+
+        The operation is about a whole environment: it needs the
+        permission without a namespace limit. It does not wait for a
+        review; what it spreads was published or promoted before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [share]
+              properties:
+                share: { type: integer, minimum: 1, maximum: 100 }
+            examples:
+              half: { value: { share: 50 } }
+              everyone: { value: { share: 100 } }
+      responses:
+        '200':
+          description: The environment as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+              examples:
+                half:
+                  value: { name: prod, policies: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', updatedAt: '2026-12-11T10:32:00Z', initialShare: 10, rollout: { share: 50, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', stableBundle: 'sha256:9a0b1c2d3e4f5061728394a5b6c7d4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f', startedAt: '2026-12-11T10:32:00Z', startedBy: sam, runtimesInShare: 4, runtimesOutside: 5 } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/environments/{environment}/rollback:
+    parameters:
+      - $ref: '#/components/parameters/EnvironmentName'
+    post:
+      tags: [versions]
+      operationId: rollBackEnvironment
+      x-permission: publish
+      summary: Go back to the versions from before the last change, on every runtime
+      description: |
+        Makes the versions from before active again in the environment and
+        gives the bundle built from them to every runtime at once
+        (FR-3.6, ADR-027). During a rollout, "before" is the state the
+        runtimes outside the share still have, and the rollout ends.
+        Without a rollout it is the state before the newest deployment, so
+        a second rollback undoes the first.
+
+        The bundle is a new one with the next sequence and the earlier
+        content, so runtimes that refuse older bundles accept it
+        (ADR-022). A policy that the change brought into the environment
+        is taken out of it again. Runtimes take the bundle at their next
+        poll, or at once where they listen for notifications (NFR-4).
+
+        Every restored version is recorded as a deployment, and the audit
+        log has one `environment.rollback` entry. The operation needs the
+        permission without a namespace limit and does not wait for a
+        review: what it restores was live before.
+      responses:
+        '200':
+          description: The environment as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+              examples:
+                back:
+                  value: { name: prod, policies: 3, bundle: 'sha256:9a0b1c2d3e4f5061728394a5b6c7d4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f', updatedAt: '2026-12-11T10:40:00Z', initialShare: 10 }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/namespaces:
     get:
       tags: [policies]
@@ -1626,6 +1723,11 @@ components:
       scheme: bearer
       description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`. An environment that has keys of its own in `studio.interfaces.bundles.environmentKeys` accepts only those, for its bundle, its notification stream, its fleet reports and its decision records.
   parameters:
+    EnvironmentName:
+      name: environment
+      in: path
+      required: true
+      schema: { type: string }
     ReviewId:
       name: review
       in: path
@@ -1899,6 +2001,20 @@ components:
         policies: { type: integer, minimum: 0, description: How many policies are active in the environment. }
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
         updatedAt: { type: string, format: date-time }
+        initialShare: { type: integer, minimum: 1, maximum: 99, description: 'A change to this environment first reaches this percent of its runtimes (`studio.distribution.rollout.initialShare`). Absent when it reaches all at once.' }
+        rollout:
+          type: object
+          description: The rollout in progress. Absent when every runtime gets the current bundle.
+          additionalProperties: false
+          required: [share, bundle, stableBundle, startedAt, startedBy, runtimesInShare, runtimesOutside]
+          properties:
+            share: { type: integer, minimum: 1, maximum: 99, description: The percent of the runtimes that get the current bundle. }
+            bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: What the runtimes in the share get. }
+            stableBundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: What the other runtimes keep. }
+            startedAt: { type: string, format: date-time }
+            startedBy: { type: string }
+            runtimesInShare: { type: integer, minimum: 0, description: The runtimes of the fleet view that are in the share. }
+            runtimesOutside: { type: integer, minimum: 0 }
     DecisionIngest:
       type: object
       additionalProperties: false
@@ -2025,6 +2141,7 @@ components:
         pollSeconds: { type: integer, minimum: 1 }
         push: { type: string, enum: [connected, disconnected], description: The state of the instance's notification stream. Absent when it does not listen for notifications. }
         lastError: { type: string, description: The error of the instance's last synchronization. Absent when it went well. }
+        rollout: { enum: [new, stable], description: 'During a rollout in its environment: whether the instance is meant to have the new bundle or the stable one. `expectedBundle` is that bundle.' }
     Review:
       type: object
       additionalProperties: false
