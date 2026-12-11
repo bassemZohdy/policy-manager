@@ -120,24 +120,8 @@ func (a *authzen) decide(r *Runtime, caller string, input map[string]any) (map[s
 	return map[string]any{"decision": binding, "context": ctx}, nil
 }
 
-// permits says whether an answer is a yes: the open decision of the
-// policy's outcome type, or the value true. A default that allows is a
-// yes like any other; no answer, a failure and an escalation never are.
-func permits(p *core.Policy, out core.Output) bool {
-	if out.Status != core.Fired {
-		return false
-	}
-	if b, ok := out.Outcome.(bool); ok {
-		return b
-	}
-	s, ok := out.Outcome.(string)
-	if !ok || p == nil {
-		return false
-	}
-	ot, _ := p.Doc["outcomeType"].(map[string]any)
-	open, _ := ot["open"].(string)
-	return open != "" && s == open
-}
+// permits is the yes of every adapter (service.Permits).
+func permits(p *core.Policy, out core.Output) bool { return service.Permits(p, out) }
 
 // serve answers the body of an evaluation or an evaluations request.
 func (a *authzen) serve(r *Runtime, caller string, body []byte, many bool, maxItems int) (any, *service.Error) {

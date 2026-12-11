@@ -18,9 +18,9 @@
     - Links: Depends: FEAT-007.2
   - [x] **FEAT-007.5** · mid · Adapters: Envoy ext_authz and an agent-gateway guardrail webhook, each behind its own flag (FR-6.5, FR-8.14)
     - Done when: with its flag on each adapter answers a request of its protocol from the mapped policy, with the flag off it is not served, and what each mapping loses is documented; `bash .todo/check.sh`
-  - [/] **FEAT-007.6** · mid · Embeddable in-process library mode (FR-4.11)
+  - [x] **FEAT-007.6** · mid · Embeddable in-process library mode (FR-4.11)
     - Done when: a Go program loads a bundle and decides through a documented package without a listener, passes the transport-neutral conformance vectors, and its API is covered by an example test; `bash .todo/check.sh`
-  - [ ] **FEAT-007.7** · mid · Phase 4 exit scenario, end to end
+  - [/] **FEAT-007.7** · mid · Phase 4 exit scenario, end to end
     - Done when: one test runs a policy that mixes deterministic rules and an agent leaf in shadow mode with a trace that says which evaluator answered, and shows that it cannot become enforcing without a reviewed promotion; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.1, FEAT-007.4
 - [ ] **FEAT-008** · P2 · mid · Phase 5 scale and ecosystem: distribution, SDKs, GitOps, Kubernetes

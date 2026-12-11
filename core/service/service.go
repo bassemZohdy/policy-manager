@@ -277,3 +277,35 @@ func (s *Service) DecideValue(v any) (core.Output, *Error) {
 	}
 	return s.Decide(req)
 }
+
+// Permits says whether an output is a yes for a caller that can only act
+// on yes or no (ADR-029): FIRED with the open decision of the policy's
+// outcome type, or with the value true. Everything else is a no, also a
+// decision enum without an open value.
+func Permits(p *core.Policy, out core.Output) bool {
+	if out.Status != core.Fired {
+		return false
+	}
+	if b, ok := out.Outcome.(bool); ok {
+		return b
+	}
+	s, ok := out.Outcome.(string)
+	if !ok || p == nil {
+		return false
+	}
+	ot, _ := p.Doc["outcomeType"].(map[string]any)
+	open, _ := ot["open"].(string)
+	return open != "" && s == open
+}
+
+// Verdict reads a decision as yes or no (ADR-034). binding is what the
+// caller acts on. An advisory answer does not bind, so it never blocks:
+// binding is yes, and advice is what the policy said. A policy that only
+// has a shadow version, a failure and an escalation are never a yes.
+func Verdict(d Decision) (binding, advice, advisory bool) {
+	said := !d.NoVerdict && Permits(d.Policy, d.Output)
+	if !d.NoVerdict && d.Output.Trace.Mode == core.ModeAdvisory {
+		return true, said, true
+	}
+	return said, said, false
+}

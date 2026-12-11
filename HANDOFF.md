@@ -388,4 +388,11 @@ the AuthZEN adapter. Contracts: `spec/ext-authz.md`,
 `github.com/envoyproxy/go-control-plane/envoy`, which moved gRPC and
 protobuf forward. Not run behind a real Envoy or a gateway product.
 
-Next in the backlog: FEAT-007.6 (in-process library mode).
+FEAT-007.6 is done (ADR-035, D31, Proposed): package `embedded` is the
+library mode. `Manager.Load` repeats the checks of `verdict/sync.go`
+`activate` (signature, environment, sequence); a new check has to go into
+both. `service.Permits` and `service.Verdict` are the yes/no rule, moved
+from `verdict` so both use it. `embedded/embedded_test.go` runs the
+policy vectors through the public API; `docs/embedding.md` is the guide.
+
+Next in the backlog: FEAT-007.7 (Phase 4 exit scenario).

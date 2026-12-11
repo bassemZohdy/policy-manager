@@ -44,7 +44,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Conformance suite
-        run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/ ./verdict/
+        run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/ ./embedded/ ./verdict/
 
   # Evaluator leaves against a real Open Policy Agent server (FR-6.2). The
   # test is skipped where there is no opa binary, so it runs here.

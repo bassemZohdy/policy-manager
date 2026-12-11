@@ -36,13 +36,7 @@ const (
 // bind the caller, so it never blocks: binding is yes, and advice is what
 // the policy said. A policy that only has a shadow version, a failure and
 // an escalation are never a yes.
-func verdictOf(d service.Decision) (binding, advice, advisory bool) {
-	said := !d.NoVerdict && permits(d.Policy, d.Output)
-	if !d.NoVerdict && d.Output.Trace.Mode == core.ModeAdvisory {
-		return true, said, true
-	}
-	return said, said, false
-}
+func verdictOf(d service.Decision) (binding, advice, advisory bool) { return service.Verdict(d) }
 
 type extAuthz struct {
 	authv3.UnimplementedAuthorizationServer

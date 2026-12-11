@@ -316,7 +316,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.8 | `escalate` handling for INDETERMINATE: `onIndeterminate: escalate` answers with the status `ESCALATE` and no outcome (ADR-028). | 3 |
 | FR-4.9 | Modes `shadow` and `advisory`. A shadow result is logged and never returned; the version that enforces keeps answering. An advisory result is returned and marked as not binding (ADR-023). | 3 |
 | FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. Both are part of the policy; a leaf that does not answer is INDETERMINATE (ADR-030). | 4 |
-| FR-4.11 | Embeddable in-process library mode. | 4 |
+| FR-4.11 | Embeddable in-process library mode. Package `embedded`: a Go program loads a bundle, with the checks Verdict makes, and decides with function calls ([docs/embedding.md](docs/embedding.md), ADR-035). | 4 |
 
 ### 5.5 Decision log and audit
 
@@ -516,6 +516,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D28 | Classifier leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: the classifier returns scores and the policy's thresholds decide; only the text is sent; a missing score is a failure; the trace node carries the scores ([ADR-032](docs/adr/032-classifier-leaves.md)). |
 | D29 | Agent leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an agent leaf comes after everything deterministic in a first-match rule set; a policy with one enforces only in a version that carries the record of a review by a second person, and each such version is reviewed again ([ADR-033](docs/adr/033-agent-leaves-and-reviewed-enforcement.md)). |
 | D30 | ext_authz and guardrail adapters | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict is an Envoy external authorization service on the gRPC listener and answers a guardrail webhook on the HTTP listener; through every adapter an advisory policy answers yes and its word is passed along as advice, which changes the AuthZEN adapter ([ADR-034](docs/adr/034-ext-authz-and-guardrail-adapters.md)). |
+| D31 | In-process library | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: package `embedded` is the decision service with Verdict's bundle checks and nothing in the background; bundle sync, the decision log and metrics belong to the host program ([ADR-035](docs/adr/035-in-process-library.md)). |
 
 Where each decision is recorded:
 
@@ -548,6 +549,7 @@ Where each decision is recorded:
 | D28 | ADR-032 |
 | D29 | ADR-033 |
 | D30 | ADR-034 |
+| D31 | ADR-035 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.
