@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -107,8 +109,24 @@ type Store interface {
 	ReportRuntime(ctx context.Context, r RuntimeStatus) error
 	Runtimes(ctx context.Context) ([]RuntimeStatus, error) // sorted by id
 	ForgetRuntimes(ctx context.Context, before time.Time) error
+	// The decision store (ADR-026). Like the fleet, it is not Registry
+	// content and is written outside Update, so that runtimes sending
+	// records never wait for, or delay, a publish.
+	// AddDecisions stores the records whose id is new and returns how many
+	// those were.
+	AddDecisions(ctx context.Context, records []StoredDecision) (int, error)
+	// Decisions returns matching records newest first, at most f.Limit.
+	Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error)
+	Decision(ctx context.Context, id string) (*StoredDecision, error) // nil when there is none
+	// PurgeDecisions removes the records of decisions made before the
+	// given time and returns how many.
+	PurgeDecisions(ctx context.Context, before time.Time) (int, error)
 	Close() error
 }
+
+// MaxMemoryDecisions bounds the decision records the in-memory store
+// keeps; the oldest go first.
+const MaxMemoryDecisions = 100000
 
 // RuntimeStatus is what one runtime instance last reported with a bundle
 // request, and when.
@@ -190,6 +208,91 @@ type MemoryStore struct {
 
 	fleetMu sync.Mutex
 	fleet   map[string]RuntimeStatus
+
+	decisionMu sync.RWMutex
+	decisions  []StoredDecision // sorted oldest first
+	decisionID map[string]bool
+}
+
+// newer orders decisions for listing: by time, then by id.
+func newer(a, b *DecisionSummary) int {
+	if c := b.Time.Compare(a.Time); c != 0 {
+		return c
+	}
+	return strings.Compare(b.ID, a.ID)
+}
+
+func (m *MemoryStore) AddDecisions(_ context.Context, records []StoredDecision) (int, error) {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	if m.decisionID == nil {
+		m.decisionID = map[string]bool{}
+	}
+	added := 0
+	for _, r := range records {
+		if m.decisionID[r.ID] {
+			continue
+		}
+		m.decisionID[r.ID] = true
+		m.decisions = append(m.decisions, r)
+		added++
+	}
+	slices.SortStableFunc(m.decisions, func(a, b StoredDecision) int { return newer(&b.DecisionSummary, &a.DecisionSummary) })
+	if over := len(m.decisions) - MaxMemoryDecisions; over > 0 {
+		for _, r := range m.decisions[:over] {
+			delete(m.decisionID, r.ID)
+		}
+		m.decisions = slices.Clone(m.decisions[over:])
+	}
+	return added, nil
+}
+
+func (m *MemoryStore) Decisions(_ context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	var cursor *DecisionSummary
+	if f.Before != "" {
+		for i := range m.decisions {
+			if m.decisions[i].ID == f.Before {
+				cursor = &m.decisions[i].DecisionSummary
+			}
+		}
+		if cursor == nil {
+			return []DecisionSummary{}, nil
+		}
+	}
+	out := []DecisionSummary{}
+	for i := len(m.decisions) - 1; i >= 0 && len(out) < f.Limit; i-- {
+		d := &m.decisions[i].DecisionSummary
+		if f.matches(d) && (cursor == nil || newer(cursor, d) < 0) {
+			out = append(out, *d)
+		}
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) Decision(_ context.Context, id string) (*StoredDecision, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	for i := range m.decisions {
+		if m.decisions[i].ID == id {
+			d := m.decisions[i]
+			return &d, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *MemoryStore) PurgeDecisions(_ context.Context, before time.Time) (int, error) {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	n := 0
+	for n < len(m.decisions) && m.decisions[n].Time.Before(before) {
+		delete(m.decisionID, m.decisions[n].ID)
+		n++
+	}
+	m.decisions = slices.Clone(m.decisions[n:])
+	return n, nil
 }
 
 func (m *MemoryStore) ReportRuntime(_ context.Context, r RuntimeStatus) error {

@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, can, canAnywhere, isReview, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, DecisionFilter, DecisionSummary, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, SelectField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -254,13 +254,13 @@ function OutputView({ output }: { output: Output }) {
       </p>
       {output.reason && <p><strong>Reason:</strong> {output.reason}</p>}
       {t.indeterminate && <p><strong>Why it failed:</strong> {t.indeterminate.cause}{t.indeterminate.rule ? ` in rule ${t.indeterminate.rule}` : ''}{t.indeterminate.message ? `: ${t.indeterminate.message}` : ''}</p>}
-      {output.obligations.length > 0 && <p><strong>Obligations:</strong> <code>{JSON.stringify(output.obligations)}</code></p>}
+      {(output.obligations ?? []).length > 0 && <p><strong>Obligations:</strong> <code>{JSON.stringify(output.obligations)}</code></p>}
       <table class="trace">
         <caption>Trace: rules in the order they were evaluated</caption>
         <thead><tr><th scope="col">Rule</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
         <tbody>
-          {t.evaluated.length === 0 && <tr><td colSpan={3}>No rule was evaluated.</td></tr>}
-          {t.evaluated.map((n, i) => (
+          {(t.evaluated ?? []).length === 0 && <tr><td colSpan={3}>No rule was evaluated.</td></tr>}
+          {(t.evaluated ?? []).map((n, i) => (
             <tr key={i}><td><code>{n.rule}</code></td><td><span class={`status ${n.status.toLowerCase()}`}>{n.status}</span>{n.skipped ? ' (skipped)' : ''}</td><td>{n.error ?? ''}</td></tr>
           ))}
         </tbody>
@@ -754,6 +754,189 @@ function ago(iso: string, now: number): string {
   return when(iso);
 }
 
+// ---- decisions (FR-2.16) ---------------------------------------------------
+
+const PAGE = 50;
+const exactTime = (iso: string) => {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+};
+const took = (micros: number) => (micros < 1000 ? `${micros} µs` : `${(micros / 1000).toFixed(micros < 10000 ? 1 : 0)} ms`);
+const span = (seconds: number) => (seconds >= 172800 ? `${Math.round(seconds / 86400)} days` : seconds >= 7200 ? `${Math.round(seconds / 3600)} hours` : `${Math.max(1, Math.round(seconds / 60))} minutes`);
+// A datetime-local value is local time without a zone.
+const instant = (local: string) => { const d = new Date(local); return local && !isNaN(d.getTime()) ? d.toISOString() : undefined; };
+
+function Decisions({ go }: { go: (to: string) => void }) {
+  const everywhere = canEverywhere('audit');
+  const [policies, setPolicies] = useState<PolicySummary[] | null>(null);
+  const [form, setForm] = useState({ policy: '', outcome: '', status: '', kind: '', from: '', to: '' });
+  const [applied, setApplied] = useState<DecisionFilter | null>(null);
+  const [list, setList] = useState<DecisionSummary[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [info, setInfo] = useState<{ enabled: boolean; retentionSeconds: number } | null>(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState<StoredDecision | null>(null);
+  const detail = useRef<HTMLElement>(null);
+
+  const filterOf = (f: typeof form): DecisionFilter => ({
+    policy: f.policy, outcome: f.outcome.trim(), status: f.status, from: instant(f.from), to: instant(f.to),
+    shadow: f.kind === 'answers' ? false : f.kind === 'shadow' || f.kind === 'differs' ? true : undefined, differs: f.kind === 'differs' ? true : undefined,
+  });
+  useEffect(() => {
+    api.listPolicies('').then(all => {
+      // A role limited to a namespace reads the decisions of one of its policies at a time.
+      const mine = all.filter(p => canIn('audit', p.namespace ?? ''));
+      setPolicies(mine);
+      const start = { ...form, policy: everywhere ? '' : (mine[0]?.id ?? '') };
+      setForm(start);
+      if (everywhere || mine.length > 0) setApplied(filterOf(start)); else setList([]);
+    }).catch(e => setError(message(e)));
+  }, []);
+  useEffect(() => {
+    if (!applied) return;
+    let live = true;
+    setError('');
+    api.listDecisions({ ...applied, limit: PAGE }).then(r => {
+      if (!live) return;
+      setList(r.decisions); setMore(r.decisions.length === PAGE); setInfo({ enabled: r.enabled, retentionSeconds: r.retentionSeconds });
+    }).catch(e => { if (live) { setError(message(e)); setList([]); } });
+    return () => { live = false; };
+  }, [applied]);
+  const older = () => {
+    if (!applied || !list || list.length === 0) return;
+    api.listDecisions({ ...applied, limit: PAGE, before: list[list.length - 1].id }).then(r => { setList([...list, ...r.decisions]); setMore(r.decisions.length === PAGE); }).catch(e => setError(message(e)));
+  };
+  const show = (id: string) => {
+    setError('');
+    api.getDecision(id).then(d => { setOpen(d); setTimeout(() => detail.current?.focus(), 0); }).catch(e => setError(message(e)));
+  };
+  const set = (k: keyof typeof form) => (e: Event) => setForm({ ...form, [k]: (e.target as HTMLInputElement | HTMLSelectElement).value });
+  const filtered = applied && Object.entries(applied).some(([k, v]) => v !== undefined && v !== '' && !(k === 'policy' && !everywhere));
+  const record = open?.record;
+
+  return (
+    <main class="content wide">
+      <h1>Decisions</h1>
+      <p class="section-note">
+        What the decision runtimes answered, newest first, as they reported it.
+        {info?.enabled && info.retentionSeconds > 0 ? ` A decision is kept for ${span(info.retentionSeconds)}.` : ''}
+      </p>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {info && !info.enabled ? (
+        <section class="card">
+          <p>The decision store is switched off, so there is nothing to show.</p>
+          <p class="section-note">To keep decisions here, set <code>studio.decisions.enabled</code> on Studio and <code>verdict.decisionLog.ship.enabled</code> on the runtimes.</p>
+        </section>
+      ) : (
+        <>
+          <form class="card filters" onSubmit={e => { e.preventDefault(); setOpen(null); setApplied(filterOf(form)); }}>
+            <div class="field">
+              <label for="dec-policy">Policy</label>
+              <select id="dec-policy" value={form.policy} onChange={set('policy')}>
+                {everywhere && <option value="">All policies</option>}
+                {(policies ?? []).map(p => <option key={p.id} value={p.id}>{p.id}</option>)}
+              </select>
+            </div>
+            <div class="field">
+              <label for="dec-outcome">Outcome</label>
+              <input id="dec-outcome" type="text" class="code" value={form.outcome} placeholder="for example DENY" spellcheck={false} onInput={set('outcome')} />
+            </div>
+            <div class="field">
+              <label for="dec-status">Result</label>
+              <select id="dec-status" value={form.status} onChange={set('status')}>
+                <option value="">Any result</option>
+                <option value="FIRED">A rule or the default decided (FIRED)</option>
+                <option value="NOT_APPLICABLE">Nothing applied (NOT_APPLICABLE)</option>
+                <option value="INDETERMINATE">Failed (INDETERMINATE)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="dec-kind">Show</label>
+              <select id="dec-kind" value={form.kind} onChange={set('kind')}>
+                <option value="">Answers and shadow results</option>
+                <option value="answers">Only what callers received</option>
+                <option value="shadow">Only shadow results</option>
+                <option value="differs">Shadow results that differ</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="dec-from">From</label>
+              <input id="dec-from" type="datetime-local" value={form.from} onInput={set('from')} />
+            </div>
+            <div class="field">
+              <label for="dec-to">Until</label>
+              <input id="dec-to" type="datetime-local" value={form.to} onInput={set('to')} />
+            </div>
+            <div class="filter-actions"><button type="submit" class="primary">Apply filters</button></div>
+          </form>
+          <section class="card">
+            {!list && !error && <p role="status">Loading…</p>}
+            {list && list.length === 0 && !error && (
+              filtered ? <p class="empty" role="status">No decision matches these filters.</p>
+                : !everywhere && (policies ?? []).length === 0 ? <p class="empty" role="status">There is no policy whose decisions you may read.</p>
+                : <><p class="empty" role="status">No decision has arrived yet.</p><p class="section-note">Decisions appear here once a runtime with <code>verdict.decisionLog.ship.enabled</code> answers a request.</p></>
+            )}
+            {list && list.length > 0 && (
+              <>
+                <p role="status">{list.length}{more ? ' or more' : ''} {list.length === 1 && !more ? 'decision' : 'decisions'}.</p>
+                <div class="scroll-x">
+                  <table class="fleet decisions">
+                    <thead><tr><th scope="col">Time</th><th scope="col">Policy</th><th scope="col">Result</th><th scope="col">Runtime</th><th scope="col">Caller</th><th scope="col">Took</th><th scope="col"><span class="visually-hidden">Trace</span></th></tr></thead>
+                    <tbody>
+                      {list.map(d => (
+                        <tr key={d.id} class={open?.id === d.id ? 'current' : undefined}>
+                          <td>{exactTime(d.time)}</td>
+                          <td>
+                            <a href={`/policies/${d.policy}`} onClick={e => { e.preventDefault(); go(`/policies/${d.policy}`); }}>{d.policy}</a>
+                            <span class="sub">version {d.version}</span>
+                          </td>
+                          <td>
+                            <span class={`status ${d.status.toLowerCase()}`}>{d.status}</span>{' '}
+                            {d.outcome !== undefined && <code class="outcome">{d.outcome}</code>}
+                            {d.shadow && <span class="sub">{d.differs ? 'Shadow result, differs from the answer' : 'Shadow result, not returned'}</span>}
+                            {!d.shadow && d.mode === 'advisory' && <span class="sub">Advisory, not binding</span>}
+                          </td>
+                          <td>{d.runtime ?? ''}<span class="sub">{d.environment}</span></td>
+                          <td>{d.caller ?? ''}{d.interface && <span class="sub">{d.interface}</span>}</td>
+                          <td>{took(d.latencyMicros)}</td>
+                          <td><button type="button" class="quiet" aria-label={`Trace of the decision of ${d.policy} at ${exactTime(d.time)}`} aria-expanded={open?.id === d.id} onClick={() => show(d.id)}>Trace</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {more && <button type="button" onClick={older}>Show older decisions</button>}
+              </>
+            )}
+          </section>
+          {open && record && (
+            <section class="card" ref={detail} tabIndex={-1} aria-label="Decision">
+              <div class="row spread">
+                <h2>{open.policy}, version {open.version}</h2>
+                <button type="button" class="quiet" onClick={() => setOpen(null)}>Close</button>
+              </div>
+              <p class="section-note">
+                Decided {exactTime(open.time)} in {open.environment}{open.runtime ? ` by ${open.runtime}` : ''}, in {took(open.latencyMicros)}
+                {open.caller ? `, for ${open.caller}` : ''}{open.interface ? ` over ${open.interface}` : ''}.
+              </p>
+              {open.shadow && (
+                <p class="aside">
+                  This is what a shadow version said. The caller did not receive it.
+                  {record.answered ? <> Version {record.answered.version} answered <code>{record.answered.status}{record.answered.outcome !== undefined ? ` ${JSON.stringify(record.answered.outcome)}` : ''}</code>, which is {record.answered.differs ? 'different' : 'the same'}.</> : ' The policy had no version that answers.'}
+                </p>
+              )}
+              <h3>Input</h3>
+              {record.input ? <pre>{JSON.stringify(record.input, null, 2)}</pre> : <p class="empty">The runtime does not record inputs (<code>verdict.decisionLog.includeInput</code>).</p>}
+              <h3>Output</h3>
+              <OutputView output={record.output} />
+            </section>
+          )}
+        </>
+      )}
+    </main>
+  );
+}
+
 function Fleet() {
   const [list, setList] = useState<Runtime[] | null>(null);
   const [error, setError] = useState('');
@@ -865,6 +1048,7 @@ function App() {
         <a href="/" class="brand" onClick={e => { e.preventDefault(); go('/'); }}>Policy Manager <span>Studio</span></a>
         <div class="row">
           {canAnywhere('read') && <a href="/reviews" class={path === '/reviews' ? 'toplink current' : 'toplink'} aria-current={path === '/reviews' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/reviews'); }}>Reviews</a>}
+          {canAnywhere('audit') && <a href="/decisions" class={path === '/decisions' ? 'toplink current' : 'toplink'} aria-current={path === '/decisions' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/decisions'); }}>Decisions</a>}
           {canAnywhere('read') && <a href="/fleet" class={path === '/fleet' ? 'toplink current' : 'toplink'} aria-current={path === '/fleet' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/fleet'); }}>Runtimes</a>}
           {auth.mode === 'oidc' && <span class="who">{session.actor} · {session.roles.length ? session.roles.join(', ') : 'no role'}</span>}
           {auth.mode !== 'none' && <button type="button" class="quiet" onClick={signOut}>Sign out</button>}
@@ -875,7 +1059,7 @@ function App() {
           <h1>No access yet</h1>
           <p>You are signed in as {session.actor}, but your account has no Studio role. Ask whoever manages access for one of these: viewer, author, reviewer, publisher, admin. Then sign out and in again.</p>
         </main>
-      ) : path === '/fleet' ? <Fleet /> : path === '/reviews' ? <Reviews go={go} /> : (
+      ) : path === '/fleet' ? <Fleet /> : path === '/reviews' ? <Reviews go={go} /> : path === '/decisions' && canAnywhere('audit') ? <Decisions go={go} /> : (
         <div class="layout">
           <PolicyList go={go} selected={selected} refresh={refresh} />
           {path === '/new' && canAnywhere('write') ? <NewPolicy go={go} created={changed} />

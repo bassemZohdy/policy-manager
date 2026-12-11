@@ -1,0 +1,7 @@
+# Invalid: shipping decision records needs an address (ADR-026).
+verdict:
+  sync:
+    bundleFile: /var/lib/verdict/bundle.tar.gz
+  decisionLog:
+    ship:
+      enabled: true

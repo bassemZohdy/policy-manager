@@ -24,7 +24,7 @@ const shots = process.env.SCREENSHOT_DIR;
 
 execFileSync('go', ['build', '-o', bin, './studio-api/cmd/studio'], { cwd: repo, stdio: 'inherit' });
 const studio = spawn(bin, [], {
-  env: { PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_AUTH_TOKEN: token, PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'warn', PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED: 'true' },
+  env: { PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_AUTH_TOKEN: token, PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'warn', PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED: 'true', PM_STUDIO_DECISIONS_ENABLED: 'true' },
   stdio: ['ignore', 'inherit', 'inherit'],
 });
 
@@ -279,6 +279,10 @@ try {
   const summary = await (await fetch(`${base}/v1/policies/tool-access`, { headers: { Authorization: `Bearer ${token}` } })).json();
   assert.deepEqual(summary.deployed, [{ environment: 'default', version: 3, mode: 'shadow', answering: 2 }]);
 
+  // The decision explorer (FR-2.16) before any runtime sent a record.
+  await page.getByRole('link', { name: 'Decisions' }).click();
+  await page.getByText('No decision has arrived yet.').waitFor();
+
   // The fleet view (FR-2.12): empty at first, then a real Verdict that
   // listens for notifications, and an instance that reports a problem.
   await page.getByRole('link', { name: 'Runtimes' }).click();
@@ -289,7 +293,7 @@ try {
     env: {
       PATH: process.env.PATH, PM_VERDICT_SYNC_URL: `${base}/v1/bundles/latest`, PM_VERDICT_SYNC_PUSH_ENABLED: 'true', PM_VERDICT_SYNC_REPORT_INSTANCE_ID: 'verdict-ui-e2e',
       PM_VERDICT_SYNC_INTERVAL: '1s', PM_VERDICT_INTERFACES_HTTP_LISTEN: `127.0.0.1:${port + 1000}`, PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN: `127.0.0.1:${port + 2000}`,
-      PM_VERDICT_LOG_LEVEL: 'error', PM_VERDICT_DECISION_LOG_SINK: 'discard',
+      PM_VERDICT_LOG_LEVEL: 'error', PM_VERDICT_DECISION_LOG_SINK: 'discard', PM_VERDICT_DECISION_LOG_SHIP_ENABLED: 'true', PM_VERDICT_DECISION_LOG_SHIP_INTERVAL: '200ms',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
@@ -302,13 +306,62 @@ try {
   await broken.getByText('the bundle is not signed').waitFor();
   await page.getByText('2 runtimes. 1 sync failing.').waitFor();
   await shot('7-fleet');
+  // The decision explorer (FR-2.16, FR-5.4): the runtime answers four
+  // requests and ships its records; tool-access also has a shadow version,
+  // so each of its two requests leaves a second record.
+  const decide = async (policy, input) => {
+    const r = await fetch(`http://127.0.0.1:${port + 1000}/v1/decide`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ policy, input }) });
+    assert.equal(r.status, 200, `decide ${policy}`);
+    return (await r.json()).outcome;
+  };
+  assert.equal(await decide('tool-access', { tool: 'search' }), 'ALLOW');
+  assert.equal(await decide('tool-access', { tool: 'send_email' }), 'DENY');
+  assert.equal(await decide('email-guardrail', { tool: 'send_email', recipientDomain: 'external.com' }), 'DENY');
+  assert.equal(await decide('email-guardrail', { tool: 'send_email', recipientDomain: 'example.org' }), 'ALLOW');
+  await page.getByRole('link', { name: 'Decisions' }).click();
+  const apply = page.getByRole('button', { name: 'Apply filters' });
+  for (let i = 0; i < 50 && !(await page.getByText('6 decisions.').isVisible()); i++) { await page.waitForTimeout(200); await apply.click(); }
+  await page.getByText('6 decisions.').waitFor();
+  // By policy.
+  await page.getByLabel('Policy').selectOption('tool-access');
+  await apply.click();
+  await page.getByText('4 decisions.').waitFor();
+  // The shadow result that differs from what the caller got, with its trace.
+  await page.getByLabel('Show').selectOption('differs');
+  await apply.click();
+  await page.getByText('1 decision.').waitFor();
+  await page.getByText('Shadow result, differs from the answer').waitFor();
+  await page.getByRole('button', { name: /Trace of the decision of tool-access/ }).click();
+  const decision = page.getByRole('region', { name: 'Decision' });
+  await decision.getByText('This is what a shadow version said. The caller did not receive it.').waitFor();
+  await decision.getByText('Version 2 answered').waitFor();
+  await decision.getByText('"tool": "search"').first().waitFor();
+  await decision.getByText('Trace: rules in the order they were evaluated').waitFor();
+  await decision.getByText('by verdict-ui-e2e').waitFor();
+  await shot('15-decisions');
+  // By outcome, among what callers received.
+  await page.getByLabel('Policy').selectOption('');
+  await page.getByLabel('Show').selectOption('answers');
+  await page.getByLabel('Outcome').fill('DENY');
+  await apply.click();
+  await page.getByText('2 decisions.').waitFor();
+  assert.equal(await page.locator('table.decisions tbody tr').count(), 2);
+  // By time: nothing was decided before today.
+  await page.getByLabel('Until').fill('2020-01-01T00:00');
+  await apply.click();
+  await page.getByText('No decision matches these filters.').waitFor();
+  await page.getByLabel('Until').fill('');
+  await page.getByLabel('From').fill('2020-01-01T00:00');
+  await apply.click();
+  await page.getByText('2 decisions.').waitFor();
+
   // Back to the policies.
   await page.getByRole('link', { name: /Policy Manager/ }).click();
   await page.getByRole('link', { name: /email-guardrail/ }).waitFor();
   await page.getByRole('link', { name: /tool-access/ }).waitFor();
 
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, and the fleet view showed the runtimes');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, the fleet view showed the runtimes, and the decisions of a runtime were found by policy, outcome and time with the trace of one');
 } catch (e) {
   failed = true;
   console.error(e);

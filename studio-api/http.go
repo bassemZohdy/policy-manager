@@ -295,6 +295,37 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		w.Write(b.Raw)
 	})
 
+	// Decision records from runtimes (FR-5.4, ADR-026) arrive with the
+	// key of the bundle endpoint, for the environment it names.
+	mux.HandleFunc("POST /v1/decisions", func(w http.ResponseWriter, r *http.Request) {
+		if !o.Bundles || !s.DecisionsEnabled {
+			fail(w, errf(CodeDisabled, "the decision store is switched off (studio.decisions.enabled)"))
+			return
+		}
+		if !bundleCaller(r) {
+			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
+			return
+		}
+		environment, e := s.RuntimeEnvironment(r.URL.Query().Get("environment"))
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		var in struct {
+			Records []json.RawMessage `json:"records"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			fail(w, e)
+			return
+		}
+		res, e := s.IngestDecisions(r.Context(), environment, r.Header.Get(HeaderInstance), in.Records)
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	})
+
 	// The notification stream (FR-3.4, FR-8.13) belongs to the bundle
 	// endpoint: the same switch and key, and its own switch on top. An
 	// event says only that an environment has a new bundle, and which.
@@ -893,6 +924,86 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		}
 		out, e := s.WithdrawReview(r.Context(), rv.ID)
 		return 200, out, e
+	})
+
+	// The decision explorer (FR-2.16, ADR-026). Records hold request
+	// inputs, so they need the permission of the audit log, and a role
+	// limited to a namespace reads the decisions of its policies.
+	decisionsOf := func(r *http.Request, policy string) *Error {
+		caller := identityOf(r.Context())
+		if caller.CanEverywhere(PermAudit) {
+			return nil
+		}
+		if policy == "" {
+			return errf(CodeForbidden, "your roles hold the permission 'audit' for single namespaces only: name a policy with ?policy=")
+		}
+		ns, found, e := s.PolicyNamespace(r.Context(), policy)
+		if e != nil {
+			return e
+		}
+		if !found || !caller.CanIn(PermAudit, ns) {
+			return forbiddenIn(PermAudit, ns)
+		}
+		return nil
+	}
+	api("GET /v1/decisions", PermAudit, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		q := r.URL.Query()
+		f := DecisionFilter{Policy: q.Get("policy"), Environment: q.Get("environment"), Status: q.Get("status"), Outcome: q.Get("outcome"), Before: q.Get("before"), Limit: 100}
+		if f.Policy != "" && !validID(f.Policy) {
+			return 0, nil, errf(CodeMalformed, "'policy' is not a policy id")
+		}
+		if f.Before != "" && !decisionID.MatchString(f.Before) {
+			return 0, nil, errf(CodeMalformed, "'before' is not the id of a decision")
+		}
+		switch v := q.Get("shadow"); v {
+		case "":
+		case "true", "false":
+			shadow := v == "true"
+			f.Shadow = &shadow
+		default:
+			return 0, nil, errf(CodeMalformed, "'shadow' is true or false")
+		}
+		switch v := q.Get("differs"); v {
+		case "", "false":
+		case "true":
+			f.Differs = true
+		default:
+			return 0, nil, errf(CodeMalformed, "'differs' is true or false")
+		}
+		for name, at := range map[string]*time.Time{"from": &f.From, "to": &f.To} {
+			if v := q.Get(name); v != "" {
+				t, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					return 0, nil, errf(CodeMalformed, "'%s' must be a time in RFC 3339 form, for example 2026-12-11T08:00:00Z", name)
+				}
+				*at = t
+			}
+		}
+		if v := q.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 500 {
+				return 0, nil, errf(CodeMalformed, "'limit' is an integer from 1 to 500")
+			}
+			f.Limit = n
+		}
+		if e := decisionsOf(r, f.Policy); e != nil {
+			return 0, nil, e
+		}
+		list, e := s.ListDecisions(r.Context(), f)
+		if e != nil {
+			return 0, nil, e
+		}
+		return 200, map[string]any{"decisions": list, "enabled": s.DecisionsEnabled, "retentionSeconds": int64(s.DecisionRetention / time.Second)}, nil
+	})
+	api("GET /v1/decisions/{decision}", PermAudit, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		d, e := s.GetDecision(r.Context(), r.PathValue("decision"))
+		if e != nil {
+			return 0, nil, e
+		}
+		if e := decisionsOf(r, d.Policy); e != nil {
+			return 0, nil, e
+		}
+		return 200, d, nil
 	})
 
 	var files http.Handler

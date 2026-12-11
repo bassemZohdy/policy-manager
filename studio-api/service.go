@@ -111,7 +111,11 @@ type Service struct {
 	ReviewRequired bool
 	MaxPolicyBytes int
 	MaxRules       int
-	Now            func() time.Time
+	// The decision store (ADR-026): whether records are taken and shown,
+	// and how long one is kept.
+	DecisionsEnabled  bool
+	DecisionRetention time.Duration
+	Now               func() time.Time
 	// Announce, when set, is told the new bundle of an environment after
 	// the change that built it is stored (FR-3.4).
 	Announce func(environment, hash string)

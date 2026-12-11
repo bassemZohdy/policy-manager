@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the PostgreSQL driver
@@ -109,6 +111,28 @@ var migrations = []string{
 	);
 	CREATE INDEX pm_reviews_policy ON pm_reviews (policy_id, id);
 	CREATE INDEX pm_reviews_status ON pm_reviews (status, id);`,
+	// The decision store (ADR-026): one row per decision record, removed
+	// when older than the retention.
+	`CREATE TABLE pm_decisions (
+		id          text PRIMARY KEY,
+		time        timestamptz NOT NULL,
+		received_at timestamptz NOT NULL,
+		environment text NOT NULL,
+		runtime     text NOT NULL,
+		policy_id   text NOT NULL,
+		version     integer NOT NULL,
+		status      text NOT NULL,
+		outcome     text NOT NULL,
+		mode        text NOT NULL,
+		shadow      boolean NOT NULL,
+		differs     boolean NOT NULL,
+		interface   text NOT NULL,
+		caller      text NOT NULL,
+		latency_us  bigint NOT NULL,
+		document    text NOT NULL
+	);
+	CREATE INDEX pm_decisions_time ON pm_decisions (time DESC, id DESC);
+	CREATE INDEX pm_decisions_policy ON pm_decisions (policy_id, time DESC, id DESC);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -216,6 +240,116 @@ func (s *PostgresStore) ReportRuntime(ctx context.Context, r RuntimeStatus) erro
 			push = EXCLUDED.push, started_at = EXCLUDED.started_at, poll_seconds = EXCLUDED.poll_seconds, last_seen = EXCLUDED.last_seen`,
 		r.ID, r.Environment, r.Bundle, r.LastError, r.Push, started, r.PollSeconds, r.LastSeen)
 	return err
+}
+
+const decisionColumns = `id, time, environment, runtime, policy_id, version, status, outcome, mode, shadow, differs, interface, caller, latency_us`
+
+func scanDecision(row interface{ Scan(...any) error }, d *DecisionSummary, more ...any) error {
+	err := row.Scan(append([]any{&d.ID, &d.Time, &d.Environment, &d.Runtime, &d.Policy, &d.Version, &d.Status, &d.Outcome, &d.Mode, &d.Shadow, &d.Differs, &d.Interface, &d.Caller, &d.LatencyMicros}, more...)...)
+	d.Time = d.Time.UTC()
+	return err
+}
+
+func (s *PostgresStore) AddDecisions(ctx context.Context, records []StoredDecision) (int, error) {
+	if len(records) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO pm_decisions (`+decisionColumns+`, received_at, document)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (id) DO NOTHING`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	added := 0
+	for _, d := range records {
+		res, err := stmt.ExecContext(ctx, d.ID, d.Time, d.Environment, d.Runtime, d.Policy, d.Version, d.Status, d.Outcome, d.Mode, d.Shadow, d.Differs,
+			d.Interface, d.Caller, d.LatencyMicros, d.ReceivedAt, string(d.Record))
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		added += int(n)
+	}
+	return added, tx.Commit()
+}
+
+func (s *PostgresStore) Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+	where, args := []string{"true"}, []any{}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.Policy != "" {
+		add("policy_id = ?", f.Policy)
+	}
+	if f.Environment != "" {
+		add("environment = ?", f.Environment)
+	}
+	if f.Status != "" {
+		add("status = ?", f.Status)
+	}
+	if f.Outcome != "" {
+		add("outcome = ?", f.Outcome)
+	}
+	if f.Shadow != nil {
+		add("shadow = ?", *f.Shadow)
+	}
+	if f.Differs {
+		where = append(where, "differs")
+	}
+	if !f.From.IsZero() {
+		add("time >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		add("time < ?", f.To)
+	}
+	if f.Before != "" {
+		add("(time, id) < (SELECT time, id FROM pm_decisions WHERE id = ?)", f.Before)
+	}
+	args = append(args, f.Limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+decisionColumns+` FROM pm_decisions WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY time DESC, id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []DecisionSummary{}
+	for rows.Next() {
+		var d DecisionSummary
+		if err := scanDecision(rows, &d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) Decision(ctx context.Context, id string) (*StoredDecision, error) {
+	var d StoredDecision
+	var doc string
+	err := scanDecision(s.db.QueryRowContext(ctx, `SELECT `+decisionColumns+`, received_at, document FROM pm_decisions WHERE id = $1`, id), &d.DecisionSummary, &d.ReceivedAt, &doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.ReceivedAt, d.Record = d.ReceivedAt.UTC(), json.RawMessage(doc)
+	return &d, nil
+}
+
+func (s *PostgresStore) PurgeDecisions(ctx context.Context, before time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM pm_decisions WHERE time < $1`, before)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 func (s *PostgresStore) Runtimes(ctx context.Context) ([]RuntimeStatus, error) {

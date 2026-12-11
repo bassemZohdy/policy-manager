@@ -48,5 +48,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [023](023-shadow-and-advisory-modes.md) | Shadow and advisory modes | Proposed (implemented 2026-12-11) | D19 | FEAT-006.1 |
 | [024](024-namespaces-and-namespace-constraints.md) | Namespaces, namespace constraints and roles limited to a namespace | Proposed (implemented 2026-12-11) | D20 | FEAT-006.2 |
 | [025](025-review-and-approval.md) | Review and approval before publish or promotion | Proposed (implemented 2026-12-11) | D21 | FEAT-006.3 |
+| [026](026-decision-store-and-explorer.md) | Decision records shipped to a store in Studio, with retention and an explorer | Proposed (implemented 2026-12-11) | D22 | FEAT-006.4 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.

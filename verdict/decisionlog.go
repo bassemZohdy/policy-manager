@@ -1,8 +1,11 @@
 package verdict
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -11,6 +14,9 @@ import (
 
 // Record is one decision-log record (FR-5.1, FR-8.9).
 type Record struct {
+	// ID is unique to the record: a prefix drawn at start and a counter.
+	// A store uses it to take a record once, however often it is sent.
+	ID        string         `json:"id"`
 	Time      string         `json:"time"`
 	Interface string         `json:"interface"`
 	Caller    string         `json:"caller"`
@@ -60,9 +66,15 @@ type decisionLog struct {
 
 func newDecisionLog(sink DecisionSink, includeInput bool, dropped func()) *decisionLog {
 	l := &decisionLog{sink: sink, ch: make(chan Record, 4096), done: make(chan struct{}), includeInput: includeInput, dropped: dropped}
+	var seed [8]byte
+	rand.Read(seed[:])
+	prefix := hex.EncodeToString(seed[:]) + "-"
 	go func() {
 		defer close(l.done)
+		n := uint64(0)
 		for r := range l.ch {
+			n++
+			r.ID = prefix + strconv.FormatUint(n, 10)
 			// Redaction (FR-5.3) happens here, off the decision path, and
 			// before the only call that hands a record to a sink.
 			r.Input, r.Output = r.redact.Apply(r.Input, r.Output)

@@ -48,7 +48,15 @@ Open `records-access`, add or change a rule, try it in the **Test** tab, then
 choose **Save and publish**. Verdict picks up the new version within two
 seconds; repeat step 3 to see the new answer and the new version in the trace.
 
-**5. Stop**
+**5. Look at the decisions**
+
+In Studio choose **Decisions**. Every request of steps 2 and 3 is there a few
+seconds after it was answered. Filter by policy, outcome or time, and choose
+**Trace** on a row to see the input, the answer and the rules that were
+evaluated. The demo keeps decisions for seven days
+(`PM_DEMO_DECISION_RETENTION`).
+
+**6. Stop**
 
 ```bash
 docker compose down

@@ -43,6 +43,16 @@ export interface Runtime {
   bundle?: string; expectedBundle?: string; lastSeen: string; startedAt?: string; pollSeconds?: number;
   push?: 'connected' | 'disconnected'; lastError?: string;
 }
+export interface DecisionSummary {
+  id: string; time: string; environment: string; runtime?: string; policy: string; version: number; status: string; outcome?: string;
+  mode?: string; shadow: boolean; differs: boolean; interface?: string; caller?: string; latencyMicros: number;
+}
+export interface DecisionRecord {
+  input?: Record<string, unknown>; output: Output; bundle?: string;
+  answered?: { version: number; status: string; outcome?: unknown; differs: boolean };
+}
+export interface StoredDecision extends DecisionSummary { receivedAt: string; record: DecisionRecord }
+export interface DecisionFilter { policy?: string; status?: string; outcome?: string; shadow?: boolean; differs?: boolean; from?: string; to?: string; before?: string; limit?: number }
 export interface Environment { name: string; policies: number; bundle?: string; updatedAt?: string }
 
 export class ApiError extends Error {
@@ -144,6 +154,12 @@ export const api = {
   approveReview: (id: number, reason?: string) => call<{ review: Review }>('POST', `/v1/reviews/${id}/approve`, reason ? { reason } : {}),
   rejectReview: (id: number, reason: string) => call<Review>('POST', `/v1/reviews/${id}/reject`, { reason }),
   withdrawReview: (id: number) => call<Review>('POST', `/v1/reviews/${id}/withdraw`),
+  listDecisions: (f: DecisionFilter) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(f)) if (v !== undefined && v !== '') params.set(k, String(v));
+    return call<{ decisions: DecisionSummary[]; enabled: boolean; retentionSeconds: number }>('GET', `/v1/decisions?${params}`);
+  },
+  getDecision: (id: string) => call<StoredDecision>('GET', `/v1/decisions/${encodeURIComponent(id)}`),
   listRuntimes: () => call<{ runtimes: Runtime[] }>('GET', '/v1/runtimes').then(r => r.runtimes),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

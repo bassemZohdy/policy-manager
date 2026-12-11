@@ -43,6 +43,32 @@ type Runtime struct {
 	listener   net.Listener
 	serveErr   chan error
 	ownStore   bool
+	stopPurge  chan struct{} // closed at shutdown; nil without a decision store
+	purgeDone  chan struct{}
+}
+
+// purgeDecisions removes decision records older than the retention, now
+// and then at intervals, until Shutdown.
+func (r *Runtime) purgeDecisions() {
+	defer close(r.purgeDone)
+	tick := time.NewTicker(purgeInterval(r.svc.DecisionRetention))
+	defer tick.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		n, err := r.svc.PurgeDecisions(ctx)
+		cancel()
+		switch {
+		case err != nil:
+			r.log.Warn("removing old decision records failed; it is tried again", "error", err.Error())
+		case n > 0:
+			r.log.Info("removed decision records older than the retention", "records", n, "retention", r.svc.DecisionRetention.String())
+		}
+		select {
+		case <-tick.C:
+		case <-r.stopPurge:
+			return
+		}
+	}
 }
 
 // New builds Studio from a validated configuration: it opens the Registry
@@ -98,6 +124,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	}
 	r.svc = &Service{
 		Store: store, Engines: engines, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
+		DecisionsEnabled: cfg.Bool("decisions.enabled"), DecisionRetention: cfg.Duration("decisions.retention"),
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
 	}
 	if r.svc.ReviewRequiredAnywhere() && cfg.String("auth.mode") != "oidc" {
@@ -208,8 +235,12 @@ func (r *Runtime) Start() error {
 		r.srv.RegisterOnShutdown(r.push.Close)
 		go r.push.Run()
 	}
+	if r.svc.DecisionsEnabled {
+		r.stopPurge, r.purgeDone = make(chan struct{}), make(chan struct{})
+		go r.purgeDecisions()
+	}
 	r.log.Info("studio listening", "address", r.Addr(), "bundleNotification", r.push != nil,
-		"api", r.cfg.Bool("interfaces.api.enabled"), "ui", r.cfg.Bool("interfaces.ui.enabled"), "bundles", r.cfg.Bool("interfaces.bundles.enabled"))
+		"api", r.cfg.Bool("interfaces.api.enabled"), "ui", r.cfg.Bool("interfaces.ui.enabled"), "bundles", r.cfg.Bool("interfaces.bundles.enabled"), "decisionStore", r.svc.DecisionsEnabled)
 	go func() {
 		if err := r.srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			r.serveErr <- err
@@ -229,6 +260,11 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 	if r.srv != nil {
 		err = r.srv.Shutdown(ctx)
+	}
+	if r.stopPurge != nil {
+		close(r.stopPurge)
+		<-r.purgeDone
+		r.stopPurge = nil
 	}
 	if r.ownStore {
 		if cerr := r.svc.Store.Close(); err == nil {

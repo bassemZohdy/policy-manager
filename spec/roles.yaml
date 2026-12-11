@@ -20,20 +20,20 @@ permissions:
   - id: publish
     description: Publish a draft as the next version, which makes it active in the first environment, and promote a version to a later environment
   - id: audit
-    description: Read the audit log
+    description: Read the audit log and the stored decisions, which hold request inputs
   - id: review
     description: Approve or reject a publish or a promotion that waits for review. Nobody approves a change they asked for or wrote
   - id: configure
     description: Add, replace and remove custom profiles
 roles:
   - id: viewer
-    description: Reads everything except the audit log
+    description: Reads everything except the audit log and the stored decisions
     permissions: [read]
   - id: author
     description: Writes policies and their tests, cannot publish
     permissions: [read, write]
   - id: reviewer
-    description: Reads policies and the audit log, and decides the changes that wait for review
+    description: Reads policies, the audit log and the stored decisions, and decides the changes that wait for review
     permissions: [read, audit, review]
   - id: publisher
     description: Publishes what authors wrote, cannot write

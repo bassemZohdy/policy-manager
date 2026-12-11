@@ -322,7 +322,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-5.1 | Every decision emits a structured record: timestamp, policy, version, bundle hash, input, output, trace, latency, caller identity. Phase 1 writes JSON lines to stdout. | 1 |
+| FR-5.1 | Every decision emits a structured record: an id, timestamp, policy, version, bundle hash, input, output, trace, latency, caller identity. Phase 1 writes JSON lines to stdout. | 1 |
 | FR-5.2 | Logging is asynchronous and never blocks a decision. A bounded buffer drops and counts overflow. | 2 |
 | FR-5.3 | Per-policy field redaction or masking in logs: `log.redact` in the policy ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-5.4 | Log shipping to a store, with retention settings. | 3 |
@@ -507,6 +507,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D19 | Shadow and advisory modes | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: the mode belongs to the version; a shadow version is evaluated and logged next to the version that keeps answering, and an advisory version answers with its result marked as not binding ([ADR-023](docs/adr/023-shadow-and-advisory-modes.md)). |
 | D20 | Namespaces and their constraints | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a policy names a namespace in a field fixed at creation, namespaces and what they require are declared in a file and checked with every validation, and a role can be limited to one namespace as `role@namespace` ([ADR-024](docs/adr/024-namespaces-and-namespace-constraints.md)). |
 | D21 | Review and approval | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: where review is required, a publish or a promotion is a request that the approval of a second person carries out; the approver is neither the one who asked nor an author of the draft ([ADR-025](docs/adr/025-review-and-approval.md)). |
+| D22 | Decision store and explorer | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict ships decision records in batches to Studio, off the decision path and best effort; Studio keeps them in the Registry store for a retention and shows them with filters and the trace of each ([ADR-026](docs/adr/026-decision-store-and-explorer.md)). |
 
 Where each decision is recorded:
 
@@ -530,6 +531,7 @@ Where each decision is recorded:
 | D19 | ADR-023 |
 | D20 | ADR-024 |
 | D21 | ADR-025 |
+| D22 | ADR-026 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

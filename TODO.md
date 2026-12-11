@@ -12,9 +12,9 @@
   - [x] **FEAT-006.3** · high · Review and approval before publish or promotion (FR-2.15)
     - Done when: with review required, a publish and a promotion wait for the approval of a second person with the review permission, the author cannot approve their own change, and request, approval and refusal are in the audit log; `bash .todo/check.sh`
     - Links: Depends: FEAT-006.2
-  - [/] **FEAT-006.4** · high · Decision data: log shipping to a store with retention, and a decision log explorer with the trace of each decision (FR-5.4, FR-2.16)
+  - [x] **FEAT-006.4** · high · Decision data: log shipping to a store with retention, and a decision log explorer with the trace of each decision (FR-5.4, FR-2.16)
     - Done when: decisions of a running Verdict reach a store without blocking a decision, records older than the retention are removed, and the UI filters them by policy, outcome and time and shows one decision's trace; `bash .todo/check.sh`
-  - [ ] **FEAT-006.5** · mid · What-if: replay stored inputs against another version and compare the outputs (FR-5.5)
+  - [/] **FEAT-006.5** · mid · What-if: replay stored inputs against another version and compare the outputs (FR-5.5)
     - Done when: the stored inputs of a policy are replayed against a draft or a version and the answer lists the decisions that would change, used to compare a shadow policy with live traffic; `bash .todo/check.sh`
     - Links: Depends: FEAT-006.1, FEAT-006.4
   - [ ] **FEAT-006.6** · high · Gradual rollout and instant rollback to the previous bundle (FR-3.6)

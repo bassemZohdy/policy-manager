@@ -48,6 +48,9 @@ func newMetrics() *metrics {
 			"verdict_bundle_push_events_total":              "Bundle notifications received.",
 			"verdict_ready":                                 "1 when a bundle is loaded and decisions are served.",
 			"verdict_decision_log_dropped_total":            "Decision records dropped because the log buffer was full.",
+			"verdict_decision_shipped_total":                "Decision records the decision store accepted (decisionLog.ship).",
+			"verdict_decision_ship_dropped_total":           "Decision records not shipped, by reason: buffer-full, too-large, refused by the store, or unsent at shutdown.",
+			"verdict_decision_ship_failures_total":          "Attempts to send a batch of decision records that failed.",
 		},
 	}
 }

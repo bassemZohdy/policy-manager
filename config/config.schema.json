@@ -171,6 +171,36 @@
               "description": "Whether a record carries the request input.",
               "type": "boolean",
               "default": true
+            },
+            "ship": {
+              "description": "Shipping decision records to a store (FR-5.4, ADR-026).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Send every decision record to the decision store of Studio as well, in batches and off the decision path. Records wait in a bounded buffer; when the store is slow or away the oldest batch is tried again and what does not fit is dropped and counted (verdict_decision_ship_dropped_total), so a decision and the local log never wait. The request uses sync.apiKey and sync.environment. Needs decisions.enabled on Studio.",
+                  "type": "boolean",
+                  "default": false
+                },
+                "url": {
+                  "description": "URL records are sent to. Empty derives it from sync.url by replacing the final /bundles/latest with /decisions, which is right for Studio.",
+                  "type": "string",
+                  "pattern": "^(https?://[^\\s]+)?$",
+                  "default": ""
+                },
+                "batchSize": {
+                  "description": "Most records in one request. A request also stays under 512 KiB.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "default": 200
+                },
+                "interval": {
+                  "description": "Longest time a record waits for a batch to fill before it is sent.",
+                  "$ref": "#/$defs/duration",
+                  "default": "2s"
+                }
+              }
             }
           }
         },
@@ -461,6 +491,23 @@
               "description": "Every publish and every promotion waits for the approval of a second person with the review permission (FR-2.15, ADR-025): the request is stored, and approving it performs the change. The one who asked, and for a publish whoever wrote the draft, cannot approve. Needs auth.mode oidc, so that people can be told apart. A namespace can require review for itself in the namespaces file.",
               "type": "boolean",
               "default": false
+            }
+          }
+        },
+        "decisions": {
+          "description": "The decision store (FR-5.4, FR-2.16, ADR-026).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Take decision records from runtimes (verdict.decisionLog.ship) and keep them in the Registry store, where the decision explorer of the UI and GET /v1/decisions read them. A record holds the request input unless the runtime leaves it out (verdict.decisionLog.includeInput) or the policy redacts it (log.redact). Records arrive on the bundle endpoint's key, so this needs interfaces.bundles.enabled.",
+              "type": "boolean",
+              "default": false
+            },
+            "retention": {
+              "description": "How long a decision record is kept, counted from the time of the decision. Older records are removed in the background.",
+              "$ref": "#/$defs/duration",
+              "default": "720h"
             }
           }
         },

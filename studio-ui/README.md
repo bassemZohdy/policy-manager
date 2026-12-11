@@ -34,7 +34,7 @@ After changing anything under `src/`, run `npm run build` and commit the changed
 | --- | --- |
 | `src/api.ts` | Studio API client and types |
 | `src/auth.ts` | Sign-in with an identity provider (authorization code flow with PKCE) |
-| `src/app.tsx` | Shell, routing, policy list, editor tabs, the Runtimes page |
+| `src/app.tsx` | Shell, routing, policy list, editor tabs, and the Reviews, Decisions and Runtimes pages |
 | `src/form.tsx` | The policy form (about, input, outcome, rules, defaults) |
 | `src/builder.tsx` | The condition builder of a rule and the decision table editor |
 | `src/conditions.ts` | Reads and writes the conditions the builder can show; tested by `test/conditions.test.mjs` (`npm test`) |

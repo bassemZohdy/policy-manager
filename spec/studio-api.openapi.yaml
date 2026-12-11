@@ -1367,6 +1367,169 @@ paths:
                       - { id: verdict-7c9d4-q8r2m, environment: prod, status: failing, expectedBundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', lastSeen: '2026-12-11T10:32:01Z', pollSeconds: 10, lastError: 'the bundle is not signed' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/decisions:
+    post:
+      tags: [bundles]
+      operationId: storeDecisions
+      summary: Store decision records of a runtime
+      description: |
+        Verdict sends its decision records here when
+        `verdict.decisionLog.ship.enabled` is set (FR-5.4, ADR-026), in
+        batches of at most 1000 records and at most
+        `studio.interfaces.maxRequestBytes`. The endpoint needs
+        `studio.decisions.enabled` and belongs to the bundle endpoint: the
+        same switch, the same key and the same rules for the environment.
+
+        A record is the JSON object Verdict writes to its decision log:
+        `id`, `time`, `interface`, `caller`, `policy`, `version`, `bundle`,
+        `input`, `output` with its trace, `latencyMicros`, and for the
+        record of a shadow version `shadow` and `answered`. Studio keeps
+        the record as sent. A record that is malformed, larger than 256 KiB,
+        dated more than five minutes ahead or older than the retention is
+        counted as rejected and the rest of the batch is stored. A record
+        whose `id` is already stored is counted as a duplicate, so a batch
+        can be sent again.
+      security:
+        - {}
+        - bundleKey: []
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment the runtime serves. Required when Studio has more than one environment.
+          schema: { type: string }
+        - name: X-Verdict-Instance
+          in: header
+          description: The name of the runtime instance that sends the records. A value that does not match its pattern is ignored.
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [records]
+              properties:
+                records:
+                  type: array
+                  maxItems: 1000
+                  items: { type: object }
+            examples:
+              one:
+                value:
+                  records:
+                    - { id: 9f2c1a7b3d4e5f60-17, time: '2026-12-11T10:32:00.120Z', interface: http, caller: checkout, policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', input: { hour: 3 }, output: { status: FIRED, outcome: DENY, obligations: [], trace: { policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night, status: FIRED }] } }, latencyMicros: 85 }
+      responses:
+        '200':
+          description: What became of the records.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecisionIngest' }
+              examples:
+                stored:
+                  value: { stored: 1, duplicates: 0, rejected: 0 }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404':
+          description: The environment is unknown (`NOT_FOUND`), or the decision store or the bundle endpoint is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    get:
+      tags: [operations]
+      operationId: listDecisions
+      x-permission: audit
+      summary: Stored decisions, newest first
+      description: |
+        The decision records runtimes sent (FR-2.16, ADR-026), without
+        their input and trace; `GET /v1/decisions/{decision}` returns one
+        in full. A record is removed when its decision is older than
+        `studio.decisions.retention`.
+
+        Records hold request inputs, so reading them needs the permission
+        of the audit log. A role limited to a namespace names a policy of
+        that namespace with `policy`.
+
+        `enabled` is false when the decision store is switched off; the
+        list is then empty.
+      parameters:
+        - { name: policy, in: query, required: false, schema: { type: string }, description: Only the decisions of this policy. }
+        - { name: environment, in: query, required: false, schema: { type: string }, description: Only decisions made in this environment. }
+        - { name: status, in: query, required: false, schema: { type: string }, description: 'Only decisions with this status, for example FIRED, NOT_APPLICABLE or INDETERMINATE.' }
+        - { name: outcome, in: query, required: false, schema: { type: string }, description: 'Only decisions with this outcome. A string outcome is compared as it is, any other value as compact JSON.' }
+        - { name: shadow, in: query, required: false, schema: { type: boolean }, description: 'true: only what shadow versions said. false: only what callers received.' }
+        - { name: differs, in: query, required: false, schema: { type: boolean }, description: 'true: only the records of shadow versions whose result is not what the caller received.' }
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time }, description: Only decisions made at this time or later. }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time }, description: Only decisions made before this time. }
+        - { name: before, in: query, required: false, schema: { type: string }, description: Only decisions older than the one with this id. Pass the id of the last record to read the next page. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: The decisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [decisions, enabled, retentionSeconds]
+                properties:
+                  decisions:
+                    type: array
+                    items: { $ref: '#/components/schemas/DecisionSummary' }
+                  enabled: { type: boolean }
+                  retentionSeconds: { type: integer, minimum: 0, description: How long a record is kept. }
+              examples:
+                two:
+                  value:
+                    enabled: true
+                    retentionSeconds: 2592000
+                    decisions:
+                      - { id: 9f2c1a7b3d4e5f60-18, time: '2026-12-11T10:32:00.120Z', environment: prod, runtime: verdict-7c9d4-x2x8k, policy: maintenance-window, version: 4, status: NOT_APPLICABLE, mode: shadow, shadow: true, differs: true, interface: http, caller: checkout, latencyMicros: 40 }
+                      - { id: 9f2c1a7b3d4e5f60-17, time: '2026-12-11T10:32:00.120Z', environment: prod, runtime: verdict-7c9d4-x2x8k, policy: maintenance-window, version: 3, status: FIRED, outcome: DENY, mode: enforce, shadow: false, differs: false, interface: http, caller: checkout, latencyMicros: 85 }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/decisions/{decision}:
+    parameters:
+      - name: decision
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$' }
+    get:
+      tags: [operations]
+      operationId: getDecision
+      x-permission: audit
+      summary: One stored decision with its input, output and trace
+      responses:
+        '200':
+          description: The decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoredDecision' }
+              examples:
+                one:
+                  value:
+                    id: 9f2c1a7b3d4e5f60-17
+                    time: '2026-12-11T10:32:00.120Z'
+                    environment: prod
+                    runtime: verdict-7c9d4-x2x8k
+                    policy: maintenance-window
+                    version: 3
+                    status: FIRED
+                    outcome: DENY
+                    mode: enforce
+                    shadow: false
+                    differs: false
+                    interface: http
+                    caller: checkout
+                    latencyMicros: 85
+                    receivedAt: '2026-12-11T10:32:02Z'
+                    record: { id: 9f2c1a7b3d4e5f60-17, time: '2026-12-11T10:32:00.120Z', interface: http, caller: checkout, policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', input: { hour: 3 }, output: { status: FIRED, outcome: DENY, obligations: [], trace: { policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night, status: FIRED }] } }, latencyMicros: 85 }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 components:
   securitySchemes:
     token:
@@ -1376,7 +1539,7 @@ components:
     bundleKey:
       type: http
       scheme: bearer
-      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`. An environment that has keys of its own in `studio.interfaces.bundles.environmentKeys` accepts only those, for its bundle, its notification stream and its fleet reports.
+      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`. An environment that has keys of its own in `studio.interfaces.bundles.environmentKeys` accepts only those, for its bundle, its notification stream, its fleet reports and its decision records.
   parameters:
     ReviewId:
       name: review
@@ -1651,6 +1814,54 @@ components:
         policies: { type: integer, minimum: 0, description: How many policies are active in the environment. }
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
         updatedAt: { type: string, format: date-time }
+    DecisionIngest:
+      type: object
+      additionalProperties: false
+      required: [stored, duplicates, rejected]
+      properties:
+        stored: { type: integer, minimum: 0 }
+        duplicates: { type: integer, minimum: 0, description: Records that were stored before. }
+        rejected: { type: integer, minimum: 0, description: 'Records that are malformed, too large, dated ahead, or older than the retention.' }
+    DecisionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, time, environment, policy, version, status, shadow, differs, latencyMicros]
+      properties:
+        id: { type: string }
+        time: { type: string, format: date-time, description: When the decision was made. }
+        environment: { type: string }
+        runtime: { type: string, description: The instance that made the decision. }
+        policy: { type: string }
+        version: { type: integer, minimum: 0 }
+        status: { type: string }
+        outcome: { type: string, description: 'The outcome as text: a string outcome as it is, any other value as compact JSON. Absent when the decision has none.' }
+        mode: { type: string }
+        shadow: { type: boolean, description: The record of a shadow version; the caller did not receive this result. }
+        differs: { type: boolean, description: 'A shadow record whose result is not what the caller received.' }
+        interface: { type: string }
+        caller: { type: string }
+        latencyMicros: { type: integer, minimum: 0 }
+    StoredDecision:
+      type: object
+      additionalProperties: false
+      required: [id, time, environment, policy, version, status, shadow, differs, latencyMicros, receivedAt, record]
+      properties:
+        id: { type: string }
+        time: { type: string, format: date-time }
+        environment: { type: string }
+        runtime: { type: string }
+        policy: { type: string }
+        version: { type: integer, minimum: 0 }
+        status: { type: string }
+        outcome: { type: string }
+        mode: { type: string }
+        shadow: { type: boolean }
+        differs: { type: boolean }
+        interface: { type: string }
+        caller: { type: string }
+        latencyMicros: { type: integer, minimum: 0 }
+        receivedAt: { type: string, format: date-time }
+        record: { type: object, description: 'The record as the runtime sent it, with `input`, `output` and its trace.' }
     RuntimeList:
       type: object
       additionalProperties: false

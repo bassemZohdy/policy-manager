@@ -115,6 +115,10 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-026 (D22), the decision store**, is Proposed. Open in it: whether
+  reading decisions gets a permission of its own (it shares `audit`),
+  whether the number of stored records should be bounded or sampled, and
+  whether another store adapter is wanted.
 - **ADR-025 (D21), review and approval**, is Proposed. Open in it:
   whether an emergency bypass is wanted, whether more than one approval or
   review only for chosen environments is needed, and whether the
@@ -248,4 +252,14 @@ who asked nor an author of the draft; saving the draft makes the request
 outdated. Review needs `auth.mode: oidc`. Reviews are in `pm_reviews`
 (a new migration) and in the UI under History and Reviews.
 
-Next in the backlog: FEAT-006.4 (decision store and explorer).
+FEAT-006.4 is done: with `verdict.decisionLog.ship.enabled`, Verdict
+sends its decision records in batches to `POST /v1/decisions` of Studio
+(`verdict/ship.go`), off the decision path and best effort; with
+`studio.decisions.enabled`, Studio keeps them (`studio-api/decisions.go`,
+table `pm_decisions`, a new migration), removes those older than
+`studio.decisions.retention`, and shows them on the Decisions page with
+filters and the trace of one (ADR-026). Every decision record now has an
+`id`. Reading decisions needs the permission `audit`. The Compose demo
+switches both sides on.
+
+Next in the backlog: FEAT-006.5 (what-if replay).

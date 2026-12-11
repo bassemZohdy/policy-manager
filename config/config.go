@@ -789,6 +789,14 @@ func (c *Config) crossChecks() []string {
 				problems = append(problems, "verdict.sync.push.idleTimeout must be at least 1s")
 			}
 		}
+		if c.Bool("decisionLog.ship.enabled") {
+			if c.String("decisionLog.ship.url") == "" && DecisionsURL(c.String("sync.url")) == "" {
+				problems = append(problems, "verdict.decisionLog.ship.url is required: verdict.sync.url is empty or does not end in /bundles/latest, so the address of the decision store cannot be derived from it")
+			}
+			if c.Duration("decisionLog.ship.interval") < 100*time.Millisecond {
+				problems = append(problems, "verdict.decisionLog.ship.interval must be at least 100ms")
+			}
+		}
 		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") && !c.Bool("interfaces.http.endpoints.batch") {
 			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide and .batch are false and verdict.interfaces.grpc is off")
 		}
@@ -796,6 +804,14 @@ func (c *Config) crossChecks() []string {
 		listen("interfaces.listen")
 		if c.Bool("review.required") && c.String("auth.mode") != "oidc" {
 			problems = append(problems, "studio.review.required needs studio.auth.mode oidc: a review is the approval of a second person, and with a shared token or without authentication Studio cannot tell people apart")
+		}
+		if c.Bool("decisions.enabled") {
+			if !c.Bool("interfaces.bundles.enabled") {
+				problems = append(problems, "studio.decisions.enabled needs studio.interfaces.bundles.enabled: runtimes send decision records with the key of the bundle endpoint")
+			}
+			if c.Duration("decisions.retention") < time.Minute {
+				problems = append(problems, "studio.decisions.retention must be at least 1m")
+			}
 		}
 		if c.String("auth.mode") == "oidc" {
 			problems = append(problems, c.tokenIssuer("studio.auth.oidc", "auth.oidc", "oidc")...)

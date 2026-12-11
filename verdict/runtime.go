@@ -56,6 +56,7 @@ type Runtime struct {
 	log         *slog.Logger
 	metrics     *metrics
 	dlog        *decisionLog
+	shipper     *shipper       // nil unless decisionLog.ship.enabled
 	environment string         // the environment whose bundles are accepted; empty accepts any
 	acceptOlder bool           // accept a bundle that is not newer than the active one (ADR-022)
 	verifier    *sign.Verifier // nil: bundle signatures are not checked
@@ -169,6 +170,18 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		} else {
 			sink = &JSONLines{W: os.Stdout}
 		}
+	}
+	if cfg.Bool("decisionLog.ship.enabled") {
+		target := cfg.String("decisionLog.ship.url")
+		if target == "" {
+			target = config.DecisionsURL(cfg.String("sync.url"))
+		}
+		r.shipper, err = newShipper(target, r.environment, cfg.String("sync.apiKey"), r.instance, &http.Client{Timeout: r.syncTimeout},
+			int(cfg.Int("decisionLog.ship.batchSize")), cfg.Duration("decisionLog.ship.interval"), r.log, r.metrics)
+		if err != nil {
+			return nil, fmt.Errorf("decisionLog.ship.url: %w", err)
+		}
+		sink = sinks{sink, r.shipper}
 	}
 	r.dlog = newDecisionLog(sink, cfg.Bool("decisionLog.includeInput"), func() { r.metrics.inc("verdict_decision_log_dropped_total", "") })
 	r.metrics.set("verdict_ready", "", 0)
@@ -347,6 +360,9 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 	r.closeListeners()
 	r.dlog.close()
+	if r.shipper != nil {
+		r.shipper.close()
+	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
 	}
