@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, clearToken, setToken, setUnauthenticatedHandler } from './api';
-import type { Doc, Draft, Issue, Output, PolicySummary, Profile, Validation, Version, VersionSummary } from './api';
+import type { Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -206,7 +206,9 @@ function OutputView({ output }: { output: Output }) {
   );
 }
 
-function TestConsole({ doc }: { doc: Doc }) {
+function TestConsole({ id, doc }: { id: string; doc: Doc }) {
+  const [ranInput, setRanInput] = useState<Record<string, unknown> | null>(null);
+  const [saved, setSaved] = useState(0);
   const [input, setInput] = useState<unknown>(() => sampleInput(doc.inputSchema));
   const [output, setOutput] = useState<Output | null>(null);
   const [error, setError] = useState('');
@@ -217,6 +219,7 @@ function TestConsole({ doc }: { doc: Doc }) {
     try {
       if (typeof input !== 'object' || input === null || Array.isArray(input)) throw new Error('The input must be a JSON object.');
       setOutput(await api.testRun(doc, input as Record<string, unknown>));
+      setRanInput(input as Record<string, unknown>);
     } catch (e) {
       setOutput(null);
       if (e instanceof ApiError && e.code === 'INVALID_POLICY') { setError('Fix the errors in the policy before testing it.'); setIssues(e.details?.issues ?? []); } else setError(message(e));
@@ -234,17 +237,101 @@ function TestConsole({ doc }: { doc: Doc }) {
       {error && <p class="field-error" role="alert">{error}</p>}
       <IssueList issues={issues} />
       {output && <OutputView output={output} />}
+      {output && ranInput && <SaveCase id={id} input={ranInput} output={output} done={() => setSaved(n => n + 1)} />}
+      <SavedTests id={id} refresh={saved} />
     </section>
+  );
+}
+
+// SaveCase keeps the run that was just made as a saved test case: this
+// input must keep giving this status and outcome.
+function SaveCase(props: { id: string; input: Record<string, unknown>; output: Output; done: () => void }) {
+  const [name, setName] = useState('');
+  const [error, setError] = useState('');
+  const save = async () => {
+    setError('');
+    try {
+      const tests = await api.getTests(props.id);
+      if (tests.some(t => t.name === name.trim())) throw new Error(`There is already a test case named ${name.trim()}.`);
+      const expect: Record<string, unknown> = { status: props.output.status };
+      if (props.output.outcome !== undefined) expect.outcome = props.output.outcome;
+      await api.putTests(props.id, [...tests, { name: name.trim(), input: props.input, expect }]);
+      setName(''); props.done();
+    } catch (e) { setError(message(e)); }
+  };
+  return (
+    <div class="grid">
+      <TextField label="Keep this result as a test case" value={name} placeholder="what this case shows" onChange={setName}
+        hint="Saved test cases run before every publish. A draft that fails one is not published." />
+      <div class="row"><button type="button" onClick={save} disabled={!name.trim()}>Save test case</button></div>
+      {error && <p class="field-error" role="alert">{error}</p>}
+    </div>
+  );
+}
+
+function SavedTests({ id, refresh }: { id: string; refresh: number }) {
+  const [tests, setTests] = useState<TestCase[] | null>(null);
+  const [report, setReport] = useState<TestReport | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => { setReport(null); api.getTests(id).then(setTests).catch(e => setError(message(e))); }, [id, refresh]);
+  const run = () => { setError(''); api.runTests(id).then(setReport).catch(e => { setReport(null); setError(e instanceof ApiError && e.code === 'INVALID_POLICY' ? 'The saved draft has errors. Fix and save it, then run the test cases.' : message(e)); }); };
+  const remove = (name: string) => { setError(''); api.putTests(id, (tests ?? []).filter(t => t.name !== name)).then(t => { setTests(t); setReport(null); }).catch(e => setError(message(e))); };
+  const result = (name: string) => report?.results.find(r => r.name === name);
+  return (
+    <>
+      <h4>Saved test cases</h4>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {tests && tests.length === 0 && <p class="empty">None yet. Run the policy above, then keep the result as a test case.</p>}
+      {tests && tests.length > 0 && (
+        <>
+          <table class="trace">
+            <caption>Run against the saved draft, not unsaved changes in the editor</caption>
+            <thead><tr><th scope="col">Test case</th><th scope="col">Expects</th><th scope="col">Result</th><th scope="col"><span class="visually-hidden">Remove</span></th></tr></thead>
+            <tbody>
+              {tests.map(t => {
+                const r = result(t.name);
+                return (
+                  <tr key={t.name}>
+                    <td>{t.name}</td>
+                    <td><code>{JSON.stringify(t.expect)}</code></td>
+                    <td>{r ? (r.passed ? 'Passed' : <span class="field-error">Failed: {(r.failures ?? []).join('; ')}</span>) : 'Not run'}</td>
+                    <td><button type="button" class="quiet danger" onClick={() => remove(t.name)} aria-label={`Remove test case ${t.name}`}>Remove</button></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div class="row">
+            <button type="button" onClick={run}>Run saved test cases</button>
+            {report && <span role="status">{report.passed ? `All ${report.total} passed` : `${report.failed} of ${report.total} failed`}</span>}
+          </div>
+        </>
+      )}
+    </>
   );
 }
 
 // ---- history ---------------------------------------------------------
 
-function History({ id, refresh }: { id: string; refresh: number }) {
+function History({ id, refresh, draftRevision, restored }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void }) {
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [open, setOpen] = useState<Version | null>(null);
+  const [changes, setChanges] = useState<{ title: string; list: Change[] } | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { setOpen(null); api.listVersions(id).then(setVersions).catch(e => setError(message(e))); }, [id, refresh]);
+  useEffect(() => { setOpen(null); setChanges(null); api.listVersions(id).then(setVersions).catch(e => setError(message(e))); }, [id, refresh]);
+  const latest = versions?.[0]?.version;
+  // Compare a version with what is current: the draft when one is stored, else the latest version.
+  const compare = (v: number) => {
+    const to = draftRevision !== undefined ? 'draft' : String(latest);
+    setError('');
+    api.diff(id, String(v), to).then(list => setChanges({ title: `Changes from version ${v} to ${to === 'draft' ? 'the draft' : `version ${to}`}`, list })).catch(e => setError(message(e)));
+  };
+  const restore = (v: number) => {
+    if (draftRevision !== undefined && !confirm(`Replace the current draft of ${id} with version ${v}?`)) return;
+    setError('');
+    api.rollback(id, v, draftRevision).then(() => restored(v)).catch(e => setError(message(e)));
+  };
+  const show = (x: unknown) => (x === undefined ? '' : JSON.stringify(x));
   return (
     <section class="card">
       <h3>Published versions</h3>
@@ -260,11 +347,24 @@ function History({ id, refresh }: { id: string; refresh: number }) {
                 <td>v{v.version}</td><td>{when(v.publishedAt)}</td><td><code title={v.bundle}>{shortHash(v.bundle)}</code></td>
                 <td><button type="button" class="quiet" aria-expanded={open?.version === v.version}
                   onClick={() => (open?.version === v.version ? setOpen(null) : api.getVersion(id, v.version).then(setOpen).catch(e => setError(message(e))))}>
-                  {open?.version === v.version ? 'Hide' : 'View'}</button></td>
+                  {open?.version === v.version ? 'Hide' : 'View'}</button>
+                  {(draftRevision !== undefined || v.version !== latest) && <button type="button" class="quiet" onClick={() => compare(v.version)} aria-label={`Compare version ${v.version} with the current policy`}>Compare</button>}
+                  {v.version !== latest && <button type="button" class="quiet" onClick={() => restore(v.version)} aria-label={`Restore version ${v.version} as the draft`}>Restore as draft</button>}</td>
               </tr>
             ))}
           </tbody>
         </table>
+      )}
+      {changes && (
+        <>
+          <h4>{changes.title}</h4>
+          {changes.list.length === 0 ? <p class="empty">No differences.</p> : (
+            <table class="trace">
+              <thead><tr><th scope="col">Where</th><th scope="col">Change</th><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+              <tbody>{changes.list.map(c => <tr key={c.path + c.op}><td><code>{c.path}</code></td><td>{c.op}</td><td><code>{show(c.from)}</code></td><td><code>{show(c.to)}</code></td></tr>)}</tbody>
+            </table>
+          )}
+        </>
       )}
       {open && <><h4>Version {open.version}</h4><pre>{JSON.stringify(open.document, null, 2)}</pre></>}
     </section>
@@ -333,7 +433,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
     setBusy(label); setError(''); setNotice('');
     try { await fn(); } catch (e) {
       if (e instanceof ApiError && e.code === 'CONFLICT') setError('Someone else changed this draft since you opened it. Copy what you need from the raw view, then reload to see their version.');
-      else if (e instanceof ApiError && e.code === 'INVALID_POLICY') { setError('The draft has errors and was not published. Nothing changed.'); if (e.details?.issues) setValidation({ valid: false, issues: e.details.issues }); } else setError(message(e));
+      else if (e instanceof ApiError && e.code === 'INVALID_POLICY') { setError('The draft has errors and was not published. Nothing changed.'); if (e.details?.issues) setValidation({ valid: false, issues: e.details.issues }); } else if (e instanceof ApiError && e.code === 'TESTS_FAILED') setError(`Not published, and nothing changed: ${e.message}. Open the Test tab to see the saved test cases.`); else setError(message(e));
     } finally { setBusy(''); }
   };
   const save = async (): Promise<Draft> => {
@@ -402,8 +502,9 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
             <IssueList issues={issues} />
           </section>
         )}
-        {tab === 'test' && <TestConsole doc={doc} />}
-        {tab === 'history' && <History id={id} refresh={history} />}
+        {tab === 'test' && <TestConsole id={id} doc={doc} />}
+        {tab === 'history' && <History id={id} refresh={history} draftRevision={stored ? draft.revision : undefined}
+          restored={v => { load().then(() => { props.changed(); setTab('form'); setNotice(`Version ${v} is now the draft. Publish it to go back to it; the saved test cases run first.`); }); }} />}
       </div>
     </main>
   );

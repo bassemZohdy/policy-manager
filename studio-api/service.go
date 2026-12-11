@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,7 @@ const (
 	CodeConflict     = "CONFLICT"
 	CodeTooLarge     = "REQUEST_TOO_LARGE"
 	CodeInvalid      = "INVALID_POLICY"
+	CodeTestsFailed  = "TESTS_FAILED"
 	CodeDisabled     = "ENDPOINT_DISABLED"
 	CodeMethod       = "METHOD_NOT_ALLOWED"
 	CodeInternal     = "INTERNAL"
@@ -445,8 +447,18 @@ func (s *Service) Publish(ctx context.Context, id string, revision *int) (*Versi
 		if e != nil {
 			return e
 		}
-		if _, v := s.compile(doc); !v.Valid {
+		compiled, v := s.compile(doc)
+		if !v.Valid {
 			return invalid(v, "the draft")
+		}
+		// Saved test cases are a gate: a draft that fails one is not
+		// published (FR-2.7).
+		cases, err := s.savedTests(tx, id)
+		if err != nil {
+			return err
+		}
+		if rep := compiled.RunTests(cases); !rep.Passed {
+			return testsFailed(rep)
 		}
 		policies := []map[string]any{doc}
 		for _, v := range latestAll {
@@ -484,6 +496,217 @@ func (s *Service) Publish(ctx context.Context, id string, revision *int) (*Versi
 		return nil, internal(err)
 	}
 	return out, nil
+}
+
+func testsFailed(rep core.TestReport) *Error {
+	plural := "s"
+	if rep.Failed == 1 {
+		plural = ""
+	}
+	return &Error{Code: CodeTestsFailed, Message: fmt.Sprintf("%d of %d saved test case%s failed: %s", rep.Failed, rep.Total, plural, strings.ReplaceAll(rep.Summary(), "\n", "; ")),
+		Details: map[string]any{"report": rep}}
+}
+
+func (s *Service) savedTests(tx Tx, id string) ([]core.TestCase, error) {
+	raw, err := tx.Tests(id)
+	if err != nil || raw == nil {
+		return nil, err
+	}
+	cases, err := core.ParseTestCases("tests.json", raw)
+	if err != nil {
+		return nil, fmt.Errorf("stored test cases of %s: %w", id, err)
+	}
+	return cases, nil
+}
+
+// TestsView is the saved test cases of a policy.
+type TestsView struct {
+	ID    string            `json:"id"`
+	Tests []json.RawMessage `json:"tests"`
+}
+
+func testsView(id string, raw json.RawMessage) (*TestsView, error) {
+	out := &TestsView{ID: id, Tests: []json.RawMessage{}}
+	if raw == nil {
+		return out, nil
+	}
+	var doc struct {
+		Tests []json.RawMessage `json:"tests"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if doc.Tests != nil {
+		out.Tests = doc.Tests
+	}
+	return out, nil
+}
+
+// GetTests returns the saved test cases of a policy (FR-2.7).
+func (s *Service) GetTests(ctx context.Context, id string) (*TestsView, *Error) {
+	var out *TestsView
+	err := s.Store.View(ctx, func(tx Tx) error {
+		if _, err := s.summary(tx, id); err != nil {
+			return err
+		}
+		raw, err := tx.Tests(id)
+		if err != nil {
+			return err
+		}
+		out, err = testsView(id, raw)
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+// PutTests replaces the saved test cases of a policy. The cases are
+// checked for shape only: whether they pass is the question of RunTests and
+// of publish.
+func (s *Service) PutTests(ctx context.Context, id string, raw json.RawMessage) (*TestsView, *Error) {
+	if s.MaxPolicyBytes > 0 && len(raw) > s.MaxPolicyBytes {
+		return nil, errf(CodeTooLarge, "the test cases are larger than %d bytes", s.MaxPolicyBytes)
+	}
+	if _, err := core.ParseTestCases("tests.json", raw); err != nil {
+		return nil, errf(CodeMalformed, "%s", strings.TrimPrefix(err.Error(), "tests.json: "))
+	}
+	var out *TestsView
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		if _, err := s.summary(tx, id); err != nil {
+			return err
+		}
+		if err := tx.PutTests(id, raw); err != nil {
+			return err
+		}
+		var err error
+		out, err = testsView(id, raw)
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+// RunTests runs the saved test cases against the draft, or against the
+// latest version when there is no draft. Nothing is stored.
+func (s *Service) RunTests(ctx context.Context, id string) (*core.TestReport, *Error) {
+	d, e := s.GetDraft(ctx, id)
+	if e != nil {
+		return nil, e
+	}
+	doc, e := s.decodeDocument(d.Document)
+	if e != nil {
+		return nil, internal(e)
+	}
+	p, v := s.compile(doc)
+	if !v.Valid {
+		return nil, invalid(v, "the draft")
+	}
+	var cases []core.TestCase
+	if err := s.Store.View(ctx, func(tx Tx) (err error) {
+		cases, err = s.savedTests(tx, id)
+		return err
+	}); err != nil {
+		return nil, internal(err)
+	}
+	rep := p.RunTests(cases)
+	return &rep, nil
+}
+
+// DiffView is the differences between two states of a policy.
+type DiffView struct {
+	ID      string        `json:"id"`
+	From    string        `json:"from"`
+	To      string        `json:"to"`
+	Changes []core.Change `json:"changes"`
+}
+
+// Diff compares two states of a policy (FR-2.8). from and to are version
+// numbers, or "draft" for the current draft. The version field itself is
+// left out of the comparison.
+func (s *Service) Diff(ctx context.Context, id, from, to string) (*DiffView, *Error) {
+	load := func(tx Tx, ref string) (map[string]any, error) {
+		var raw json.RawMessage
+		if ref == "draft" {
+			d, err := tx.Draft(id)
+			if err != nil {
+				return nil, err
+			}
+			if d == nil {
+				return nil, errf(CodeNotFound, "policy '%s' has no draft", id)
+			}
+			raw = d.Document
+		} else {
+			n, err := strconv.Atoi(ref)
+			if err != nil || n < 1 {
+				return nil, errf(CodeMalformed, "'%s' is not a version number or 'draft'", ref)
+			}
+			v, err := tx.Version(id, n)
+			if err != nil {
+				return nil, err
+			}
+			if v == nil {
+				return nil, errf(CodeNotFound, "policy '%s' has no version %d", id, n)
+			}
+			raw = v.Document
+		}
+		doc, err := core.ParseDocument("document.json", raw)
+		if err != nil {
+			return nil, err
+		}
+		delete(doc, "version")
+		return doc, nil
+	}
+	out := &DiffView{ID: id, From: from, To: to}
+	err := s.Store.View(ctx, func(tx Tx) error {
+		if _, err := s.summary(tx, id); err != nil {
+			return err
+		}
+		a, err := load(tx, from)
+		if err != nil {
+			return err
+		}
+		b, err := load(tx, to)
+		if err != nil {
+			return err
+		}
+		out.Changes = core.Diff(a, b)
+		return nil
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+// Rollback makes an earlier version the draft (FR-2.8). Versions are
+// immutable, so going back is a new version with the old content:
+// publishing this draft runs the same validation and the same saved test
+// cases as any other publish. revision is the revision of the current
+// draft, as for SaveDraft, so a draft in progress is never lost silently.
+func (s *Service) Rollback(ctx context.Context, id string, version int, revision *int) (*DraftView, *Error) {
+	var raw json.RawMessage
+	err := s.Store.View(ctx, func(tx Tx) error {
+		if _, err := s.summary(tx, id); err != nil {
+			return err
+		}
+		v, err := tx.Version(id, version)
+		if err != nil {
+			return err
+		}
+		if v == nil {
+			return errf(CodeNotFound, "policy '%s' has no version %d", id, version)
+		}
+		raw, err = dropTopLevel(v.Document, "version")
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return s.SaveDraft(ctx, id, raw, revision)
 }
 
 // ListVersions returns the history of a policy, newest first.

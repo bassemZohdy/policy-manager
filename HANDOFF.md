@@ -31,7 +31,13 @@ Snapshot: 2026-12-11.
   an order over output values, as in DMN), `collect` returns the list of
   outcomes with no built-in aggregation, and an ambiguous `unique` table is
   INDETERMINATE with the new cause `AMBIGUOUS_MATCH`. The Studio form shows a
-  table read-only; the table editor is FEAT-005.10.
+  table read-only; the table editor is FEAT-005.10. FEAT-005.4, saved test
+  cases that gate a publish (`TESTS_FAILED`), version diff and rollback in
+  the Studio API and UI, and the `pm` command line (`cli/README.md`). Choices
+  to confirm: test cases are stored per policy beside it, not per version and
+  not in the bundle; a rollback replaces the draft and is published as a new
+  version through the same gate; `pm` reads `POLICY_STUDIO_URL` and
+  `POLICY_STUDIO_TOKEN`.
 
 ## Not verified
 
@@ -101,6 +107,6 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.4 (the CLI and saved test cases) is the next task in `TODO.md`. FEAT-005.6
+FEAT-005.5 (audit log and decision-log redaction) is the next task in `TODO.md`. FEAT-005.6
 (signed bundles) and FEAT-005.7 (OIDC, mTLS, JWT) each start with a decision
 the owner should see: the signing scheme needs its own ADR.

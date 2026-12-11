@@ -20,6 +20,10 @@ export interface Output {
   };
 }
 
+export interface TestCase { name: string; input: Record<string, unknown>; expect: Record<string, unknown> }
+export interface TestReport { passed: boolean; total: number; failed: number; results: { name: string; passed: boolean; failures?: string[]; output: Output }[] }
+export interface Change { path: string; op: 'added' | 'removed' | 'changed' | 'moved'; from?: unknown; to?: unknown }
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: { issues?: Issue[] }) {
     super(message);
@@ -67,5 +71,10 @@ export const api = {
   getVersion: (id: string, version: number) => call<Version>('GET', `/v1/policies/${id}/versions/${version}`),
   validate: (document: Doc) => call<Validation>('POST', '/v1/validate', { document }),
   testRun: (document: Doc, input: Record<string, unknown>) => call<{ output: Output }>('POST', '/v1/test-run', { document, input }).then(r => r.output),
+  getTests: (id: string) => call<{ tests: TestCase[] }>('GET', `/v1/policies/${id}/tests`).then(r => r.tests),
+  putTests: (id: string, tests: TestCase[]) => call<{ tests: TestCase[] }>('PUT', `/v1/policies/${id}/tests`, { tests }).then(r => r.tests),
+  runTests: (id: string) => call<TestReport>('POST', `/v1/policies/${id}/tests/run`),
+  diff: (id: string, from: string, to: string) => call<{ changes: Change[] }>('GET', `/v1/policies/${id}/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).then(r => r.changes),
+  rollback: (id: string, version: number, revision?: number) => call<Draft>('POST', `/v1/policies/${id}/rollback`, revision === undefined ? { version } : { version, revision }),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

@@ -38,7 +38,7 @@ func stores(t *testing.T) map[string]Store {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range []string{"pm_drafts", "pm_bundles"} {
+		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests"} {
 			if _, err := pg.db.Exec("TRUNCATE " + table); err != nil {
 				t.Fatal(err)
 			}
@@ -684,4 +684,124 @@ func TestTestRunConformance(t *testing.T) {
 		t.Errorf("only %d of %d vectors were decided by the test run", decided, rep.Cases)
 	}
 	t.Logf("%d vectors, %d decided through the test run, %d about bundles or requests out of its scope", rep.Cases, rep.Cases-rep.Skipped, rep.Skipped)
+}
+
+// Saved test cases gate a publish, and diff and rollback work on the
+// version history (FR-2.7, FR-2.8), on every store adapter.
+func TestSavedTestsDiffAndRollback(t *testing.T) {
+	eachStore(t, func(t *testing.T, store Store) {
+		_, c := newStudio(t, store)
+		const p = "/v1/policies/maintenance-window"
+		doc := example(t, "single-rule-no-default.yaml")
+		if s, _, _, raw := c.do("POST", "/v1/policies", map[string]any{"document": doc}); s != 201 {
+			t.Fatalf("create: %d %s", s, raw)
+		}
+		if s, m, _, raw := c.do("GET", p+"/tests", nil); s != 200 || len(m["tests"].([]any)) != 0 {
+			t.Fatalf("no tests yet: %d %s", s, raw)
+		}
+		night := map[string]any{"name": "night is frozen", "input": map[string]any{"hourUtc": 23}, "expect": map[string]any{"status": "FIRED", "outcome": "HOLD", "rule": "night-freeze"}}
+		day := map[string]any{"name": "day is open", "input": map[string]any{"hourUtc": 12}, "expect": map[string]any{"status": "NOT_APPLICABLE", "outcome": nil}}
+		for what, bad := range map[string]any{
+			"unknown expectation": map[string]any{"tests": []any{map[string]any{"name": "x", "input": map[string]any{}, "expect": map[string]any{"colour": "red"}}}},
+			"empty expectation":   map[string]any{"tests": []any{map[string]any{"name": "x", "input": map[string]any{}, "expect": map[string]any{}}}},
+			"duplicate names":     map[string]any{"tests": []any{night, night}},
+			"not an object":       []any{},
+		} {
+			if s, m, _, _ := c.do("PUT", p+"/tests", bad); s != 400 || code(m) != "MALFORMED_REQUEST" {
+				t.Errorf("%s: %d %v", what, s, m)
+			}
+		}
+		if s, m, _, _ := c.do("PUT", "/v1/policies/nope/tests", map[string]any{"tests": []any{}}); s != 404 || code(m) != "NOT_FOUND" {
+			t.Errorf("tests of an unknown policy: %d %v", s, m)
+		}
+		s, m, _, raw := c.do("PUT", p+"/tests", map[string]any{"tests": []any{night, day}})
+		if s != 200 || len(m["tests"].([]any)) != 2 {
+			t.Fatalf("put tests: %d %s", s, raw)
+		}
+		conforms(t, "putTests", api+"Tests", raw)
+		s, m, _, raw = c.do("POST", p+"/tests/run", nil)
+		if s != 200 || m["passed"] != true || m["total"] != float64(2) {
+			t.Fatalf("run: %d %s", s, raw)
+		}
+		conforms(t, "runTests", api+"TestReport", raw)
+		if s, _, _, raw := c.do("POST", p+"/publish", nil); s != 201 {
+			t.Fatalf("publish with passing tests: %d %s", s, raw)
+		}
+
+		// A change that breaks a saved case is not published, and nothing changes.
+		_, before, _, _ := c.do("GET", "/v1/bundles/latest", nil)
+		changed := example(t, "single-rule-no-default.yaml")
+		changed["body"].(map[string]any)["when"] = "input.hourUtc < 5"
+		if s, _, _, raw := c.do("PUT", p+"/draft", map[string]any{"document": changed}); s != 200 {
+			t.Fatalf("save: %d %s", s, raw)
+		}
+		s, m, _, raw = c.do("POST", p+"/tests/run", nil)
+		if s != 200 || m["passed"] != false || m["failed"] != float64(1) {
+			t.Fatalf("run against the changed draft: %d %s", s, raw)
+		}
+		s, m, _, raw = c.do("POST", p+"/publish", nil)
+		if s != 422 || code(m) != "TESTS_FAILED" || !strings.Contains(string(raw), "night is frozen") {
+			t.Fatalf("a failing saved test must block the publish: %d %s", s, raw)
+		}
+		conforms(t, "publish refusal", spec.ErrorSchema, raw)
+		if s, m, _, _ := c.do("GET", p+"/versions", nil); s != 200 || len(m["versions"].([]any)) != 1 {
+			t.Errorf("no version may be added by a refused publish: %v", m)
+		}
+		if _, after, _, _ := c.do("GET", "/v1/bundles/latest", nil); fmt.Sprint(after) != fmt.Sprint(before) {
+			t.Error("the bundle must not change on a refused publish")
+		}
+
+		// The diff names what changed; the same state has no changes.
+		s, m, _, raw = c.do("GET", p+"/diff?from=1&to=draft", nil)
+		changes, _ := m["changes"].([]any)
+		if s != 200 || len(changes) != 1 || changes[0].(map[string]any)["path"] != "/body/when" || changes[0].(map[string]any)["op"] != "changed" {
+			t.Fatalf("diff: %d %s", s, raw)
+		}
+		conforms(t, "diffPolicy", api+"Diff", raw)
+		if s, m, _, _ := c.do("GET", p+"/diff?from=1&to=1", nil); s != 200 || len(m["changes"].([]any)) != 0 {
+			t.Errorf("a version does not differ from itself: %v", m)
+		}
+		for q, want := range map[string]int{"?from=1": 400, "?from=1&to=x": 400, "?from=1&to=9": 404} {
+			if s, _, _, _ := c.do("GET", p+"/diff"+q, nil); s != want {
+				t.Errorf("diff%s: %d, want %d", q, s, want)
+			}
+		}
+
+		// Updating the test with the policy lets the change through.
+		night["input"] = map[string]any{"hourUtc": 3}
+		c.do("PUT", p+"/tests", map[string]any{"tests": []any{night, day}})
+		if s, m, _, raw := c.do("POST", p+"/publish", nil); s != 201 || m["version"] != float64(2) {
+			t.Fatalf("publish after fixing the test: %d %s", s, raw)
+		}
+
+		// Rollback: version 1 becomes the draft, and publishing it is version 3.
+		if s, m, _, _ := c.do("POST", p+"/rollback", map[string]any{"version": 9}); s != 404 || code(m) != "NOT_FOUND" {
+			t.Errorf("rollback to a missing version: %d %v", s, m)
+		}
+		if s, m, _, _ := c.do("POST", p+"/rollback", map[string]any{}); s != 400 || code(m) != "MALFORMED_REQUEST" {
+			t.Errorf("rollback without a version: %d %v", s, m)
+		}
+		s, m, _, raw = c.do("POST", p+"/rollback", map[string]any{"version": 1})
+		if s != 200 || m["revision"] != float64(1) {
+			t.Fatalf("rollback: %d %s", s, raw)
+		}
+		conforms(t, "rollbackPolicy", api+"Draft", raw)
+		if s, m, _, _ := c.do("GET", p+"/diff?from=1&to=draft", nil); s != 200 || len(m["changes"].([]any)) != 0 {
+			t.Errorf("the draft after a rollback is version 1: %v", m)
+		}
+		if s, m, _, _ := c.do("POST", p+"/rollback", map[string]any{"version": 1}); s != 400 || code(m) != "MALFORMED_REQUEST" {
+			t.Errorf("a rollback over a draft in progress needs its revision: %d %v", s, m)
+		}
+		// The saved cases still guard it: a case written for version 2 fails on version 1.
+		evening := map[string]any{"name": "late evening is open", "input": map[string]any{"hourUtc": 23}, "expect": map[string]any{"status": "NOT_APPLICABLE"}}
+		c.do("PUT", p+"/tests", map[string]any{"tests": []any{evening}})
+		if s, m, _, _ := c.do("POST", p+"/publish", nil); s != 422 || code(m) != "TESTS_FAILED" {
+			t.Errorf("a rollback is published through the same gate: %d %v", s, m)
+		}
+		night["input"] = map[string]any{"hourUtc": 23}
+		c.do("PUT", p+"/tests", map[string]any{"tests": []any{night, day}})
+		if s, m, _, raw := c.do("POST", p+"/publish", nil); s != 201 || m["version"] != float64(3) {
+			t.Fatalf("publishing the rollback: %d %s", s, raw)
+		}
+	})
 }

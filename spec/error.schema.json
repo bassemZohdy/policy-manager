@@ -27,7 +27,8 @@
             "METHOD_NOT_ALLOWED",
             "FORBIDDEN",
             "CONFLICT",
-            "INVALID_POLICY"
+            "INVALID_POLICY",
+            "TESTS_FAILED"
           ]
         },
         "message": { "type": "string" },

@@ -10,6 +10,7 @@ validates; the components check their behaviour against it.
 | `examples/valid/`, `examples/invalid/` | Policy samples used by tests. `invalid/expect.yaml` says what each invalid sample must fail on |
 | `output.schema.json` | The output contract |
 | `decide-request.schema.json` | The transport-neutral decide request |
+| `test-cases.schema.json` | Saved test cases of a policy: inputs with the parts of the output the author expects (FR-2.7) |
 | `decide-batch-request.schema.json`, `decide-batch-response.schema.json` | The batch envelope: several requests in one call, one result each, in order (FR-4.6) |
 | `error.schema.json`, `error-model.yaml` | The one error model and its mapping to HTTP and gRPC |
 | `decision-api.openapi.yaml` | OpenAPI for `/v1/decide`, `/v1/decide/batch`, `/healthz`, `/readyz`, `/metrics` |

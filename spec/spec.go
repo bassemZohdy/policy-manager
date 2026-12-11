@@ -36,6 +36,8 @@ const (
 	BatchResponseSchema = "decide-batch-response.schema.json"
 	VectorSchema        = "conformance/vector.schema.json"
 	LanguageSchema      = "conformance/language-vector.schema.json"
+	// Saved test cases of a policy (FR-2.7).
+	TestCasesSchema = "test-cases.schema.json"
 )
 
 var (

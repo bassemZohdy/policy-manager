@@ -3,6 +3,7 @@ package studio
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -41,6 +42,11 @@ var migrations = []string{
 	END $$;
 	CREATE TRIGGER pm_versions_no_change BEFORE UPDATE OR DELETE ON pm_versions
 		FOR EACH ROW EXECUTE FUNCTION pm_versions_immutable();`,
+	`CREATE TABLE pm_tests (
+		policy_id  text PRIMARY KEY,
+		document   text NOT NULL,
+		updated_at timestamptz NOT NULL DEFAULT now()
+	);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -229,6 +235,24 @@ func (t *pgTx) AddVersion(v Version) error {
 
 func (t *pgTx) PutBundle(b Bundle) error {
 	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_bundles (hash, content, created_at) VALUES ($1, $2, $3)`, b.Hash, b.Raw, b.CreatedAt)
+	return err
+}
+
+func (t *pgTx) Tests(id string) (json.RawMessage, error) {
+	var doc string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT document FROM pm_tests WHERE policy_id = $1`, id).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(doc), nil
+}
+
+func (t *pgTx) PutTests(id string, doc json.RawMessage) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_tests (policy_id, document, updated_at) VALUES ($1, $2, now())
+		ON CONFLICT (policy_id) DO UPDATE SET document = EXCLUDED.document, updated_at = EXCLUDED.updated_at`, id, string(doc))
 	return err
 }
 

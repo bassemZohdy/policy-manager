@@ -64,6 +64,8 @@ type Tx interface {
 	LatestVersions() ([]Version, error) // the latest version of every policy, sorted by id
 	AddVersion(v Version) error
 	PutBundle(b Bundle) error
+	Tests(id string) (json.RawMessage, error) // the saved test cases of a policy; nil when there are none
+	PutTests(id string, doc json.RawMessage) error
 	CurrentBundle() (*Bundle, error) // nil until the first publish
 }
 
@@ -81,15 +83,19 @@ type memData struct {
 	drafts   map[string]Draft
 	versions map[string][]Version // ascending
 	bundle   *Bundle
+	tests    map[string]json.RawMessage
 }
 
 // NewMemoryStore returns an empty in-memory Registry.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}}}
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}}}
 }
 
 func (d memData) clone() memData {
-	c := memData{drafts: make(map[string]Draft, len(d.drafts)), versions: make(map[string][]Version, len(d.versions)), bundle: d.bundle}
+	c := memData{drafts: make(map[string]Draft, len(d.drafts)), versions: make(map[string][]Version, len(d.versions)), bundle: d.bundle, tests: make(map[string]json.RawMessage, len(d.tests))}
+	for k, v := range d.tests {
+		c.tests[k] = v
+	}
 	for k, v := range d.drafts {
 		c.drafts[k] = v
 	}
@@ -213,6 +219,16 @@ func (t *memTx) PutBundle(b Bundle) error {
 		return errReadOnly
 	}
 	t.d.bundle = &b
+	return nil
+}
+
+func (t *memTx) Tests(id string) (json.RawMessage, error) { return t.d.tests[id], nil }
+
+func (t *memTx) PutTests(id string, doc json.RawMessage) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.tests[id] = doc
 	return nil
 }
 

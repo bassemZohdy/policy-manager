@@ -78,3 +78,8 @@ errors:
     scope: studio
     http: 422
     grpc: FAILED_PRECONDITION
+  - code: TESTS_FAILED
+    situation: A saved test case of the policy fails against the draft, so the draft is not published
+    scope: studio
+    http: 422
+    grpc: FAILED_PRECONDITION

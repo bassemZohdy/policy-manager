@@ -269,7 +269,10 @@ paths:
       summary: Publish the draft as the next immutable version
       description: |
         Validates the draft with the same Core that Verdict runs. A draft with
-        any error is refused with `INVALID_POLICY` and nothing changes. On
+        any error is refused with `INVALID_POLICY` and nothing changes. Then
+        the saved test cases of the policy run against the draft; if one
+        fails, the publish is refused with `TESTS_FAILED` and nothing
+        changes. On
         success the next version number is assigned, the bundle is rebuilt
         from the latest version of every policy, and the draft is removed.
       requestBody:
@@ -300,7 +303,162 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
+  /v1/policies/{id}/tests:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [authoring]
+      operationId: getTests
+      summary: The saved test cases of a policy
+      responses:
+        '200':
+          description: The test cases. The list is empty when none are saved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tests' }
+              examples:
+                tests:
+                  value:
+                    id: maintenance-window
+                    tests:
+                      - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [authoring]
+      operationId: putTests
+      summary: Replace the saved test cases of a policy
+      description: |
+        The cases are stored beside the policy and never travel in a bundle.
+        They are checked for shape only. Whether they pass is answered by
+        `runTests`, and enforced by `publishDraft`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: 'test-cases.schema.json' }
+            examples:
+              tests:
+                value:
+                  tests:
+                    - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
+                    - { name: day is open, input: { hourUtc: 12 }, expect: { status: NOT_APPLICABLE } }
+      responses:
+        '200':
+          description: The stored test cases.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tests' }
+              examples:
+                tests:
+                  value:
+                    id: maintenance-window
+                    tests:
+                      - { name: night is frozen, input: { hourUtc: 23 }, expect: { status: FIRED, outcome: HOLD } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+  /v1/policies/{id}/tests/run:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [authoring]
+      operationId: runTests
+      summary: Run the saved test cases against the draft
+      description: Runs against the draft, or the latest version when there is no draft. Nothing is stored. A failing case is a 200 with `passed` false.
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TestReport' }
+              examples:
+                failed:
+                  value:
+                    passed: false
+                    total: 1
+                    failed: 1
+                    results:
+                      - name: night is frozen
+                        passed: false
+                        failures: ['outcome: expected "HOLD", got null']
+                        output:
+                          status: NOT_APPLICABLE
+                          obligations: []
+                          trace: { policy: maintenance-window, version: 0, bundle: draft, mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night-freeze, status: NOT_APPLICABLE }] }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/InvalidPolicy' }
+  /v1/policies/{id}/diff:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+      - { name: from, in: query, required: true, schema: { type: string }, description: 'A version number or the word draft.' }
+      - { name: to, in: query, required: true, schema: { type: string }, description: 'A version number or the word draft.' }
+    get:
+      tags: [versions]
+      operationId: diffPolicy
+      summary: The differences between two versions, or a version and the draft
+      description: |
+        A structural comparison of the two documents. The order of the keys
+        of an object does not count, and the `version` field is left out.
+        Rules, rows and columns are matched by id, so a rule keeps its path
+        when another is inserted before it; a rule whose position changed is
+        reported as `moved`.
+      responses:
+        '200':
+          description: The changes, in the order of their paths. Empty when the two are the same policy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Diff' }
+              examples:
+                changed:
+                  value:
+                    id: maintenance-window
+                    from: '2'
+                    to: draft
+                    changes:
+                      - { path: /body/when, op: changed, from: input.hourUtc >= 23, to: input.hourUtc >= 22 }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/rollback:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: rollbackPolicy
+      summary: Make an earlier version the draft
+      description: |
+        Versions are immutable, so going back is a new version with the old
+        content. This operation replaces the draft with the document of the
+        given version; publishing it runs the same validation and the same
+        saved test cases as any publish. `revision` follows the rule of
+        `saveDraft`, so a draft in progress is never overwritten silently.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                revision: { type: integer, minimum: 0 }
+            examples:
+              back: { value: { version: 2 } }
+      responses:
+        '200':
+          description: The new draft.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Draft' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /v1/policies/{id}/versions:
     parameters:
       - $ref: '#/components/parameters/PolicyId'
@@ -622,7 +780,71 @@ components:
                   details:
                     issues:
                       - { severity: error, code: SCHEMA, path: '', message: "missing property 'default'" }
+    NotPublishable:
+      description: The draft does not pass validation (`INVALID_POLICY`, `details.issues` lists the findings), or a saved test case fails against it (`TESTS_FAILED`, `details.report` is the test report).
+      content:
+        application/json:
+          schema: { $ref: 'error.schema.json' }
+          examples:
+            invalid:
+              value:
+                error:
+                  code: INVALID_POLICY
+                  message: the draft has 1 error
+                  details:
+                    issues:
+                      - { severity: error, code: SCHEMA, path: '', message: "missing property 'default'" }
+            testsFailed:
+              value:
+                error:
+                  code: TESTS_FAILED
+                  message: '1 of 2 saved test cases failed: night is frozen: outcome: expected "HOLD", got null'
   schemas:
+    Tests:
+      type: object
+      additionalProperties: false
+      required: [id, tests]
+      properties:
+        id: { type: string }
+        tests: { $ref: 'test-cases.schema.json#/properties/tests' }
+    TestReport:
+      type: object
+      additionalProperties: false
+      required: [passed, total, failed, results]
+      properties:
+        passed: { type: boolean }
+        total: { type: integer }
+        failed: { type: integer }
+        results:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, passed, output]
+            properties:
+              name: { type: string }
+              passed: { type: boolean }
+              failures: { type: array, items: { type: string }, description: One line per expected part that differs. }
+              output: { $ref: 'output.schema.json' }
+    Diff:
+      type: object
+      additionalProperties: false
+      required: [id, from, to, changes]
+      properties:
+        id: { type: string }
+        from: { type: string }
+        to: { type: string }
+        changes:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, op]
+            properties:
+              path: { type: string, description: 'A JSON pointer. Elements of rules, rows and columns are named by id.' }
+              op: { enum: [added, removed, changed, moved] }
+              from: {}
+              to: {}
     Document:
       description: A policy document as plain JSON. A draft may be incomplete; `policy.schema.json` describes a complete one.
       type: object

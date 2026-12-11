@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 has not started.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -278,8 +278,8 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-2.4 | Test console: run sample inputs against a draft and show the output and trace. | 1 |
 | FR-2.5 | Publish creates an immutable version and a bundle. Version history is visible. | 1 |
 | FR-2.6 | Minimal local authentication, clearly marked as non-production. | 1 |
-| FR-2.7 | Saved test cases with expected outputs, all run before publish. | 2 |
-| FR-2.8 | Version diff and rollback. | 2 |
+| FR-2.7 | Saved test cases with expected outputs, all run before publish. A draft that fails one is not published. | 2 |
+| FR-2.8 | Version diff and rollback. A rollback is a new version with the content of an earlier one, published through the same checks. | 2 |
 | FR-2.9 | Visual rule builder and decision table editor. | 2 |
 | FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts. | 2 |
 | FR-2.11 | Environments (for example dev, staging, prod) and promotion between them. | 2 |
@@ -333,7 +333,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-6.1 | CLI for validate, test, publish and diff, for use in CI. | 2 |
+| FR-6.1 | CLI for validate, test, publish and diff, for use in CI ([cli/README.md](cli/README.md)). | 2 |
 | FR-6.2 | External engine leaves: OPA/Rego and DMN. | 4 |
 | FR-6.3 | Classifier leaf for content guardrails. | 4 |
 | FR-6.4 | Agent leaf, shadow or advisory only. Promotion to enforce is reviewed. Deterministic leaves run first so the agent is called only when they have not already decided. | 4 |
@@ -531,6 +531,7 @@ Per D1 (ADR-008); created by TASK-002.1.
 /studio-api    control-plane backend: management API, Registry, bundle endpoint; serves the built UI
 /studio-ui     web interface sources (built into studio-api/ui/dist)
 /e2e           Studio and Verdict tested together
+/cli           the pm command line: validate, test, diff, publish
 /bench         benchmark harness and baseline results
 /config        configuration schema and loader, example files and built-in purpose profiles
 /deploy        Docker Compose quickstart and the demo policies; later Helm and manifests

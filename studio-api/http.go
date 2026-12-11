@@ -278,6 +278,64 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		v, e := s.GetVersion(r.Context(), id, n)
 		return 200, v, e
 	})
+	api("GET /v1/policies/{id}/tests", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		t, e := s.GetTests(r.Context(), id)
+		return 200, t, e
+	})
+	api("PUT /v1/policies/{id}/tests", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in json.RawMessage
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		t, e := s.PutTests(r.Context(), id, in)
+		return 200, t, e
+	})
+	api("POST /v1/policies/{id}/tests/run", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		rep, e := s.RunTests(r.Context(), id)
+		return 200, rep, e
+	})
+	api("GET /v1/policies/{id}/diff", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		from, to := r.URL.Query().Get("from"), r.URL.Query().Get("to")
+		if from == "" || to == "" {
+			return 0, nil, errf(CodeMalformed, "the query parameters 'from' and 'to' are required: a version number or 'draft'")
+		}
+		d, e := s.Diff(r.Context(), id, from, to)
+		return 200, d, e
+	})
+	api("POST /v1/policies/{id}/rollback", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in struct {
+			Version  *int `json:"version"`
+			Revision *int `json:"revision"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if in.Version == nil || *in.Version < 1 {
+			return 0, nil, errf(CodeMalformed, "missing property 'version', or it is not a positive integer")
+		}
+		d, e := s.Rollback(r.Context(), id, *in.Version, in.Revision)
+		return 200, d, e
+	})
 	api("POST /v1/validate", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		var in struct {
 			Document json.RawMessage `json:"document"`

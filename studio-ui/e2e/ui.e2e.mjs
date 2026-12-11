@@ -44,7 +44,8 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const problems = [];
   page.on('pageerror', e => problems.push(`page error: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error' && !m.text().includes('401')) problems.push(`console: ${m.text()}`); });
+  page.on('console', m => { if (m.type() === 'error' && !m.text().includes('401') && !m.text().includes('422')) problems.push(`console: ${m.text()}`); });
+  page.on('dialog', d => d.accept());
   const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true }); };
 
   // Sign in: a wrong token is refused, the right one opens Studio.
@@ -148,8 +149,42 @@ try {
   await page.reload();
   await page.getByRole('heading', { name: 'email-guardrail', level: 1 }).waitFor();
 
+  // A run is kept as a saved test case, and the saved cases run on demand.
+  await page.getByRole('tab', { name: 'Test' }).click();
+  await page.getByText('None yet. Run the policy above').waitFor();
+  await page.getByLabel('Input').fill('{"tool": "send_email", "recipientDomain": "external.com"}');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('.output .outcome').filter({ hasText: '"DENY"' }).waitFor();
+  await page.getByLabel('Keep this result as a test case').fill('external email is denied');
+  await page.getByRole('button', { name: 'Save test case' }).click();
+  await page.getByRole('cell', { name: 'external email is denied', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Run saved test cases' }).click();
+  await page.getByText('All 1 passed').waitFor();
+  await shot('5-saved-tests');
+
+  // A change that breaks the saved case is not published.
+  await page.getByRole('tab', { name: 'Edit' }).click();
+  await page.getByLabel('When (condition)').fill('false');
+  await page.getByRole('button', { name: 'Save and publish' }).click();
+  await page.getByText(/Not published, and nothing changed: 1 of 1 saved test case failed: external email is denied/).waitFor();
+  const versions = await (await fetch(`${base}/v1/policies/email-guardrail/versions`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.equal(versions.versions.length, 2, 'a refused publish adds no version');
+
+  // The history compares a version with the draft, and restores one.
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByRole('button', { name: 'Compare version 2 with the current policy' }).click();
+  await page.getByRole('heading', { name: 'Changes from version 2 to the draft' }).waitFor();
+  await page.getByRole('cell', { name: '/body/rules/block-external-email/when' }).waitFor();
+  await shot('6-compare');
+  await page.getByRole('button', { name: 'Restore version 1 as the draft' }).click();
+  await page.getByText(/Version 1 is now the draft\./).waitFor();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByText(/Published version 3\./).waitFor();
+  const v3 = await (await fetch(`${base}/v1/policies/email-guardrail/versions/3`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.equal(v3.document.body.rules[0].then.reason, 'External email is not allowed', 'version 3 has the content of version 1');
+
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested and published using only the UI');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI');
 } catch (e) {
   failed = true;
   console.error(e);
