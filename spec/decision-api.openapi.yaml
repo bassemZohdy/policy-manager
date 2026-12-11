@@ -404,5 +404,6 @@ components:
         status: { enum: [ready, not-ready] }
         bundle: { type: string, description: Hash of the active bundle. }
         policies: { type: integer, description: Number of policies in the active bundle. }
+        sequence: { type: integer, minimum: 1, description: 'Sequence of the active bundle within its environment (ADR-022). Absent when the bundle has none.' }
         reason: { type: string }
         lastSyncError: { type: string, description: The most recent bundle sync failure, if the last attempt failed. }

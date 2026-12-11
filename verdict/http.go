@@ -226,6 +226,9 @@ func (r *Runtime) managementHandler() http.Handler {
 		r.sync.mu.Unlock()
 		if b := r.svc.Bundle(); b != nil {
 			body := map[string]any{"status": "ready", "bundle": b.Hash, "policies": b.Count()}
+			if b.Sequence > 0 {
+				body["sequence"] = b.Sequence
+			}
 			if lastErr != "" {
 				body["lastSyncError"] = lastErr
 			}

@@ -155,6 +155,17 @@ To rotate, list the old and the new public key in
 `PM_VERDICT_SYNC_TRUSTED_KEYS`, switch Studio to the new private key, then
 remove the old public key.
 
+A Verdict that verifies signatures also refuses a bundle that is older than
+the one it has ([ADR-022](../docs/adr/022-bundle-sequence-and-rollback-protection.md)),
+so a copy of an old bundle cannot bring back rules that were withdrawn. To
+keep that across restarts, let Verdict save its bundle
+(`PM_VERDICT_SYNC_BUNDLE_FILE` with `PM_VERDICT_SYNC_SAVE_BUNDLE=true`).
+After restoring the Registry from a backup, set
+`PM_VERDICT_SYNC_ACCEPT_OLDER_BUNDLES=true` until every Verdict has the
+restored bundle, then remove it. When upgrading from a build without bundle
+sequences, upgrade the Verdicts before Studio: an older Verdict does not
+read the bundles the new Studio builds.
+
 ## Environments
 
 The quickstart has one environment. To keep, say, dev and prod apart

@@ -2,9 +2,6 @@
 
 ## 🌳 Task Tree
 
-- [ ] **TASK-010** · P2 · mid · Rollback protection for bundles: a signed, increasing sequence that Verdict remembers
-  - Done when: a Verdict that has activated a bundle rejects an older bundle signed for the same environment, from the endpoint and from the bundle file, also after a restart, and an ADR records the scheme; `bash .todo/check.sh`
-  - Links: Ref: docs/security-review.md (finding 1), docs/adr/018-bundle-signing.md
 - [ ] **TASK-011** · P2 · low · A bundle key per environment
   - Done when: a key configured for one environment is refused for the bundle, the notification stream and the fleet reports of another; `bash .todo/check.sh`
   - Links: Ref: docs/security-review.md (finding 12), docs/adr/020-environments-and-promotion.md

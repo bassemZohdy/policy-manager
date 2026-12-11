@@ -104,7 +104,21 @@ func (s *Service) buildBundle(tx Tx, environment string, active map[string]int, 
 		}
 		policies = append(policies, doc)
 	}
-	raw, hash, err := bundle.Build(environment, policies)
+	// Every bundle of an environment gets the next sequence, so that a
+	// runtime can tell an older bundle from a newer one (ADR-022).
+	sequence := int64(1)
+	prev, err := tx.CurrentBundle(environment)
+	if err != nil {
+		return nil, "", err
+	}
+	if prev != nil {
+		last, err := bundle.Sequence(prev.Raw)
+		if err != nil {
+			return nil, "", fmt.Errorf("the current bundle of %s: %w", environment, err)
+		}
+		sequence = last + 1
+	}
+	raw, hash, err := bundle.BuildSequenced(environment, sequence, policies)
 	if err != nil {
 		return nil, "", err
 	}

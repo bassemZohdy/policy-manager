@@ -5,7 +5,7 @@
 //
 // Layout: a gzip-wrapped tar with
 //
-//	manifest.json                  schema version, environment, entries with hashes
+//	manifest.json                  schema version, environment, sequence, entries with hashes
 //	policies/<id>@<version>.json   the normalized policy document
 //
 // Entries are sorted, timestamps and owners are zero, and JSON is written
@@ -32,14 +32,24 @@ import (
 	"github.com/bassemZohdy/policy-manager/core/engine"
 )
 
-// SchemaVersion is the manifest schema version this package writes and reads.
-const SchemaVersion = 1
+// Manifest schema versions. Version 2 adds the sequence (ADR-022); a
+// bundle without a sequence is written as version 1, byte for byte as
+// before. This package reads both.
+const (
+	SchemaVersion          = 1
+	SchemaVersionSequenced = 2
+)
 
 // Manifest is manifest.json.
 type Manifest struct {
-	SchemaVersion int     `json:"schemaVersion"`
-	Environment   string  `json:"environment"`
-	Policies      []Entry `json:"policies"`
+	SchemaVersion int    `json:"schemaVersion"`
+	Environment   string `json:"environment"`
+	// Sequence orders the bundles of one environment: a later bundle has
+	// a higher one. It is part of the signed bytes, so a runtime that
+	// verifies signatures can refuse a bundle older than the one it has
+	// (ADR-022). Zero means the builder assigned none.
+	Sequence int64   `json:"sequence,omitempty"`
+	Policies []Entry `json:"policies"`
 }
 
 // Entry describes one policy file of a bundle.
@@ -71,12 +81,24 @@ func canonicalJSON(v any) ([]byte, error) {
 // must carry its id and version. The order of policies does not matter.
 // It returns the bundle bytes and their hash.
 func Build(environment string, policies []map[string]any) ([]byte, string, error) {
+	return BuildSequenced(environment, 0, policies)
+}
+
+// BuildSequenced is Build for a bundle that takes a place in the order of
+// its environment's bundles. sequence 0 assigns none.
+func BuildSequenced(environment string, sequence int64, policies []map[string]any) ([]byte, string, error) {
+	if sequence < 0 {
+		return nil, "", fmt.Errorf("bundle: sequence %d is negative", sequence)
+	}
 	type file struct {
 		name string
 		data []byte
 	}
 	var files []file
-	manifest := Manifest{SchemaVersion: SchemaVersion, Environment: environment, Policies: []Entry{}}
+	manifest := Manifest{SchemaVersion: SchemaVersion, Environment: environment, Sequence: sequence, Policies: []Entry{}}
+	if sequence > 0 {
+		manifest.SchemaVersion = SchemaVersionSequenced
+	}
 	seen := map[string]bool{}
 	for _, doc := range policies {
 		id, _ := doc["id"].(string)
@@ -156,6 +178,7 @@ func intOf(v any) int {
 type Loaded struct {
 	Hash        string
 	Environment string
+	Sequence    int64 // 0: the bundle has none
 	Manifest    Manifest
 	// policies by id, then by version
 	policies map[string]map[int]*core.Policy
@@ -275,13 +298,16 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 	if err := dec.Decode(&m); err != nil {
 		return nil, fmt.Errorf("bundle: manifest.json: %w", err)
 	}
-	if m.SchemaVersion != SchemaVersion {
-		return nil, fmt.Errorf("bundle: manifest schema version %d is not supported (this build reads version %d)", m.SchemaVersion, SchemaVersion)
+	if m.SchemaVersion != SchemaVersion && m.SchemaVersion != SchemaVersionSequenced {
+		return nil, fmt.Errorf("bundle: manifest schema version %d is not supported (this build reads versions %d and %d)", m.SchemaVersion, SchemaVersion, SchemaVersionSequenced)
+	}
+	if m.Sequence < 0 || (m.Sequence > 0) != (m.SchemaVersion == SchemaVersionSequenced) {
+		return nil, fmt.Errorf("bundle: manifest schema version %d with sequence %d", m.SchemaVersion, m.Sequence)
 	}
 	if len(files) != len(m.Policies)+1 {
 		return nil, fmt.Errorf("bundle: the archive has %d policy files, the manifest lists %d", len(files)-1, len(m.Policies))
 	}
-	l := &Loaded{Hash: Hash(raw), Environment: m.Environment, Manifest: m, policies: map[string]map[int]*core.Policy{}, active: map[string]int{}}
+	l := &Loaded{Hash: Hash(raw), Environment: m.Environment, Sequence: m.Sequence, Manifest: m, policies: map[string]map[int]*core.Policy{}, active: map[string]int{}}
 	var problems []string
 	for _, e := range m.Policies {
 		data, ok := files[e.File]
@@ -320,4 +346,29 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 		return nil, fmt.Errorf("bundle: rejected, %d invalid policies: %s", len(problems), strings.Join(problems, " | "))
 	}
 	return l, nil
+}
+
+// Sequence reads the sequence of a bundle from its manifest without
+// loading its policies. It is for the builder of the next bundle, which
+// trusts its own store; a runtime uses Load.
+func Sequence(raw []byte) (int64, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return 0, fmt.Errorf("bundle: not a gzip archive: %w", err)
+	}
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err != nil {
+			return 0, errors.New("bundle: manifest.json is missing")
+		}
+		if hdr.Name != "manifest.json" {
+			continue
+		}
+		var m Manifest
+		if err := json.NewDecoder(io.LimitReader(tr, 16<<20)).Decode(&m); err != nil {
+			return 0, fmt.Errorf("bundle: manifest.json: %w", err)
+		}
+		return m.Sequence, nil
+	}
 }

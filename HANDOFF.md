@@ -6,7 +6,7 @@ Snapshot: 2026-12-11.
 
 - **Phases 0, 1 and 2 are complete** and recorded in `CHANGELOG.md`
   (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). The backlog in
-  `TODO.md` holds two tasks from the security review (TASK-010, TASK-011)
+  `TODO.md` holds one task from the security review (TASK-011)
   and Phases 3 to 5 (FEAT-006 to FEAT-008), each waiting to be decomposed
   from its plan in `docs/plans/`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
@@ -115,6 +115,10 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-022 (D18), rollback protection for bundles**, is Proposed. Open in
+  it: whether the check should also run without trusted keys, and whether a
+  restored Registry should continue from the highest sequence it issued.
+
 - **Signatures are optional by default.** A Verdict without
   `sync.trustedKeys` accepts unsigned bundles and only warns
   (`docs/security-review.md`, finding 2). Requiring them would break every
@@ -193,9 +197,14 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-Phase 2 is finished. Next in the backlog: TASK-010 (rollback protection for
-bundles, the one medium finding of the security review that is still open;
-it needs an ADR because it changes what a bundle signature covers),
-TASK-011 (a bundle key per environment), then FEAT-006 (Phase 3), which has
-to be decomposed from `docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md`
-first.
+Phases 0 to 2 are finished, and so is TASK-010: every bundle Studio builds
+carries a sequence per environment, and a Verdict that verifies signatures
+refuses a bundle that is not newer than its active one (ADR-022, Proposed;
+`sync.acceptOlderBundles` is the way out after a Registry restore). To
+know: Studio now writes manifest version 2, which Verdicts of earlier
+builds do not read, so Verdicts are upgraded first; a Verdict that never
+saw the newer bundle still accepts an old one.
+
+Next in the backlog: TASK-011 (a bundle key per environment), then FEAT-006
+(Phase 3), which has to be decomposed from
+`docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md` first.

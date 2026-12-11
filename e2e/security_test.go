@@ -3,8 +3,10 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -150,4 +152,110 @@ func TestSecretsStayOutOfLogsAndBundles(t *testing.T) {
 			}
 		}
 	}
+}
+
+// ADR-022: an old bundle keeps its valid signature for ever. A permissive
+// policy is published and then corrected; whoever sits between Studio and
+// Verdict replays the bundle from before the correction, and Verdict keeps
+// the corrected one.
+func TestReplayedBundleIsRefused(t *testing.T) {
+	private, public, err := sign.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := startStudio(t, studio.NewMemoryStore(), "PM_STUDIO_SIGNING_PRIVATE_KEY="+private)
+	defer st.Shutdown(context.Background())
+	studioURL := "http://" + st.Addr()
+
+	type captured struct {
+		header http.Header
+		body   []byte
+	}
+	fetch := func(r *http.Request) (int, captured) {
+		req, _ := http.NewRequest("GET", studioURL+r.URL.Path, nil)
+		req.Header = r.Header.Clone()
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return 0, captured{}
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, captured{resp.Header.Clone(), body}
+	}
+	var mu sync.Mutex
+	var old *captured // what the attacker kept
+	replay := false
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, now := fetch(r)
+		mu.Lock()
+		if status == 200 && old == nil {
+			keep := now
+			old = &keep
+		}
+		if replay && old != nil {
+			// The attacker answers every request with the old bundle,
+			// its genuine signature and its genuine hash.
+			status, now = 200, *old
+		}
+		mu.Unlock()
+		for k, v := range now.header {
+			if k != "Content-Length" {
+				w.Header()[k] = v
+			}
+		}
+		w.WriteHeader(status)
+		w.Write(now.body)
+	}))
+	defer proxy.Close()
+
+	permissive := example(t, "authorization-records-access.yaml")
+	permissive["default"] = map[string]any{"outcome": "ALLOW", "reason": "A mistake: everything is allowed"}
+	publish(t, studioURL, permissive)
+
+	vd := startVerdict(t, proxy.URL+"/v1/bundles/latest", "PM_VERDICT_SYNC_TRUSTED_KEYS="+public)
+	decideURL := "http://" + vd.Addr(verdict.InterfaceHTTP) + "/v1/decide"
+	readyURL := "http://" + vd.Addr(verdict.InterfaceManagement) + "/readyz"
+	write := map[string]any{"policy": "records-access", "input": map[string]any{"action": "write", "user": "u", "resource": map[string]any{"owner": "u"}}}
+	eventually(t, "the first bundle", func() bool {
+		s, out := call(t, "POST", decideURL, "", write)
+		return s == 200 && out["outcome"] == "ALLOW"
+	})
+	if _, m := call(t, "GET", readyURL, "", nil); m["sequence"] != float64(1) {
+		t.Errorf("the first bundle of an environment has sequence 1: %v", m)
+	}
+
+	publish(t, studioURL, example(t, "authorization-records-access.yaml")) // the correction
+	eventually(t, "the corrected bundle", func() bool {
+		s, out := call(t, "POST", decideURL, "", write)
+		return s == 200 && out["outcome"] == "DENY"
+	})
+	_, ready := call(t, "GET", readyURL, "", nil)
+	if ready["sequence"] != float64(2) {
+		t.Errorf("the next bundle has sequence 2: %v", ready)
+	}
+
+	mu.Lock()
+	replay = true
+	mu.Unlock()
+	eventually(t, "the replayed bundle to be refused", func() bool {
+		_, m := call(t, "GET", readyURL, "", nil)
+		return strings.Contains(fmt.Sprint(m["lastSyncError"]), "not newer")
+	})
+	for i := 0; i < 5; i++ {
+		if s, out := call(t, "POST", decideURL, "", write); s != 200 || out["outcome"] != "DENY" {
+			t.Fatalf("Verdict must keep the corrected bundle: %d %v", s, out)
+		}
+		time.Sleep(50 * time.Millisecond) // across several polls
+	}
+	if _, m := call(t, "GET", readyURL, "", nil); m["bundle"] != ready["bundle"] {
+		t.Errorf("still on the corrected bundle: %v", m)
+	}
+	mu.Lock()
+	replay = false
+	mu.Unlock()
+	eventually(t, "the failure to clear", func() bool {
+		_, m := call(t, "GET", readyURL, "", nil)
+		return m["lastSyncError"] == nil
+	})
 }

@@ -261,6 +261,17 @@ func (r *Runtime) activate(raw []byte, signature, etag, origin string) error {
 	if r.environment != "" && loaded.Environment != r.environment {
 		return fmt.Errorf("the bundle was built for environment %q, this Verdict belongs to %q (sync.environment)", loaded.Environment, r.environment)
 	}
+	// A bundle older than the active one is a replay: its signature is
+	// still good, and it would bring back what was changed since
+	// (ADR-022). Only a signed sequence means anything, so this is checked
+	// where signatures are.
+	if cur := r.svc.Bundle(); r.verifier != nil && !r.acceptOlder && cur != nil && cur.Sequence > 0 &&
+		cur.Environment == loaded.Environment && cur.Hash != loaded.Hash && loaded.Sequence <= cur.Sequence {
+		if loaded.Sequence == 0 {
+			return fmt.Errorf("the bundle has no sequence and the active bundle has sequence %d: it was built before the active one (sync.acceptOlderBundles accepts it)", cur.Sequence)
+		}
+		return fmt.Errorf("the bundle has sequence %d and the active bundle has sequence %d: it is not newer. If the Registry was restored or replaced, set sync.acceptOlderBundles until this Verdict has its bundle", loaded.Sequence, cur.Sequence)
+	}
 	prev := r.svc.Swap(loaded)
 	r.sync.mu.Lock()
 	r.sync.etag = etag
@@ -276,7 +287,8 @@ func (r *Runtime) activate(raw []byte, signature, etag, origin string) error {
 	if prev != nil {
 		from = prev.Hash
 	}
-	r.log.Info("bundle activated", "bundle", loaded.Hash, "previous", from, "policies", loaded.Count(), "environment", loaded.Environment, "origin", origin)
+	r.metrics.set("verdict_bundle_sequence", "", float64(loaded.Sequence))
+	r.log.Info("bundle activated", "bundle", loaded.Hash, "sequence", loaded.Sequence, "previous", from, "policies", loaded.Count(), "environment", loaded.Environment, "origin", origin)
 	return nil
 }
 

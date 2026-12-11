@@ -57,6 +57,7 @@ type Runtime struct {
 	metrics     *metrics
 	dlog        *decisionLog
 	environment string         // the environment whose bundles are accepted; empty accepts any
+	acceptOlder bool           // accept a bundle that is not newer than the active one (ADR-022)
 	verifier    *sign.Verifier // nil: bundle signatures are not checked
 	now         func() time.Time
 
@@ -135,6 +136,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	}
 	r.verifier = verifier
 	r.environment = cfg.String("sync.environment")
+	r.acceptOlder = cfg.Bool("sync.acceptOlderBundles")
 	r.source = opts.Source
 	if r.source == nil && cfg.String("sync.url") != "" {
 		src := &HTTPSource{
