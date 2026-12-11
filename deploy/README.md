@@ -136,6 +136,23 @@ change `PM_DEV_BIND_ADDRESS` or run this anywhere other people can reach, set
 your own password, token and keys, and note that this file serves plain HTTP
 and that Verdict's health and metrics port has no authentication.
 
+## Changing the log level without a restart
+
+Verdict and Studio read their configuration again when they get `SIGHUP`,
+and when their config file changes (they look every five seconds). The log
+level is then the one the configuration gives, and the change is logged:
+
+```bash
+kill -HUP "$(pidof verdict)"                          # a process on this machine
+docker compose -f deploy/compose.yaml kill -s HUP verdict   # the Compose demo
+```
+
+A level given in an environment variable is fixed for the life of the
+process, because the environment of a running process does not change; put
+`log.level` in a config file to change it later. Every other setting keeps
+the value the process started with. A reload logs a warning for each one
+that differs, and a configuration that is not valid changes nothing.
+
 ## Signed bundles
 
 The quickstart serves unsigned bundles. To have Verdict accept only bundles

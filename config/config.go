@@ -52,7 +52,8 @@ type Option struct {
 	HasDefault  bool
 	Required    bool // no default, must be supplied
 	Secret      bool
-	Phase       int // 0 when available now, otherwise the phase that brings the feature
+	Reloadable  bool // changes in a running process when the configuration is read again (FR-7.9)
+	Phase       int  // 0 when available now, otherwise the phase that brings the feature
 	Description string
 }
 
@@ -159,6 +160,7 @@ func collect(component, path string, node map[string]any, out *[]Option) {
 	o := Option{Path: path, Component: component}
 	o.Description, _ = node["description"].(string)
 	o.Secret, _ = node["x-secret"].(bool)
+	o.Reloadable, _ = node["x-reloadable"].(bool)
 	o.Required, _ = node["x-required"].(bool)
 	if p, ok := node["x-phase"]; ok {
 		n, _ := strconv.Atoi(fmt.Sprint(p))
@@ -193,6 +195,8 @@ type Config struct {
 	values    map[string]any // option path -> typed value
 	options   map[string]Option
 	Sources   map[string]string // option path -> default, file, env or flag
+	file      string            // the config file that was read, or ""
+	reloadState
 }
 
 // Source says where configuration comes from. The zero value reads nothing
@@ -250,6 +254,7 @@ func Load(component string, src Source) (*Config, error) {
 	}
 
 	// 2. config file
+	cfg.file = file
 	if file != "" {
 		raw, err := os.ReadFile(file)
 		if err != nil {

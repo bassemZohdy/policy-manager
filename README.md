@@ -363,7 +363,7 @@ The whole solution is externally configurable. Operational settings come from ou
 | FR-7.6 | The effective configuration, with secrets masked, is logged at startup. | 1 |
 | FR-7.7 | Purpose profiles (guardrail, authorization, business rule) are configuration data, not code. Built-in profiles ship as files and pre-fill new policies, including the default. Custom profiles can be added without a code change. | 1 (built-in), 2 (custom) |
 | FR-7.8 | Namespace constraints are configurable and enforced at publish, for example "the security namespace requires default DENY and `onIndeterminate: { outcome: DENY }`". | 3 |
-| FR-7.9 | Selected operational settings, such as log level, can change without a restart. | 3 |
+| FR-7.9 | Selected operational settings, such as log level, can change without a restart. The log level of Verdict and Studio follows the configuration on SIGHUP and when the config file changes; every other setting keeps its value until a restart, and a reload logs each one that differs. | 3 |
 
 ### 5.8 Interfaces
 

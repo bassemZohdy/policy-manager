@@ -910,7 +910,8 @@
       "additionalProperties": false,
       "properties": {
         "level": {
-          "description": "Lowest level that is logged.",
+          "description": "Lowest level that is logged. Changes in a running process: send it SIGHUP or change the config file, and the configuration is read again (FR-7.9). Every other option keeps the value the process started with until a restart, and a reload logs each one that differs.",
+          "x-reloadable": true,
           "enum": [
             "debug",
             "info",

@@ -107,9 +107,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	if w == nil {
 		w = os.Stderr
 	}
-	var level slog.Level
-	level.UnmarshalText([]byte(cfg.String("log.level")))
-	ho := &slog.HandlerOptions{Level: level}
+	ho := &slog.HandlerOptions{Level: cfg.LogLevel()}
 	if cfg.String("log.format") == "text" {
 		r.log = slog.New(slog.NewTextHandler(w, ho))
 	} else {
@@ -334,6 +332,10 @@ func (r *Runtime) closeListeners() {
 
 // Errors reports an interface that stopped serving unexpectedly.
 func (r *Runtime) Errors() <-chan error { return r.serveErr }
+
+// Log is the logger of the runtime, for what the process around it has
+// to say, such as a reload of the configuration.
+func (r *Runtime) Log() *slog.Logger { return r.log }
 
 // Shutdown stops synchronization, drains the interfaces and flushes the
 // decision log.

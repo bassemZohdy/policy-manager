@@ -2,10 +2,14 @@ package verdict
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"testing"
 	"time"
+
+	"github.com/bassemZohdy/policy-manager/config"
 )
 
 // A client that starts a request and never finishes it does not keep its
@@ -30,5 +34,21 @@ func TestStalledRequestIsCutOff(t *testing.T) {
 	}
 	if took := time.Since(began); took > 10*time.Second {
 		t.Errorf("the stalled connection was held for %s", took)
+	}
+}
+
+// FR-7.9: the runtime logs through the level of the configuration, so a
+// reload changes what it logs.
+func TestLogLevelFollowsAReload(t *testing.T) {
+	rt, _, _ := start(t)
+	ctx := context.Background()
+	if rt.Log().Enabled(ctx, slog.LevelDebug) {
+		t.Fatal("debug is off by default")
+	}
+	if _, err := rt.cfg.Reload(config.Source{Env: []string{"PM_VERDICT_SYNC_URL=http://unused.invalid/v1/bundles/latest", "PM_VERDICT_LOG_LEVEL=debug"}}, rt.Log()); err != nil {
+		t.Fatal(err)
+	}
+	if !rt.Log().Enabled(ctx, slog.LevelDebug) {
+		t.Error("debug is on after the reload")
 	}
 }

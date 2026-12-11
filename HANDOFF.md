@@ -306,4 +306,13 @@ the decision is true for the open decision or the value true.
 `spec/authzen.md` is the mapping and what it loses. Not run against the
 AuthZEN interoperability suite.
 
-Next in the backlog: FEAT-006.9 (hot reload of the log level).
+FEAT-006.9 is done: `log.level` is marked `x-reloadable` in the config
+schema. Both binaries run `Config.ReloadLoop` (`config/reload.go`), which
+reads the configuration again on SIGHUP and when the config file changes
+(looked at every 5 s), sets the level the loggers share
+(`Config.LogLevel`), logs the change, and warns for every other option
+that differs that it changes only at a restart. An invalid configuration
+changes nothing. To make another option reloadable: mark it in the
+schema and add a case in `Config.Reload`.
+
+Next in the backlog: FEAT-006.10 (Phase 3 exit scenario).

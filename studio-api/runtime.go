@@ -78,11 +78,9 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if w == nil {
 		w = os.Stderr
 	}
-	var level slog.Level
-	level.UnmarshalText([]byte(cfg.String("log.level")))
-	var h slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
+	var h slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: cfg.LogLevel()})
 	if cfg.String("log.format") == "text" {
-		h = slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
+		h = slog.NewTextHandler(w, &slog.HandlerOptions{Level: cfg.LogLevel()})
 	}
 	r := &Runtime{cfg: cfg, log: slog.New(h).With("component", "studio"), serveErr: make(chan error, 1)}
 
@@ -256,6 +254,10 @@ func (r *Runtime) Start() error {
 
 // Errors reports a listener that stopped unexpectedly.
 func (r *Runtime) Errors() <-chan error { return r.serveErr }
+
+// Log is the logger of the runtime, for what the process around it has
+// to say, such as a reload of the configuration.
+func (r *Runtime) Log() *slog.Logger { return r.log }
 
 // Shutdown drains requests and closes the store Studio opened itself.
 func (r *Runtime) Shutdown(ctx context.Context) error {
