@@ -913,7 +913,8 @@ paths:
 
         Actions: `policy.create`, `draft.save`, `draft.discard`,
         `policy.publish`, `policy.promote`, `policy.rollback`,
-        `tests.replace`, `profile.save`, `profile.delete`, the `review.*`
+        `tests.replace`, `profile.save`, `profile.delete`,
+        `outcome-type.save`, `outcome-type.delete`, the `review.*`
         actions, `rollout.start`, `rollout.raise`, `rollout.complete`,
         `environment.rollback`, and
         `environment.initialize`, which Studio itself records once when it
@@ -1144,6 +1145,91 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/outcome-types:
+    get:
+      tags: [profiles]
+      operationId: listOutcomeTypes
+      x-permission: read
+      summary: Shared outcome types
+      description: |
+        The outcome types that have a name (FR-1.9, ADR-028). A policy names
+        one with `outcomeType: { ref: <name> }` in place of writing the
+        definition, so that callers, and policies that refer to each other,
+        know what to expect. Publishing writes the definition next to the
+        name in the version, which keeps returning it whatever happens to
+        the shared type afterwards.
+      responses:
+        '200':
+          description: Outcome types sorted by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [outcomeTypes]
+                properties:
+                  outcomeTypes:
+                    type: array
+                    items: { $ref: '#/components/schemas/OutcomeType' }
+              examples:
+                types:
+                  value:
+                    outcomeTypes:
+                      - { name: decision, description: 'Allow, deny or send to review.', kind: enum, values: [ALLOW, DENY, REVIEW], closed: DENY, open: ALLOW }
+                      - { name: fee, kind: value, schema: { type: number, minimum: 0 } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/outcome-types/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The name of the outcome type.
+        schema: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+    put:
+      tags: [profiles]
+      operationId: putOutcomeType
+      x-permission: configure
+      summary: Add or replace a shared outcome type
+      description: |
+        Stores the outcome type under the name in the path. The definition
+        follows the rules of `outcomeType` in a policy document. Replacing
+        a type changes no published version: each carries the definition it
+        was published with. Drafts that name the type, and the next publish
+        of each, take the new definition; a policy and the policies it
+        refers to must then be published again to agree.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OutcomeType' }
+            examples:
+              decision:
+                value: { name: decision, description: 'Allow, deny or send to review.', kind: enum, values: [ALLOW, DENY, REVIEW], closed: DENY, open: ALLOW }
+      responses:
+        '200':
+          description: The stored outcome type.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutcomeType' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [profiles]
+      operationId: deleteOutcomeType
+      x-permission: configure
+      summary: Remove a shared outcome type
+      description: |
+        Published versions that name the type keep working, because they
+        carry its definition. A draft that names it is invalid until it
+        names another type or writes its own.
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/environments:
     get:
       tags: [versions]
@@ -2205,6 +2291,19 @@ components:
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
         mode: { enum: [enforce, shadow, advisory] }
         document: { $ref: 'policy.schema.json' }
+    OutcomeType:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: A shared outcome type. `name` may be left out of a request; the path gives it.
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+        description: { type: string, maxLength: 2000 }
+        kind: { enum: [enum, value] }
+        values: { type: array, minItems: 1, uniqueItems: true, items: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' } }
+        closed: { type: string, description: The value fail-closed maps to and deny-overrides ranks first. }
+        open: { type: string, description: The value fail-open maps to. }
+        schema: { type: object, description: 'JSON Schema (2020-12) of the outcome value, for kind value.' }
     Profile:
       type: object
       additionalProperties: false

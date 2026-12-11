@@ -37,7 +37,10 @@ paths:
         Looks the policy up in the loaded bundle, validates the input against
         its `inputSchema` and evaluates it in memory. Invalid input yields an
         `INDETERMINATE` evaluation mapped by the policy's `onIndeterminate`,
-        never a silent allow (FR-4.2).
+        never a silent allow (FR-4.2). A policy that sets `onIndeterminate:
+        escalate` answers such a request with `status: ESCALATE` and no
+        outcome: the caller hands the decision on and does not proceed
+        (FR-4.8).
       security:
         - {}
         - apiKey: []

@@ -1,4 +1,4 @@
-# INVALID (semantic): escalate arrives in Phase 3 (FR-4.8)
+# INVALID (semantic): a policy cannot refer to itself (FR-1.10)
 id: agent-tool-guardrail
 scope:
   kind: agent-action
@@ -7,29 +7,27 @@ inputSchema:
   properties:
     tool:
       type: string
-    recipientDomain:
-      type: string
 language: cel@1
 outcomeType:
   kind: enum
   values:
   - ALLOW
   - DENY
-  - MODIFY
   closed: DENY
   open: ALLOW
 body:
   kind: ruleSet
   combinator: deny-overrides
   rules:
-  - id: block-external-email
-    when: input.tool == "send_email" && input.recipientDomain != "example.org"
+  - id: block-shell
+    when: input.tool == "shell"
     then:
       outcome: DENY
-      reason: External email is not allowed
-      obligations:
-      - type: log
+  - id: again
+    kind: policy
+    policy: agent-tool-guardrail
+    use: rules
 default:
   outcome: ALLOW
-onIndeterminate: escalate
+onIndeterminate: fail-closed
 mode: enforce

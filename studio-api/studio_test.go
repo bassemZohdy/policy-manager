@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,7 +40,7 @@ func stores(t *testing.T) map[string]Store {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit", "pm_profiles", "pm_runtimes", "pm_reviews", "pm_decisions", "pm_rollouts"} {
+		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit", "pm_profiles", "pm_runtimes", "pm_reviews", "pm_decisions", "pm_rollouts", "pm_outcome_types"} {
 			if _, err := pg.db.Exec("TRUNCATE " + table); err != nil {
 				t.Fatal(err)
 			}
@@ -669,8 +670,9 @@ func TestConcurrentPublishes(t *testing.T) {
 // and an input, so cases about bundles and malformed decide requests are
 // out of its scope; every case that expects a decision must match.
 type testRunTarget struct {
-	c        client
-	policies map[string][]map[string]any
+	c         client
+	policies  map[string][]map[string]any
+	published map[string][]float64 // the versions Studio gave the policies of a suite with references
 }
 
 func (g *testRunTarget) Load(policies []map[string]any, _ bool) error {
@@ -678,6 +680,32 @@ func (g *testRunTarget) Load(policies []map[string]any, _ bool) error {
 	for _, p := range policies {
 		id, _ := p["id"].(string)
 		g.policies[id] = append(g.policies[id], p)
+	}
+	// A suite whose policies refer to each other: the references of a test
+	// run stand for the versions that are active in Studio, so the suite
+	// is published first, in the order it is written.
+	if all, _ := json.Marshal(policies); !bytes.Contains(all, []byte(`"kind":"policy"`)) {
+		return nil
+	}
+	for _, p := range policies {
+		draft := maps.Clone(p)
+		delete(draft, "version")
+		id, _ := p["id"].(string)
+		path, method, body := "/v1/policies", "POST", map[string]any{"document": draft}
+		if len(g.published[id]) > 0 {
+			path, method = "/v1/policies/"+id+"/draft", "PUT"
+		}
+		if s, _, _, raw := g.c.do(method, path, body); s != 200 && s != 201 {
+			return fmt.Errorf("save %s: %d %s", id, s, raw)
+		}
+		s, m, _, raw := g.c.do("POST", "/v1/policies/"+id+"/publish", nil)
+		if s != 201 {
+			return fmt.Errorf("publish %s: %d %s", id, s, raw)
+		}
+		if g.published == nil {
+			g.published = map[string][]float64{}
+		}
+		g.published[id] = append(g.published[id], m["version"].(float64))
 	}
 	return nil
 }

@@ -315,7 +315,14 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 		return nil, fmt.Errorf("bundle: the archive has %d policy files, the manifest lists %d", len(files)-1, len(m.Policies))
 	}
 	l := &Loaded{Hash: Hash(raw), Environment: m.Environment, Sequence: m.Sequence, Manifest: m, policies: map[string]map[int]*core.Policy{}, active: map[string]int{}, shadows: map[string][]*core.Policy{}}
-	var problems []string
+	// Read every document first: a policy may refer to another one, and
+	// the reference stands for the version that answers in this bundle.
+	type entry struct {
+		Entry
+		doc map[string]any
+	}
+	var entries []entry
+	answering := map[string]map[string]any{}
 	for _, e := range m.Policies {
 		data, ok := files[e.File]
 		if !ok {
@@ -332,7 +339,15 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 		if err != nil {
 			return nil, fmt.Errorf("bundle: %w", err)
 		}
-		p, issues := core.Compile(doc, engines, opts.Compile)
+		entries = append(entries, entry{e, doc})
+		if cur, ok := answering[e.ID]; !ok || answers(doc, cur) {
+			answering[e.ID] = doc
+		}
+	}
+	linker := &core.Linker{Engines: engines, Options: opts.Compile, Lookup: func(id string) (map[string]any, error) { return answering[id], nil }}
+	var problems []string
+	for _, e := range entries {
+		p, issues := linker.Compile(e.doc)
 		if issues.HasErrors() {
 			problems = append(problems, fmt.Sprintf("%s@%d: %s", e.ID, e.Version, issues.Error()))
 			continue
@@ -375,6 +390,17 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 		sort.Slice(l.shadows[id], func(i, j int) bool { return l.shadows[id][i].Version < l.shadows[id][j].Version })
 	}
 	return l, nil
+}
+
+// answers says whether doc answers for its policy rather than cur: the
+// highest version that is not in shadow mode does, and the highest
+// version when all are.
+func answers(doc, cur map[string]any) bool {
+	shadow := func(d map[string]any) bool { return d["mode"] == core.ModeShadow }
+	if shadow(doc) != shadow(cur) {
+		return shadow(cur)
+	}
+	return intOf(doc["version"]) > intOf(cur["version"])
 }
 
 // Sequence reads the sequence of a bundle from its manifest without

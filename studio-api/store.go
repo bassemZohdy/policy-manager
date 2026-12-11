@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -226,6 +227,10 @@ type Tx interface {
 	Profiles() (map[string]json.RawMessage, error)
 	PutProfile(id string, doc json.RawMessage) error
 	DeleteProfile(id string) error
+	// Shared outcome types (FR-1.9), by name.
+	OutcomeTypes() (map[string]json.RawMessage, error)
+	PutOutcomeType(name string, doc json.RawMessage) error
+	DeleteOutcomeType(name string) error
 }
 
 // ErrImmutable is returned when a version would be overwritten.
@@ -384,6 +389,7 @@ type memData struct {
 	rollouts map[string]Rollout   // by environment
 	deployed []Deployment         // ascending
 	profiles map[string]json.RawMessage
+	types    map[string]json.RawMessage // shared outcome types
 	tests    map[string]json.RawMessage
 	audit    []AuditEntry // ascending
 	reviews  []Review     // ascending; the id is the position plus one
@@ -391,7 +397,7 @@ type memData struct {
 
 // NewMemoryStore returns an empty in-memory Registry.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, built: map[string]*Bundle{}, rollouts: map[string]Rollout{}, profiles: map[string]json.RawMessage{}}}
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, built: map[string]*Bundle{}, rollouts: map[string]Rollout{}, profiles: map[string]json.RawMessage{}, types: map[string]json.RawMessage{}}}
 }
 
 func (d memData) clone() memData {
@@ -410,6 +416,7 @@ func (d memData) clone() memData {
 	for k, v := range d.profiles {
 		c.profiles[k] = v
 	}
+	c.types = maps.Clone(d.types)
 	c.deployed = append([]Deployment(nil), d.deployed...)
 	c.reviews = append([]Review(nil), d.reviews...)
 	for k, v := range d.tests {
@@ -726,5 +733,23 @@ func (t *memTx) DeleteProfile(id string) error {
 		return errReadOnly
 	}
 	delete(t.d.profiles, id)
+	return nil
+}
+
+func (t *memTx) OutcomeTypes() (map[string]json.RawMessage, error) { return maps.Clone(t.d.types), nil }
+
+func (t *memTx) PutOutcomeType(name string, doc json.RawMessage) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.types[name] = doc
+	return nil
+}
+
+func (t *memTx) DeleteOutcomeType(name string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.types, name)
 	return nil
 }

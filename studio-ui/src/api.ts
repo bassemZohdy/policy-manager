@@ -8,9 +8,14 @@ export interface PolicySummary { id: string; namespace?: string; description?: s
 export interface VersionSummary { id: string; version: number; publishedAt: string; bundle: string; mode: string }
 export interface Version extends VersionSummary { document: Doc }
 export interface Profile { id: string; name: string; description: string; builtIn: boolean; template: Doc; authorMustSet?: { field: string; hint: string; example: unknown }[] }
-export interface TraceNode { rule: string; status: string; skipped?: boolean; error?: string }
+// A node that refers to another policy also carries that policy's own trace.
+export interface TraceNode {
+  rule: string; status: string; skipped?: boolean; error?: string;
+  policy?: string; version?: number; defaultApplied?: boolean; onIndeterminateApplied?: boolean; evaluated?: TraceNode[];
+}
+export interface SharedOutcomeType { name: string; description?: string; kind: 'enum' | 'value'; values?: string[]; closed?: string; open?: string; schema?: Doc }
 export interface Output {
-  status: 'FIRED' | 'NOT_APPLICABLE' | 'INDETERMINATE';
+  status: 'FIRED' | 'NOT_APPLICABLE' | 'INDETERMINATE' | 'ESCALATE';
   outcome?: unknown;
   reason?: string;
   obligations: Record<string, unknown>[];
@@ -135,6 +140,7 @@ export const api = {
     const query = params.toString();
     return call<{ policies: PolicySummary[] }>('GET', `/v1/policies${query ? `?${query}` : ''}`).then(r => r.policies);
   },
+  listOutcomeTypes: () => call<{ outcomeTypes: SharedOutcomeType[] }>('GET', '/v1/outcome-types').then(r => r.outcomeTypes),
   listNamespaces: () => call<{ namespaces: Namespace[] }>('GET', '/v1/namespaces').then(r => r.namespaces),
   getPolicy: (id: string) => call<PolicySummary>('GET', `/v1/policies/${id}`),
   createPolicy: (document: Doc) => call<Draft>('POST', '/v1/policies', { document }),

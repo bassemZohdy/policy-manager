@@ -18,6 +18,10 @@ var requiredCoverage = []string{
 	"default/allow", "default/deny", "default/none",
 	"adr-011/skip",
 	"boundary/missing-field", "boundary/wrong-type", "boundary/expression-error",
+	// FEAT-006.7: escalate, references between policies, shared outcome types.
+	"fr-4.8/escalate", "fr-4.8/not-on-default",
+	"fr-1.10/fired", "fr-1.10/not-applicable", "fr-1.10/indeterminate", "fr-1.10/default", "fr-1.10/on-indeterminate", "fr-1.10/escalate", "fr-1.10/chain", "fr-1.10/sum", "fr-1.10/answering-version", "fr-1.10/rules",
+	"fr-1.9/named",
 }
 
 func TestPolicyVectors(t *testing.T) {

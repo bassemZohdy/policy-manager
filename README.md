@@ -140,7 +140,7 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
-| `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
+| `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate`. For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
 | `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` (answer, not binding) |
 
 The schema is [spec/policy.schema.json](spec/policy.schema.json) and the semantics are in [spec/policy.md](spec/policy.md). The two examples below are shortened from [spec/examples/valid](spec/examples/valid), which CI validates.
@@ -263,8 +263,8 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-1.6 | The output carries a reason and a list of obligations. | 1 |
 | FR-1.7 | Conditions are deterministic. No I/O, clock or randomness. Time and other context arrive as input. | 1 |
 | FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). More than one matching row under `unique` is `INDETERMINATE`, never a silent pick ([spec/policy.md](spec/policy.md)). | 2 |
-| FR-1.9 | Shared outcome-type registry so callers know what to expect. | 3 |
-| FR-1.10 | Policy composition by reference, validated as acyclic. | 3 |
+| FR-1.9 | Shared outcome-type registry so callers know what to expect. A policy names a shared type; a published version carries the definition it was published with (ADR-028). | 3 |
+| FR-1.10 | Policy composition by reference, validated as acyclic. A rule set can ask another policy and says whether it takes the result of its rules or its answer (ADR-028). | 3 |
 | FR-1.11 | Evaluator leaves: external engine, classifier, agent. | 4 |
 | FR-1.12 | The default is a required, explicit field: an outcome, or `none` to return NOT_APPLICABLE. A false condition never implies allow or deny. Security policies set DENY. The output records whether the default was applied. | 1 |
 
@@ -313,7 +313,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.5 | Health, readiness and metrics endpoints. Ready only after the first bundle is loaded. | 1 |
 | FR-4.6 | Batch decide. | 2 |
 | FR-4.7 | gRPC decision interface, specified in FR-8.11. | 1 |
-| FR-4.8 | `escalate` handling for INDETERMINATE. | 3 |
+| FR-4.8 | `escalate` handling for INDETERMINATE: `onIndeterminate: escalate` answers with the status `ESCALATE` and no outcome (ADR-028). | 3 |
 | FR-4.9 | Modes `shadow` and `advisory`. A shadow result is logged and never returned; the version that enforces keeps answering. An advisory result is returned and marked as not binding (ADR-023). | 3 |
 | FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. | 4 |
 | FR-4.11 | Embeddable in-process library mode. | 4 |
@@ -494,7 +494,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D6 | Bundle format and signing | Accepted 2026-12-09: deterministic archive (`manifest.json` + `policies/<id>@<version>.json`, SHA-256 identified), OCI wrapper later; signing deferred to Phase 2, scheme chosen then ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
 | D7 | Nested policies | Accepted 2026-12-09: two levels in Phase 1 (one level of combinator over leaf rules; node schema admits deeper trees additively), composition by reference from Phase 3 ([ADR-013](docs/adr/013-nesting-depth.md)). |
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
-| D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
+| D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Proposed 2026-12-11 with D24 ([ADR-028](docs/adr/028-shared-outcome-types-references-and-escalate.md)): a policy names a shared type and may keep an inline one, so nothing has to migrate. |
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
 | D12 | Interfaces and interface feature flags | Accepted 2026-12-09 and amended: HTTP/JSON reference and optional gRPC unary in Phase 1, gRPC batch and Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE notification Phase 2; externally configured flags and minimal defaults ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
@@ -509,6 +509,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D21 | Review and approval | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: where review is required, a publish or a promotion is a request that the approval of a second person carries out; the approver is neither the one who asked nor an author of the draft ([ADR-025](docs/adr/025-review-and-approval.md)). |
 | D22 | Decision store and explorer | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict ships decision records in batches to Studio, off the decision path and best effort; Studio keeps them in the Registry store for a retention and shows them with filters and the trace of each ([ADR-026](docs/adr/026-decision-store-and-explorer.md)). |
 | D23 | Gradual rollout and rollback | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: in environments listed in `studio.distribution.rollout.initialShare` a change first reaches a share of the runtimes, chosen by instance id; the share is raised in one step, and an environment is rolled back in one step to the versions from before, in a new bundle every runtime accepts ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). |
+| D24 | Shared outcome types, references and escalate | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: outcome types are registered in Studio and pinned into a version at publish; a rule set can ask another policy, with a required choice between the result of its rules and its answer, resolved to the answering version in the same bundle and refused when cyclic; `onIndeterminate: escalate` answers with the new status `ESCALATE` ([ADR-028](docs/adr/028-shared-outcome-types-references-and-escalate.md)). |
 
 Where each decision is recorded:
 
@@ -534,6 +535,7 @@ Where each decision is recorded:
 | D21 | ADR-025 |
 | D22 | ADR-026 |
 | D23 | ADR-027 |
+| D9, D24 | ADR-028 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

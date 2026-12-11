@@ -811,7 +811,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		if e := (draftInput{Document: in.Document}).check(); e != nil {
 			return 0, nil, e
 		}
-		v, e := s.Validate(in.Document)
+		v, e := s.Validate(r.Context(), in.Document)
 		return 200, v, e
 	})
 	api("POST /v1/test-run", PermRead, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
@@ -828,7 +828,7 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		if in.Input == nil {
 			return 0, nil, errf(CodeMalformed, "missing property 'input', or it is not an object")
 		}
-		out, e := s.TestRun(in.Document, *in.Input)
+		out, e := s.TestRun(r.Context(), in.Document, *in.Input)
 		return 200, map[string]any{"output": out}, e
 	})
 	api("GET /v1/profiles", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
@@ -860,6 +860,30 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			return 0, nil, e
 		}
 		return 204, nil, s.DeleteProfile(r.Context(), id)
+	})
+	// Shared outcome types (FR-1.9, ADR-028).
+	api("GET /v1/outcome-types", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		list, e := s.ListOutcomeTypes(r.Context())
+		return 200, map[string]any{"outcomeTypes": list}, e
+	})
+	api("PUT /v1/outcome-types/{id}", PermConfigure, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		name := r.PathValue("id")
+		if !validID(name) {
+			return 0, nil, errf(CodeMalformed, "the name of an outcome type is lower-case letters, digits and single hyphens, starting with a letter")
+		}
+		var in json.RawMessage
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		t, e := s.PutOutcomeType(r.Context(), name, in)
+		return 200, t, e
+	})
+	api("DELETE /v1/outcome-types/{id}", PermConfigure, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		name := r.PathValue("id")
+		if !validID(name) {
+			return 0, nil, errf(CodeNotFound, "there is no outcome type '%s'", name)
+		}
+		return 204, nil, s.DeleteOutcomeType(r.Context(), name)
 	})
 	api("GET /v1/namespaces", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		list, e := s.ListNamespaces(r.Context())

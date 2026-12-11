@@ -160,11 +160,48 @@ func (a *app) load(file string) (*compiled, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, issues := core.Compile(doc, a.engines, core.Options{})
+	// A reference to another policy (FR-1.10) is looked up among the policy
+	// files next to this one. Studio checks it again, against what is
+	// active in the environment.
+	linker := &core.Linker{Engines: a.engines, Lookup: func(id string) (map[string]any, error) { return siblingPolicy(file, id), nil }}
+	p, issues := linker.Compile(doc)
 	if issues == nil {
 		issues = core.Issues{}
 	}
 	return &compiled{file: file, doc: doc, policy: p, issues: issues}, nil
+}
+
+// siblingPolicy returns the policy document with the given id from the
+// directory of file, or nil. Files that are not policy documents are
+// passed over.
+func siblingPolicy(file, id string) map[string]any {
+	dir := filepath.Dir(file)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".yaml", ".yml", ".json":
+		default:
+			continue
+		}
+		if e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		doc, err := core.ParseDocument(e.Name(), raw)
+		if err != nil {
+			continue
+		}
+		if got, _ := doc["id"].(string); got == id {
+			return doc
+		}
+	}
+	return nil
 }
 
 func (a *app) printIssues(c *compiled) {

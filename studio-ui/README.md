@@ -43,3 +43,4 @@ After changing anything under `src/`, run `npm run build` and commit the changed
 | `e2e/ui.e2e.mjs` | Browser test against a real Studio |
 | `e2e/signin.e2e.mjs` | Browser test of sign-in and roles, with an identity provider that runs inside the script |
 | `e2e/rollout.e2e.mjs` | Browser test of gradual rollout and rollback on the Runtimes page |
+| `e2e/model.e2e.mjs` | Browser test of a shared outcome type, a reference to another policy and escalate |

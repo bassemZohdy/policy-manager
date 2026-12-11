@@ -175,7 +175,7 @@ func (s *Service) Replay(ctx context.Context, id string, req ReplayRequest) (*Re
 	if stringField(doc, "id") != id {
 		return nil, errf(CodeMalformed, "the document is policy '%s', not '%s'", stringField(doc, "id"), id)
 	}
-	p, v := s.compile(doc)
+	p, v := s.compile(ctx, doc)
 	if !v.Valid {
 		return nil, invalid(v, what)
 	}

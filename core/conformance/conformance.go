@@ -112,6 +112,9 @@ func (r Renderer) Policy(neutral map[string]any) map[string]any {
 	doc["language"] = r.Language
 	var walk func(n map[string]any)
 	walk = func(n map[string]any) {
+		if n["kind"] == "policy" {
+			return // a reference has no expression of its own
+		}
 		if rules, ok := n["rules"].([]any); ok {
 			for _, c := range rules {
 				walk(c.(map[string]any))
@@ -281,15 +284,21 @@ func StripInformational(out map[string]any) map[string]any {
 		if ind, ok := trace["indeterminate"].(map[string]any); ok {
 			delete(ind, "message")
 		}
-		if ev, ok := trace["evaluated"].([]any); ok {
-			for _, n := range ev {
-				if m, ok := n.(map[string]any); ok {
-					delete(m, "error")
-				}
-			}
-		}
+		stripErrors(trace["evaluated"])
 	}
 	return out
+}
+
+// stripErrors removes the error text of trace nodes, also of the nodes a
+// reference to another policy evaluated.
+func stripErrors(evaluated any) {
+	list, _ := evaluated.([]any)
+	for _, n := range list {
+		if m, ok := n.(map[string]any); ok {
+			delete(m, "error")
+			stripErrors(m["evaluated"])
+		}
+	}
 }
 
 // CompareOutput returns "" when got equals want apart from informational

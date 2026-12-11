@@ -215,29 +215,13 @@ func (s *Service) decodeDocument(raw json.RawMessage) (map[string]any, *Error) {
 
 // Validate runs the schema, the semantic rules and the compilation of
 // every expression, with the Core that Verdict runs (FR-2.4).
-func (s *Service) Validate(raw json.RawMessage) (Validation, *Error) {
+func (s *Service) Validate(ctx context.Context, raw json.RawMessage) (Validation, *Error) {
 	doc, e := s.decodeDocument(raw)
 	if e != nil {
 		return Validation{}, e
 	}
-	_, v := s.compile(doc)
+	_, v := s.compile(ctx, doc)
 	return v, nil
-}
-
-func (s *Service) compile(doc map[string]any) (*core.Policy, Validation) {
-	p, issues := core.Compile(doc, s.Engines, core.Options{MaxRules: s.MaxRules})
-	if issues == nil {
-		issues = core.Issues{}
-	}
-	if p != nil {
-		// Structural mistakes that are not errors (FR-2.10): reported
-		// with every validation, so the author sees them before publishing.
-		issues = append(issues, p.Analyze()...)
-	}
-	// What the policy's namespace requires (FR-7.8). Errors: a draft that
-	// breaks a constraint is invalid, so it cannot be published.
-	issues = append(issues, s.namespaceIssues(doc, p)...)
-	return p, Validation{Valid: !issues.HasErrors(), Issues: issues}
 }
 
 func quotedOrNone(namespace string) string {
@@ -263,12 +247,12 @@ func invalid(v Validation, what string) *Error {
 
 // TestRun evaluates a document, saved or not, against a sample input
 // (FR-2.5). Nothing is stored.
-func (s *Service) TestRun(raw json.RawMessage, input map[string]any) (core.Output, *Error) {
+func (s *Service) TestRun(ctx context.Context, raw json.RawMessage, input map[string]any) (core.Output, *Error) {
 	doc, e := s.decodeDocument(raw)
 	if e != nil {
 		return core.Output{}, e
 	}
-	p, v := s.compile(doc)
+	p, v := s.compile(ctx, doc)
 	if !v.Valid {
 		return core.Output{}, invalid(v, "the document")
 	}
@@ -374,8 +358,8 @@ func (s *Service) GetPolicy(ctx context.Context, id string) (*PolicySummary, *Er
 	return sum, nil
 }
 
-func (s *Service) draftView(d *Draft, doc map[string]any) *DraftView {
-	_, v := s.compile(doc)
+func (s *Service) draftView(ctx context.Context, d *Draft, doc map[string]any) *DraftView {
+	_, v := s.compile(ctx, doc)
 	view := &DraftView{ID: d.PolicyID, Revision: d.Revision, BasedOnVersion: d.BasedOnVersion, Document: d.Document, Validation: v}
 	if !d.UpdatedAt.IsZero() {
 		t := d.UpdatedAt
@@ -395,7 +379,7 @@ func (s *Service) CreatePolicy(ctx context.Context, raw json.RawMessage) (*Draft
 	if !validID(id) {
 		return nil, errf(CodeMalformed, "document.id must be lower-case letters, digits and single hyphens, starting with a letter, at most %d characters", maxPolicyIDChars)
 	}
-	_, v := s.compile(doc)
+	_, v := s.compile(ctx, doc)
 	d := Draft{PolicyID: id, Revision: 1, Document: raw, Valid: v.Valid, UpdatedAt: s.now()}
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		if existing, err := s.summary(tx, id); err == nil && existing != nil {
@@ -411,7 +395,7 @@ func (s *Service) CreatePolicy(ctx context.Context, raw json.RawMessage) (*Draft
 	if err != nil {
 		return nil, internal(err)
 	}
-	return s.draftView(&d, doc), nil
+	return s.draftView(ctx, &d, doc), nil
 }
 
 // GetDraft returns the stored draft, or a draft prepared from the latest
@@ -443,7 +427,7 @@ func (s *Service) GetDraft(ctx context.Context, id string) (*DraftView, *Error) 
 	if e != nil {
 		return nil, internal(e)
 	}
-	return s.draftView(d, doc), nil
+	return s.draftView(ctx, d, doc), nil
 }
 
 // SaveDraft replaces the draft. revision is the revision the caller last
@@ -457,7 +441,7 @@ func (s *Service) SaveDraft(ctx context.Context, id string, raw json.RawMessage,
 	if docID, _ := doc["id"].(string); docID != id {
 		return nil, errf(CodeMalformed, "document.id must be '%s', the id in the path", id)
 	}
-	_, v := s.compile(doc)
+	_, v := s.compile(ctx, doc)
 	var d Draft
 	err := s.Store.Update(ctx, func(tx Tx) error {
 		cur, err := tx.Draft(id)
@@ -513,7 +497,7 @@ func (s *Service) SaveDraft(ctx context.Context, id string, raw json.RawMessage,
 	if err != nil {
 		return nil, internal(err)
 	}
-	return s.draftView(&d, doc), nil
+	return s.draftView(ctx, &d, doc), nil
 }
 
 // DeleteDraft discards the draft. Published versions are untouched.
@@ -586,15 +570,27 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 			next = v.Version + 1
 		}
 	}
-	raw, err := setTopLevel(draft.Document, "version", next)
+	// The draft is checked as a draft: a shared outcome type it names
+	// must exist now. The version then carries the definition (ADR-028).
+	draftDoc, e := s.decodeDocument(draft.Document)
+	if e != nil {
+		return nil, e
+	}
+	if _, v := s.compileTx(tx, draftDoc); !v.Valid {
+		return nil, invalid(v, "the draft")
+	}
+	raw, err := s.pinOutcomeType(tx, draft.Document)
 	if err != nil {
+		return nil, err
+	}
+	if raw, err = setTopLevel(raw, "version", next); err != nil {
 		return nil, err
 	}
 	doc, e := s.decodeDocument(raw)
 	if e != nil {
 		return nil, e
 	}
-	compiled, v := s.compile(doc)
+	compiled, v := s.compileTx(tx, doc)
 	if !v.Valid {
 		return nil, invalid(v, "the draft")
 	}
@@ -768,7 +764,7 @@ func (s *Service) RunTests(ctx context.Context, id string) (*core.TestReport, *E
 	if e != nil {
 		return nil, internal(e)
 	}
-	p, v := s.compile(doc)
+	p, v := s.compile(ctx, doc)
 	if !v.Valid {
 		return nil, invalid(v, "the draft")
 	}

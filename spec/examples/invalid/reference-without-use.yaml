@@ -1,0 +1,32 @@
+# INVALID (schema): a reference says what it takes from the other policy, its rules or its answer
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+language: cel@1
+outcomeType:
+  kind: enum
+  values:
+  - ALLOW
+  - DENY
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+  - id: block-shell
+    when: input.tool == "shell"
+    then:
+      outcome: DENY
+  - id: again
+    kind: policy
+    policy: company-guardrail
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

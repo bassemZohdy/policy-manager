@@ -16,12 +16,12 @@ which Studio assigns on publish. Unknown fields are rejected.
 | Field | Meaning |
 |---|---|
 | `inputSchema` | JSON Schema 2020-12 of the input. The input is always an object. |
-| `outcomeType` | `{ kind: enum, values, closed?, open? }` for a decision enum, or `{ kind: value, schema }` for a typed JSON value. `closed` and `open` name the values that `fail-closed` and `fail-open` map to; `closed` is also the value `deny-overrides` ranks first. |
+| `outcomeType` | `{ kind: enum, values, closed?, open? }` for a decision enum, or `{ kind: value, schema }` for a typed JSON value. `closed` and `open` name the values that `fail-closed` and `fail-open` map to; `closed` is also the value `deny-overrides` ranks first. `ref` names a shared outcome type; see [Shared outcome types](#shared-outcome-types). |
 | `language` | Condition language and major version, `cel@1`. Semantic configuration: it travels in the bundle (ADR-015). |
-| `body` | A node. `kind: rule` (the default kind) is a leaf: `id`, `when`, `then`. `kind: ruleSet` has a `combinator` and child `rules`. `kind: table` is a decision table: `hitPolicy`, `columns` and `rows`. |
+| `body` | A node. `kind: rule` (the default kind) is a leaf: `id`, `when`, `then`. `kind: ruleSet` has a `combinator` and child `rules`. `kind: table` is a decision table: `hitPolicy`, `columns` and `rows`. A child of a rule set can be `kind: policy`, which asks another policy; see [References](#references). |
 | `then` | `outcome` (a literal) or `outcomeExpr` (an expression), plus optional `reason` and `obligations`. |
 | `default` | `none`, or `{ outcome, reason? }`. Required and explicit (ADR-006). |
-| `onIndeterminate` | `error`, `{ outcome, reason? }`, or for decision enums the aliases `fail-closed` and `fail-open`. `escalate` is reserved for Phase 3. |
+| `onIndeterminate` | `error`, `{ outcome, reason? }`, `escalate`, or for decision enums the aliases `fail-closed` and `fail-open`. |
 | `mode` | `enforce`, `shadow` or `advisory`. See [Modes](#modes). |
 | `namespace` | Optional. The namespace the policy belongs to (ADR-024). Fixed when the policy is created. It does not change a decision; Studio uses it for access and for the constraints of the namespace, which are checked with every validation (`UNKNOWN_NAMESPACE`, `NAMESPACE_CONSTRAINT`). |
 | `log` | Optional. `redact` lists what the policy keeps out of the decision log; see "Decision log" below. |
@@ -36,7 +36,9 @@ these. Core reports each with a stable code. The files under
 |---|---|
 | `SCHEMA` | The document matches `policy.schema.json`. Reported once per violation, with the JSON pointer of the offending value. |
 | `UNSUPPORTED_LANGUAGE` | An engine must be registered for `language` (FR-6.11). |
-| `UNSUPPORTED_ON_INDETERMINATE` | Phase 1 does not accept `escalate` (FR-4.8). |
+| `UNSUPPORTED_ON_INDETERMINATE` | `onIndeterminate` is one of the values above. |
+| `OUTCOME_TYPE_NOT_FOUND` | An outcome type given by name alone is one that is registered. |
+| `REFERENCE_NOT_FOUND`, `REFERENCE_INVALID`, `REFERENCE_CYCLE`, `REFERENCE_TOO_DEEP`, `REFERENCE_OUTCOME_TYPE`, `REFERENCE_MODE`, `REFERENCE_AS_BODY` | The rules for a reference to another policy; see [References](#references). |
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
@@ -250,9 +252,10 @@ caller.
 | `N`, `default: none` | `status: NOT_APPLICABLE`. |
 | `N`, `default: { outcome }` | `status: FIRED` with the default's outcome and reason, `trace.defaultApplied: true`. |
 | `I`, `onIndeterminate: error` | `status: INDETERMINATE`, the standard reason of the cause. |
+| `I`, `onIndeterminate: escalate` | `status: ESCALATE`, no outcome, and the reason "The policy could not be evaluated and asks for the decision to be escalated". |
 | `I`, `onIndeterminate: { outcome }` or an alias | `status: FIRED` with that outcome, `trace.onIndeterminateApplied: true`, and the configured reason or else the standard reason of the cause. |
 
-In both `I` rows `trace.indeterminate` records the cause and, for a rule,
+In every `I` row `trace.indeterminate` records the cause and, for a rule,
 its id. The default is never applied to an `I` result, and `onIndeterminate`
 is never applied to an `N` result.
 
@@ -271,6 +274,77 @@ outcome carries none. `trace.evaluated` lists the rules that were evaluated,
 in order, each with its status; rules that were not reached are absent.
 `trace.indeterminate.message` and `trace.evaluated[].error` hold detail
 whose text depends on the engine and is not part of the contract.
+
+`ESCALATE` (FR-4.8, ADR-028) tells the caller that the policy could not
+decide and that its author wants the decision handed on, to a person or to
+another system, and not treated as a failure of the caller's request. Like
+`INDETERMINATE` it carries no outcome, so it can never be read as an allow.
+It is produced only by `onIndeterminate: escalate`; a rule cannot return
+it, and a default cannot.
+
+## Shared outcome types
+
+An outcome type can be defined once in Studio and named by policies
+(FR-1.9, ADR-028): `outcomeType: { ref: decision }`. Callers of every
+policy that names it know what to expect.
+
+- A draft may give the name alone. Whenever a draft is checked or tried,
+  the registered definition is used. A draft that also writes a definition
+  that differs gets the warning `OUTCOME_TYPE_REPLACED`; a name that is
+  not registered is the error `OUTCOME_TYPE_NOT_FOUND`.
+- On publish Studio writes the definition next to the name. A published
+  version therefore says what it returns wherever it is read, and a later
+  change to the shared type, or its removal, does not change it. Verdict
+  reads the definition in the version and has no registry.
+- A shared type is changed by saving it again. Drafts take the new
+  definition; published versions keep theirs until the policy is
+  published again.
+
+## References
+
+A child of a rule set can ask another policy (FR-1.10, ADR-028):
+
+```yaml
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+    - { kind: policy, id: company-rules, policy: company-guardrail, use: rules }
+    - { id: no-shell, when: 'input.tool == "shell"', then: { outcome: DENY } }
+```
+
+The other policy gets the same input, validated against its own input
+schema, and its result takes the place of a rule's result in the
+combinator. `use` is required and says which result:
+
+| `use` | The node's result |
+|---|---|
+| `rules` | What the other policy's rules decide: `F`, `N` or `I`. Its `default` and `onIndeterminate` are not applied, so when none of its rules applies the referring policy goes on to its next rule. |
+| `answer` | What the other policy would answer a caller, with its `default` and `onIndeterminate` applied. An answer of `INDETERMINATE` or `ESCALATE` is `I` at the node. |
+
+Rules, each with its code:
+
+| Code | Rule |
+|---|---|
+| `REFERENCE_NOT_FOUND` | The other policy has a version that answers callers in the same bundle. A policy that only has a shadow version is not found. |
+| `REFERENCE_INVALID` | The other policy is itself valid. |
+| `REFERENCE_CYCLE` | References do not lead back to the policy they start from, directly or through others. |
+| `REFERENCE_TOO_DEEP` | A chain of references is at most five policies long. |
+| `REFERENCE_OUTCOME_TYPE` | Both policies have the same outcome type definition. |
+| `REFERENCE_MODE` | A policy in mode `enforce` does not refer to an advisory one. |
+| `REFERENCE_AS_BODY` | A reference is a child of a rule set, not the whole body. |
+| `REFERENCE_NAMESPACE` | Studio only: a policy refers to policies of its own namespace or to policies without a namespace (ADR-024). |
+
+A reference names a policy, not a version: it resolves to the version
+that answers in the same bundle, so promoting the other policy changes
+what the referring one decides, and the bundle hash in every decision
+says which combination ran. Studio builds no bundle in which a reference
+cannot be resolved; a change that would leave one is refused. The rules
+of the other policy count toward the rule limit of the referring one.
+
+In the trace the node carries `policy`, `version`, `defaultApplied`,
+`onIndeterminateApplied` and, in `evaluated`, the trace of the other
+policy's rules.
 
 ## Modes
 

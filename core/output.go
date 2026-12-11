@@ -12,7 +12,14 @@ const (
 	Fired         = "FIRED"
 	NotApplicable = "NOT_APPLICABLE"
 	Indeterminate = "INDETERMINATE"
+	// Escalate: the policy could not be evaluated and says that a person
+	// or another system has to decide (onIndeterminate: escalate, FR-4.8).
+	// It is a status of an output, never of a rule.
+	Escalate = "ESCALATE"
 )
+
+// ReasonEscalated is the reason of an output with status ESCALATE.
+const ReasonEscalated = "The policy could not be evaluated and asks for the decision to be escalated"
 
 // Causes of an INDETERMINATE evaluation, and the standard reason of each.
 // The reason text is part of the output contract (spec/policy.md).
@@ -71,12 +78,20 @@ type IndeterminateTrace struct {
 	Message string `json:"message,omitempty"`
 }
 
-// TraceNode is one evaluated rule.
+// TraceNode is one evaluated rule. For a reference to another policy it
+// also says which policy and version stood in its place and what was
+// evaluated there.
 type TraceNode struct {
 	Rule    string `json:"rule"`
 	Status  string `json:"status"`
 	Skipped bool   `json:"skipped,omitempty"`
 	Error   string `json:"error,omitempty"`
+
+	Policy                 string      `json:"policy,omitempty"`
+	Version                int         `json:"version,omitempty"`
+	DefaultApplied         bool        `json:"defaultApplied,omitempty"`
+	OnIndeterminateApplied bool        `json:"onIndeterminateApplied,omitempty"`
+	Evaluated              []TraceNode `json:"evaluated,omitempty"`
 }
 
 // PlainJSON converts a value to the plain JSON value model (maps, slices,

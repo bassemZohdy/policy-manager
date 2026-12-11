@@ -1,0 +1,30 @@
+# INVALID (schema): a reference stands for the whole other policy; it has no when and no then
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+language: cel@1
+outcomeType:
+  kind: enum
+  values:
+  - ALLOW
+  - DENY
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+  - id: company-rules
+    kind: policy
+    policy: company-guardrail
+    use: rules
+    when: input.tool == "shell"
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

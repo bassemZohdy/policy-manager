@@ -53,21 +53,7 @@ func (p *Policy) Evaluate(input map[string]any) Output {
 		Obligations: []map[string]any{},
 		Trace:       Trace{Policy: p.ID, Version: p.Version, Bundle: DraftBundle, Mode: p.Mode, Evaluated: []TraceNode{}},
 	}
-	var res result
-	if input == nil {
-		input = map[string]any{}
-	}
-	if err := p.inputSchema.Validate(input); err != nil {
-		res = result{status: Indeterminate, cause: CauseInvalidInput, message: firstLine(lastLeaf(err))}
-	} else {
-		plain := normalizeInput(input, p.inputTypes).(map[string]any)
-		prepared, err := p.eng.Prepare(plain)
-		if err != nil {
-			res = result{status: Indeterminate, cause: CauseInvalidInput, message: err.Error()}
-		} else {
-			res = p.eval(p.root, prepared, &out.Trace.Evaluated, true)
-		}
-	}
+	res := p.evaluateRules(input, &out.Trace.Evaluated)
 
 	switch res.status {
 	case Fired:
@@ -84,11 +70,14 @@ func (p *Policy) Evaluate(input map[string]any) Output {
 		}
 	case Indeterminate:
 		out.Trace.Indeterminate = &IndeterminateTrace{Cause: res.cause, Rule: res.rule, Message: res.message}
-		if p.onInd.kind == "outcome" {
+		switch p.onInd.kind {
+		case "outcome":
 			out.Status, out.Outcome = Fired, p.onInd.outcome
 			out.Trace.OnIndeterminateApplied = true
 			out.Reason = p.onInd.reason
-		} else {
+		case "escalate":
+			out.Status, out.Reason = Escalate, ReasonEscalated
+		default:
 			out.Status = Indeterminate
 		}
 		if out.Reason == "" {
@@ -98,9 +87,94 @@ func (p *Policy) Evaluate(input map[string]any) Output {
 	return out
 }
 
+// evaluateRules validates the input and evaluates the rules of the
+// policy: the result before the default and onIndeterminate are applied.
+func (p *Policy) evaluateRules(input map[string]any, trace *[]TraceNode) result {
+	if input == nil {
+		input = map[string]any{}
+	}
+	if err := p.inputSchema.Validate(input); err != nil {
+		return result{status: Indeterminate, cause: CauseInvalidInput, message: firstLine(lastLeaf(err))}
+	}
+	plain := normalizeInput(input, p.inputTypes).(map[string]any)
+	prepared, err := p.eng.Prepare(plain)
+	if err != nil {
+		return result{status: Indeterminate, cause: CauseInvalidInput, message: err.Error()}
+	}
+	return p.eval(p.root, evalInput{raw: input, prepared: prepared}, trace, true)
+}
+
+// evalInput is the input of one decision: as the caller sent it, for the
+// policies this one refers to, and as this policy's engine prepared it.
+type evalInput struct {
+	raw      map[string]any
+	prepared any
+}
+
+// evalReference evaluates the policy a reference stands for, with the
+// same input (FR-1.10). What the node takes from it is the author's
+// choice, written on the reference:
+//
+//   - rules: the result of the other policy's rules. NOT_APPLICABLE when
+//     none fired and INDETERMINATE when they could not be evaluated; its
+//     default and its onIndeterminate are not applied, those of the policy
+//     that refers are.
+//   - answer: what the other policy would answer a caller, with its
+//     default and its onIndeterminate applied. An answer that is
+//     INDETERMINATE or ESCALATE is INDETERMINATE here.
+func evalReference(n *node, in evalInput, trace *[]TraceNode) result {
+	ref := n.ref
+	tn := TraceNode{Rule: n.id, Policy: ref.ID, Version: ref.Version}
+	var res result
+	inner := func(cause, rule, message string) result {
+		text := fmt.Sprintf("policy %s@%d", ref.ID, ref.Version)
+		if rule != "" {
+			text += ", rule " + rule
+		}
+		if message != "" {
+			text += ": " + message
+		}
+		return result{status: Indeterminate, cause: cause, rule: n.id, message: text}
+	}
+	if n.refAnswer {
+		out := ref.Evaluate(in.raw)
+		tn.DefaultApplied, tn.OnIndeterminateApplied, tn.Evaluated = out.Trace.DefaultApplied, out.Trace.OnIndeterminateApplied, out.Trace.Evaluated
+		switch out.Status {
+		case Fired:
+			res = result{status: Fired, outcome: out.Outcome, reason: out.Reason}
+			if len(out.Obligations) > 0 {
+				res.obligations = out.Obligations
+			}
+		case NotApplicable:
+			res = result{status: NotApplicable}
+		default:
+			res = inner(CauseExpressionError, "", "")
+			if i := out.Trace.Indeterminate; i != nil {
+				res = inner(i.Cause, i.Rule, i.Message)
+			}
+		}
+	} else {
+		var evaluated []TraceNode
+		res = ref.evaluateRules(in.raw, &evaluated)
+		tn.Evaluated = evaluated
+		if res.status == Indeterminate {
+			res = inner(res.cause, res.rule, res.message)
+		}
+	}
+	tn.Status = res.status
+	if res.status == Indeterminate {
+		tn.Error = res.message
+	}
+	*trace = append(*trace, tn)
+	return res
+}
+
 // eval evaluates a node and appends the evaluated rules to trace. Only the
 // root node's direct children are traced flat in Phase 1 (ADR-013).
-func (p *Policy) eval(n *node, in any, trace *[]TraceNode, root bool) result {
+func (p *Policy) eval(n *node, in evalInput, trace *[]TraceNode, root bool) result {
+	if n.ref != nil {
+		return evalReference(n, in, trace)
+	}
 	if !n.set {
 		res := p.evalRule(n, in)
 		*trace = append(*trace, TraceNode{Rule: n.id, Status: res.status, Error: res.message})
@@ -165,7 +239,7 @@ func (p *Policy) eval(n *node, in any, trace *[]TraceNode, root bool) result {
 // firstMatch: the first child, in the given order, that is not
 // NOT_APPLICABLE decides, and an INDETERMINATE child stops evaluation
 // (ADR-011).
-func (p *Policy) firstMatch(n *node, order []*node, in any, trace *[]TraceNode) result {
+func (p *Policy) firstMatch(n *node, order []*node, in evalInput, trace *[]TraceNode) result {
 	for _, c := range order {
 		res := p.eval(c, in, trace, false)
 		if res.status == Indeterminate && n.skip {
@@ -182,7 +256,7 @@ func (p *Policy) firstMatch(n *node, order []*node, in any, trace *[]TraceNode) 
 // overrides is deny-overrides and permit-overrides: a maximum over
 // F(winner) > I > other F(x) > N. Evaluation stops at the first F(winner),
 // since nothing can outrank it. rank orders the other outcomes, lower first.
-func (p *Policy) overrides(n *node, winner string, rank map[string]int, in any, trace *[]TraceNode) result {
+func (p *Policy) overrides(n *node, winner string, rank map[string]int, in evalInput, trace *[]TraceNode) result {
 	var best, firstInd *result
 	bestRank := 0
 	for _, c := range n.children {
@@ -269,7 +343,7 @@ func (p *Policy) sum(n *node, fired []result) result {
 }
 
 // tableAll is the hit policies that look at every row: unique and collect.
-func (p *Policy) tableAll(n *node, in any, trace *[]TraceNode) result {
+func (p *Policy) tableAll(n *node, in evalInput, trace *[]TraceNode) result {
 	var firstInd *result
 	var fired []result
 	var ids []string
@@ -316,7 +390,8 @@ func (p *Policy) tableAll(n *node, in any, trace *[]TraceNode) result {
 	return out
 }
 
-func (p *Policy) evalRule(n *node, in any) result {
+func (p *Policy) evalRule(n *node, input evalInput) result {
+	in := input.prepared
 	ind := func(cause, format string, a ...any) result {
 		return result{status: Indeterminate, cause: cause, rule: n.id, message: fmt.Sprintf(format, a...)}
 	}

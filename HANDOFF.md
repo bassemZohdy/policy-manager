@@ -282,5 +282,19 @@ limit and do not wait for review. New table `pm_rollouts`, new column
 Runtimes page; `studio-ui/e2e/rollout.e2e.mjs` and
 `e2e/rollout_test.go` cover them.
 
-Next in the backlog: FEAT-006.7 (model growth: outcome types,
-composition by reference, escalate).
+FEAT-006.7 is done (ADR-028): outcome types are registered in Studio
+(`/v1/outcome-types`, table `pm_outcome_types`, `studio-api/model.go`)
+and named by policies with `outcomeType.ref`; Studio writes the
+definition into the version at publish. A child of a rule set can be
+`{ kind: policy, policy, use: rules|answer }`; `core/link.go` resolves
+references within one bundle and refuses cycles, and `bundle.Load` and
+Studio's `compileTx` go through it. `onIndeterminate: escalate` answers
+with the new status `ESCALATE` (`core.Escalate`). The trace nodes gained
+fields in `spec/output.schema.json` and `spec/decision-api.proto`
+(regenerate with protoc 29.3, `-I spec`). Vectors:
+`spec/conformance/policy/{escalate,references,shared-outcome-type}.yaml`.
+The UI has all three in the policy form; `studio-ui/e2e/model.e2e.mjs`
+and `e2e/model_test.go` cover them. A change that would leave an
+environment with a bundle that cannot load is now refused with 409.
+
+Next in the backlog: FEAT-006.8 (AuthZEN access evaluation adapter).

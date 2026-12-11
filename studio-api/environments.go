@@ -212,7 +212,11 @@ func (s *Service) buildBundle(tx Tx, environment string, active map[string]int, 
 	}
 	// What is published must be what Verdict will accept.
 	if _, err := bundle.Load(raw, s.Engines, bundle.LoadOptions{Compile: core.Options{MaxRules: s.MaxRules}}); err != nil {
-		return nil, "", fmt.Errorf("the new bundle of %s does not load: %w", environment, err)
+		// Each version was valid when it was published, so what is wrong
+		// is between policies: a reference to a policy that is not active
+		// here, a cycle, or outcome types that no longer match. That is a
+		// reason to refuse the change, and the caller needs to read it.
+		return nil, "", errf(CodeConflict, "this would leave %s with policies that cannot run together: %s", environment, strings.TrimPrefix(err.Error(), "bundle: "))
 	}
 	return raw, hash, nil
 }

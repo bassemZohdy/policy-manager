@@ -7,7 +7,10 @@
   "additionalProperties": false,
   "required": ["status", "obligations", "trace"],
   "properties": {
-    "status": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE"] },
+    "status": {
+      "description": "FIRED: there is an outcome. NOT_APPLICABLE: no rule fired and the policy has no default. INDETERMINATE: the policy could not be evaluated. ESCALATE: the policy could not be evaluated and asks that a person or another system decides (onIndeterminate: escalate, FR-4.8).",
+      "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE", "ESCALATE"]
+    },
     "outcome": {
       "description": "Present only when status is FIRED. Conforms to the policy's outcomeType.",
       "not": { "type": "null" }
@@ -27,8 +30,8 @@
       "else": { "properties": { "outcome": false } }
     },
     {
-      "$comment": "A result that is still INDETERMINATE says why, and no mapping was applied to it.",
-      "if": { "properties": { "status": { "const": "INDETERMINATE" } } },
+      "$comment": "A result that is still INDETERMINATE, or that is escalated, says why, and no mapping was applied to it.",
+      "if": { "properties": { "status": { "enum": ["INDETERMINATE", "ESCALATE"] } } },
       "then": {
         "required": ["reason"],
         "properties": {
@@ -134,12 +137,17 @@
           "const": true
         },
         "error": { "description": "Informational detail for an INDETERMINATE node, not covered by conformance.", "type": "string" },
+        "policy": { "description": "On a reference to another policy (FR-1.10): the id of the policy that was evaluated in its place.", "type": "string" },
+        "version": { "description": "On a reference: the version of that policy.", "type": "integer", "minimum": 0 },
+        "defaultApplied": { "description": "On a reference with use: answer, true when the default of that policy produced its outcome.", "const": true },
+        "onIndeterminateApplied": { "description": "On a reference with use: answer, true when onIndeterminate of that policy produced its outcome.", "const": true },
         "evaluated": {
-          "description": "Children of a nested rule set (not produced in Phase 1, ADR-013).",
+          "description": "On a reference: the nodes that were evaluated in the other policy, in evaluation order.",
           "type": "array",
           "items": { "$ref": "#/$defs/traceNode" }
         }
-      }
+      },
+      "dependentRequired": { "version": ["policy"], "defaultApplied": ["policy"], "onIndeterminateApplied": ["policy"], "evaluated": ["policy"] }
     }
   }
 }

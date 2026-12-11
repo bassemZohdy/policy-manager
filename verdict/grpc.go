@@ -202,13 +202,53 @@ func toProto(out core.Output) (*pb.DecideResponse, error) {
 	}
 	t := out.Trace
 	resp.Trace = &pb.Trace{Policy: t.Policy, Version: int64(t.Version), Bundle: t.Bundle, Mode: t.Mode, DefaultApplied: t.DefaultApplied, OnIndeterminateApplied: t.OnIndeterminateApplied}
-	for _, n := range t.Evaluated {
-		resp.Trace.Evaluated = append(resp.Trace.Evaluated, &pb.TraceNode{Rule: n.Rule, Status: n.Status, Skipped: n.Skipped, Error: optional(n.Error)})
-	}
+	resp.Trace.Evaluated = nodesToProto(t.Evaluated)
 	if t.Indeterminate != nil {
 		resp.Trace.Indeterminate = &pb.Indeterminate{Cause: t.Indeterminate.Cause, Rule: optional(t.Indeterminate.Rule), Message: optional(t.Indeterminate.Message)}
 	}
 	return resp, nil
+}
+
+func nodesToProto(nodes []core.TraceNode) []*pb.TraceNode {
+	var out []*pb.TraceNode
+	for _, n := range nodes {
+		node := &pb.TraceNode{Rule: n.Rule, Status: n.Status, Skipped: n.Skipped, Error: optional(n.Error)}
+		if n.Policy != "" { // a reference to another policy
+			version := int64(n.Version)
+			node.Policy, node.Version = &n.Policy, &version
+			node.DefaultApplied, node.OnIndeterminateApplied = n.DefaultApplied, n.OnIndeterminateApplied
+			node.Evaluated = nodesToProto(n.Evaluated)
+		}
+		out = append(out, node)
+	}
+	return out
+}
+
+func nodesFromProto(nodes []*pb.TraceNode) []any {
+	out := []any{}
+	for _, n := range nodes {
+		node := map[string]any{"rule": n.GetRule(), "status": n.GetStatus()}
+		if n.GetSkipped() {
+			node["skipped"] = true
+		}
+		if n.Error != nil {
+			node["error"] = n.GetError()
+		}
+		if n.Policy != nil {
+			node["policy"], node["version"] = n.GetPolicy(), float64(n.GetVersion())
+			if n.GetDefaultApplied() {
+				node["defaultApplied"] = true
+			}
+			if n.GetOnIndeterminateApplied() {
+				node["onIndeterminateApplied"] = true
+			}
+			if len(n.GetEvaluated()) > 0 {
+				node["evaluated"] = nodesFromProto(n.GetEvaluated())
+			}
+		}
+		out = append(out, node)
+	}
+	return out
 }
 
 // OutputFromProto converts a gRPC response back to the JSON form of the
@@ -227,17 +267,7 @@ func OutputFromProto(resp *pb.DecideResponse) map[string]any {
 	}
 	out["obligations"] = obl
 	t := resp.GetTrace()
-	ev := []any{}
-	for _, n := range t.GetEvaluated() {
-		node := map[string]any{"rule": n.GetRule(), "status": n.GetStatus()}
-		if n.GetSkipped() {
-			node["skipped"] = true
-		}
-		if n.Error != nil {
-			node["error"] = n.GetError()
-		}
-		ev = append(ev, node)
-	}
+	ev := nodesFromProto(t.GetEvaluated())
 	trace := map[string]any{
 		"policy": t.GetPolicy(), "version": float64(t.GetVersion()), "bundle": t.GetBundle(), "mode": t.GetMode(),
 		"defaultApplied": t.GetDefaultApplied(), "onIndeterminateApplied": t.GetOnIndeterminateApplied(), "evaluated": ev,

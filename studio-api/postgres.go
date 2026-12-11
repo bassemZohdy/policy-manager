@@ -142,6 +142,12 @@ var migrations = []string{
 		environment text PRIMARY KEY,
 		document    text NOT NULL
 	);`,
+	// Shared outcome types (FR-1.9, ADR-028).
+	`CREATE TABLE pm_outcome_types (
+		name       text PRIMARY KEY,
+		document   text NOT NULL,
+		updated_at timestamptz NOT NULL DEFAULT now()
+	);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -790,5 +796,33 @@ func (t *pgTx) PutProfile(id string, doc json.RawMessage) error {
 
 func (t *pgTx) DeleteProfile(id string) error {
 	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_profiles WHERE profile_id = $1`, id)
+	return err
+}
+
+func (t *pgTx) OutcomeTypes() (map[string]json.RawMessage, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT name, document FROM pm_outcome_types`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]json.RawMessage{}
+	for rows.Next() {
+		var name, doc string
+		if err := rows.Scan(&name, &doc); err != nil {
+			return nil, err
+		}
+		out[name] = json.RawMessage(doc)
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) PutOutcomeType(name string, doc json.RawMessage) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_outcome_types (name, document, updated_at) VALUES ($1, $2, now())
+		ON CONFLICT (name) DO UPDATE SET document = EXCLUDED.document, updated_at = EXCLUDED.updated_at`, name, string(doc))
+	return err
+}
+
+func (t *pgTx) DeleteOutcomeType(name string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_outcome_types WHERE name = $1`, name)
 	return err
 }

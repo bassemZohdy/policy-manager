@@ -1,0 +1,111 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: shared-outcome-type
+description: A published version that names a shared outcome type (FR-1.9) carries the name next to the definition it was published with. The definition decides;
+  the name changes nothing in the output.
+policies:
+- id: named
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    ref: decision
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+    - id: r2
+      when: r2
+      then:
+        outcome: DENY
+  default:
+    outcome: REVIEW
+  onIndeterminate: fail-closed
+  mode: enforce
+cases:
+- name: a policy with a named outcome type decides by the definition
+  covers:
+  - fr-1.9/named
+  policy: named
+  conditions:
+    r1: true
+    r2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: named
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+        - rule: r2
+          status: FIRED
+- name: fail-closed reads the closed value of the named type
+  covers:
+  - fr-1.9/named
+  policy: named
+  conditions:
+    r1: error
+    r2: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: named
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: r1
+        evaluated:
+        - rule: r1
+          status: INDETERMINATE
+        - rule: r2
+          status: NOT_APPLICABLE
+- name: the default of a named type
+  covers:
+  - fr-1.9/named
+  policy: named
+  conditions:
+    r1: false
+    r2: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      obligations: []
+      trace:
+        policy: named
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: r2
+          status: NOT_APPLICABLE

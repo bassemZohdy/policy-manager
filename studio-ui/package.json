@@ -10,7 +10,7 @@
     "build": "node build.mjs",
     "test": "node test/conditions.test.mjs",
     "check": "npm run typecheck && npm run test && npm run build && node build.mjs --verify",
-    "e2e": "node e2e/ui.e2e.mjs && node e2e/signin.e2e.mjs && node e2e/rollout.e2e.mjs"
+    "e2e": "node e2e/ui.e2e.mjs && node e2e/signin.e2e.mjs && node e2e/rollout.e2e.mjs && node e2e/model.e2e.mjs"
   },
   "dependencies": {
     "preact": "10.25.4"

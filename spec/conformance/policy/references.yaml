@@ -1,0 +1,1088 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: references
+description: 'A reference to another policy (FR-1.10). The other policy is evaluated with the same input. With use: rules the node takes the result of its rules,
+  before its default and its onIndeterminate. With use: answer the node takes what it would answer a caller, with both applied; an answer that is INDETERMINATE or
+  ESCALATE is INDETERMINATE at the node. The trace node of a reference names the policy and version and holds what was evaluated there.'
+policies:
+- id: base
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: b1
+      when: b1
+      then:
+        outcome: DENY
+        reason: Blocked for everyone
+        obligations:
+        - type: notify
+          channel: security
+    - id: b2
+      when: b2
+      then:
+        outcome: REVIEW
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: team
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: company
+      kind: policy
+      policy: base
+      use: answer
+    - id: t1
+      when: t1
+      then:
+        outcome: ALLOW
+        reason: Allowed for the team
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: with-default
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: d1
+      when: d1
+      then:
+        outcome: REVIEW
+  default:
+    outcome: DENY
+    reason: Not listed
+  onIndeterminate:
+    outcome: DENY
+    reason: Could not check
+  mode: enforce
+- id: first
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: f1
+      when: f1
+      then:
+        outcome: ALLOW
+    - id: fallback
+      kind: policy
+      policy: with-default
+      use: answer
+    - id: f2
+      when: f2
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: error
+  mode: enforce
+- id: escalating
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: e1
+      when: e1
+      then:
+        outcome: ALLOW
+  default: none
+  onIndeterminate: escalate
+  mode: enforce
+- id: asks
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: other
+      kind: policy
+      policy: escalating
+      use: answer
+    - id: a1
+      when: a1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate:
+    outcome: REVIEW
+    reason: The other policy could not decide
+  mode: enforce
+- id: asks-escalate
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: other
+      kind: policy
+      policy: escalating
+      use: answer
+  default:
+    outcome: ALLOW
+  onIndeterminate: escalate
+  mode: enforce
+- id: top
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: middle
+      kind: policy
+      policy: team
+      use: answer
+    - id: p1
+      when: p1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: ALLOW
+  onIndeterminate: fail-closed
+  mode: enforce
+- id: base-fee
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    ref: fee
+    kind: value
+    schema:
+      type: number
+  body:
+    kind: ruleSet
+    combinator: sum
+    rules:
+    - id: n1
+      when: n1
+      then:
+        outcome: 10
+    - id: n2
+      when: n2
+      then:
+        outcome: 2.5
+  default:
+    outcome: 0
+  onIndeterminate: error
+  mode: enforce
+- id: total-fee
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    ref: fee
+    kind: value
+    schema:
+      type: number
+  body:
+    kind: ruleSet
+    combinator: sum
+    rules:
+    - id: base-part
+      kind: policy
+      policy: base-fee
+      use: answer
+    - id: m1
+      when: m1
+      then:
+        outcome: 1
+  default:
+    outcome: 0
+  onIndeterminate: error
+  mode: enforce
+- id: versioned
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: v1
+      when: v1
+      then:
+        outcome: DENY
+        reason: Version 1
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: versioned
+  version: 2
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: v1
+      when: v1
+      then:
+        outcome: ALLOW
+        reason: Version 2
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: versioned
+  version: 3
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: v1
+      when: v1
+      then:
+        outcome: REVIEW
+        reason: Version 3, shadow
+  default: none
+  onIndeterminate: error
+  mode: shadow
+- id: uses-versioned
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: it
+      kind: policy
+      policy: versioned
+      use: answer
+  default:
+    outcome: ALLOW
+  onIndeterminate: error
+  mode: enforce
+- id: guard
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: g1
+      when: g1
+      then:
+        outcome: DENY
+        reason: Blocked by the guard
+  default:
+    outcome: DENY
+    reason: The guard denies by default
+  onIndeterminate:
+    outcome: DENY
+    reason: The guard could not check
+  mode: enforce
+- id: uses-rules
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: guard-rules
+      kind: policy
+      policy: guard
+      use: rules
+    - id: u1
+      when: u1
+      then:
+        outcome: ALLOW
+        reason: Allowed here
+  default:
+    outcome: REVIEW
+    reason: Nothing matched here
+  onIndeterminate:
+    outcome: REVIEW
+    reason: Could not check here
+  mode: enforce
+- id: uses-answer
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: guard-answer
+      kind: policy
+      policy: guard
+      use: answer
+    - id: w1
+      when: w1
+      then:
+        outcome: ALLOW
+        reason: Allowed here
+  default:
+    outcome: REVIEW
+    reason: Nothing matched here
+  onIndeterminate:
+    outcome: REVIEW
+    reason: Could not check here
+  mode: enforce
+cases:
+- name: the outcome of the other policy takes part in the combinator
+  covers:
+  - fr-1.10/fired
+  policy: team
+  conditions:
+    b1: true
+    b2: false
+    t1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked for everyone
+      obligations:
+      - type: notify
+        channel: security
+      trace:
+        policy: team
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: company
+          status: FIRED
+          policy: base
+          version: 1
+          evaluated:
+          - rule: b1
+            status: FIRED
+- name: a lower outcome of the other policy is outranked by a rule here
+  covers:
+  - fr-1.10/fired
+  policy: team
+  conditions:
+    b1: false
+    b2: true
+    t1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      obligations: []
+      trace:
+        policy: team
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: company
+          status: FIRED
+          policy: base
+          version: 1
+          evaluated:
+          - rule: b1
+            status: NOT_APPLICABLE
+          - rule: b2
+            status: FIRED
+        - rule: t1
+          status: NOT_APPLICABLE
+- name: the other policy is NOT_APPLICABLE and the rules here decide
+  covers:
+  - fr-1.10/not-applicable
+  policy: team
+  conditions:
+    b1: false
+    b2: false
+    t1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: Allowed for the team
+      obligations: []
+      trace:
+        policy: team
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: company
+          status: NOT_APPLICABLE
+          policy: base
+          version: 1
+          evaluated:
+          - rule: b1
+            status: NOT_APPLICABLE
+          - rule: b2
+            status: NOT_APPLICABLE
+        - rule: t1
+          status: FIRED
+- name: the other policy is INDETERMINATE and onIndeterminate here applies
+  covers:
+  - fr-1.10/indeterminate
+  policy: team
+  conditions:
+    b1: error
+    b2: false
+    t1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: A rule could not be evaluated
+      obligations: []
+      trace:
+        policy: team
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: company
+        evaluated:
+        - rule: company
+          status: INDETERMINATE
+          policy: base
+          version: 1
+          evaluated:
+          - rule: b1
+            status: INDETERMINATE
+          - rule: b2
+            status: NOT_APPLICABLE
+        - rule: t1
+          status: FIRED
+- name: the default of the other policy is its answer
+  covers:
+  - fr-1.10/default
+  policy: first
+  conditions:
+    f1: false
+    d1: false
+    f2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Not listed
+      obligations: []
+      trace:
+        policy: first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: f1
+          status: NOT_APPLICABLE
+        - rule: fallback
+          status: FIRED
+          policy: with-default
+          version: 1
+          defaultApplied: true
+          evaluated:
+          - rule: d1
+            status: NOT_APPLICABLE
+- name: onIndeterminate of the other policy is its answer
+  covers:
+  - fr-1.10/on-indeterminate
+  policy: first
+  conditions:
+    f1: false
+    d1: error
+    f2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Could not check
+      obligations: []
+      trace:
+        policy: first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: f1
+          status: NOT_APPLICABLE
+        - rule: fallback
+          status: FIRED
+          policy: with-default
+          version: 1
+          onIndeterminateApplied: true
+          evaluated:
+          - rule: d1
+            status: INDETERMINATE
+- name: a rule before the reference decides and the other policy is not evaluated
+  covers:
+  - fr-1.10/fired
+  policy: first
+  conditions:
+    f1: true
+    d1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: f1
+          status: FIRED
+- name: 'the other policy escalates: INDETERMINATE here, mapped by onIndeterminate here'
+  covers:
+  - fr-1.10/escalate
+  policy: asks
+  conditions:
+    e1: error
+    a1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: The other policy could not decide
+      obligations: []
+      trace:
+        policy: asks
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: other
+        evaluated:
+        - rule: other
+          status: INDETERMINATE
+          policy: escalating
+          version: 1
+          evaluated:
+          - rule: e1
+            status: INDETERMINATE
+- name: the other policy escalates and so does this one
+  covers:
+  - fr-1.10/escalate
+  policy: asks-escalate
+  conditions:
+    e1: error
+  expect:
+    output:
+      status: ESCALATE
+      reason: The policy could not be evaluated and asks for the decision to be escalated
+      obligations: []
+      trace:
+        policy: asks-escalate
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: other
+        evaluated:
+        - rule: other
+          status: INDETERMINATE
+          policy: escalating
+          version: 1
+          evaluated:
+          - rule: e1
+            status: INDETERMINATE
+- name: a chain of two references
+  covers:
+  - fr-1.10/chain
+  policy: top
+  conditions:
+    b1: true
+    b2: false
+    t1: false
+    p1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked for everyone
+      obligations:
+      - type: notify
+        channel: security
+      trace:
+        policy: top
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: middle
+          status: FIRED
+          policy: team
+          version: 1
+          evaluated:
+          - rule: company
+            status: FIRED
+            policy: base
+            version: 1
+            evaluated:
+            - rule: b1
+              status: FIRED
+- name: the total of the other policy is a term of the sum
+  covers:
+  - fr-1.10/sum
+  policy: total-fee
+  conditions:
+    n1: true
+    n2: true
+    m1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: 13.5
+      obligations: []
+      trace:
+        policy: total-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: base-part
+          status: FIRED
+          policy: base-fee
+          version: 1
+          evaluated:
+          - rule: n1
+            status: FIRED
+          - rule: n2
+            status: FIRED
+        - rule: m1
+          status: FIRED
+- name: the default of the other policy is a term of the sum too
+  covers:
+  - fr-1.10/sum
+  - fr-1.10/default
+  policy: total-fee
+  conditions:
+    n1: false
+    n2: false
+    m1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: 1
+      obligations: []
+      trace:
+        policy: total-fee
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: base-part
+          status: FIRED
+          policy: base-fee
+          version: 1
+          defaultApplied: true
+          evaluated:
+          - rule: n1
+            status: NOT_APPLICABLE
+          - rule: n2
+            status: NOT_APPLICABLE
+        - rule: m1
+          status: FIRED
+- name: a reference stands for the version that answers
+  covers:
+  - fr-1.10/answering-version
+  policy: uses-versioned
+  conditions:
+    v1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: Version 2
+      obligations: []
+      trace:
+        policy: uses-versioned
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: it
+          status: FIRED
+          policy: versioned
+          version: 2
+          evaluated:
+          - rule: v1
+            status: FIRED
+- name: 'use rules: a rule of the other policy fires'
+  covers:
+  - fr-1.10/rules
+  policy: uses-rules
+  conditions:
+    g1: true
+    u1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked by the guard
+      obligations: []
+      trace:
+        policy: uses-rules
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: guard-rules
+          status: FIRED
+          policy: guard
+          version: 1
+          evaluated:
+          - rule: g1
+            status: FIRED
+- name: 'use rules: the default of the other policy is not applied'
+  covers:
+  - fr-1.10/rules
+  policy: uses-rules
+  conditions:
+    g1: false
+    u1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: Allowed here
+      obligations: []
+      trace:
+        policy: uses-rules
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: guard-rules
+          status: NOT_APPLICABLE
+          policy: guard
+          version: 1
+          evaluated:
+          - rule: g1
+            status: NOT_APPLICABLE
+        - rule: u1
+          status: FIRED
+- name: 'use rules: when nothing fires anywhere the default here applies'
+  covers:
+  - fr-1.10/rules
+  policy: uses-rules
+  conditions:
+    g1: false
+    u1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: Nothing matched here
+      obligations: []
+      trace:
+        policy: uses-rules
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: guard-rules
+          status: NOT_APPLICABLE
+          policy: guard
+          version: 1
+          evaluated:
+          - rule: g1
+            status: NOT_APPLICABLE
+        - rule: u1
+          status: NOT_APPLICABLE
+- name: 'use rules: onIndeterminate of the other policy is not applied, the one here is'
+  covers:
+  - fr-1.10/rules
+  policy: uses-rules
+  conditions:
+    g1: error
+    u1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: Could not check here
+      obligations: []
+      trace:
+        policy: uses-rules
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: guard-rules
+        evaluated:
+        - rule: guard-rules
+          status: INDETERMINATE
+          policy: guard
+          version: 1
+          evaluated:
+          - rule: g1
+            status: INDETERMINATE
+        - rule: u1
+          status: FIRED
+- name: 'use answer: the default of the other policy decides where use rules lets a rule here decide'
+  covers:
+  - fr-1.10/default
+  policy: uses-answer
+  conditions:
+    g1: false
+    w1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: The guard denies by default
+      obligations: []
+      trace:
+        policy: uses-answer
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: guard-answer
+          status: FIRED
+          policy: guard
+          version: 1
+          defaultApplied: true
+          evaluated:
+          - rule: g1
+            status: NOT_APPLICABLE
+- name: 'use answer: onIndeterminate of the other policy decides'
+  covers:
+  - fr-1.10/on-indeterminate
+  policy: uses-answer
+  conditions:
+    g1: error
+    w1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: The guard could not check
+      obligations: []
+      trace:
+        policy: uses-answer
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: guard-answer
+          status: FIRED
+          policy: guard
+          version: 1
+          onIndeterminateApplied: true
+          evaluated:
+          - rule: g1
+            status: INDETERMINATE

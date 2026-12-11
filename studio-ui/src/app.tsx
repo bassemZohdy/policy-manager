@@ -1,8 +1,9 @@
 import { render } from 'preact';
+import type { ComponentChildren } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, can, canAnywhere, isReview, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, DecisionFilter, DecisionSummary, ReplayAnswer, ReplayReport, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, TraceNode, DecisionFilter, DecisionSummary, ReplayAnswer, ReplayReport, StoredDecision, Environment, Namespace, Review, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, SelectField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -242,6 +243,18 @@ function sampleInput(schema: Doc | undefined): Record<string, unknown> {
   return out;
 }
 
+// A rule that asked another policy is followed by that policy's own rules, indented.
+function traceRows(nodes: TraceNode[], depth: number): ComponentChildren[] {
+  return nodes.flatMap((n, i) => [
+    <tr key={`${depth}-${i}`}>
+      <td style={depth ? { paddingLeft: `${depth * 1.5 + 0.5}rem` } : undefined}><code>{n.rule}</code>{n.policy && <span class="sub">asked {n.policy}{n.version ? ` v${n.version}` : ''}</span>}</td>
+      <td><span class={`status ${n.status.toLowerCase()}`}>{n.status}</span>{n.skipped ? ' (skipped)' : ''}</td>
+      <td>{[n.error, n.defaultApplied ? `default of ${n.policy} applied` : '', n.onIndeterminateApplied ? `failure setting of ${n.policy} applied` : ''].filter(Boolean).join('; ')}</td>
+    </tr>,
+    ...traceRows(n.evaluated ?? [], depth + 1),
+  ]);
+}
+
 function OutputView({ output }: { output: Output }) {
   const t = output.trace;
   return (
@@ -260,9 +273,7 @@ function OutputView({ output }: { output: Output }) {
         <thead><tr><th scope="col">Rule</th><th scope="col">Result</th><th scope="col">Detail</th></tr></thead>
         <tbody>
           {(t.evaluated ?? []).length === 0 && <tr><td colSpan={3}>No rule was evaluated.</td></tr>}
-          {(t.evaluated ?? []).map((n, i) => (
-            <tr key={i}><td><code>{n.rule}</code></td><td><span class={`status ${n.status.toLowerCase()}`}>{n.status}</span>{n.skipped ? ' (skipped)' : ''}</td><td>{n.error ?? ''}</td></tr>
-          ))}
+          {traceRows(t.evaluated ?? [], 0)}
         </tbody>
       </table>
       <details><summary>Full output (JSON)</summary><pre>{JSON.stringify(output, null, 2)}</pre></details>
@@ -951,6 +962,7 @@ function Decisions({ go }: { go: (to: string) => void }) {
                 <option value="FIRED">A rule or the default decided (FIRED)</option>
                 <option value="NOT_APPLICABLE">Nothing applied (NOT_APPLICABLE)</option>
                 <option value="INDETERMINATE">Failed (INDETERMINATE)</option>
+                <option value="ESCALATE">Escalated (ESCALATE)</option>
               </select>
             </div>
             <div class="field">

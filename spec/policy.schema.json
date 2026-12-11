@@ -62,7 +62,7 @@
       ]
     },
     "onIndeterminate": {
-      "description": "How a final INDETERMINATE is mapped at the policy root (ADR-011).",
+      "description": "How a final INDETERMINATE is mapped at the policy root (ADR-011): an outcome, error (the output is INDETERMINATE), or escalate (the output has the status ESCALATE and no outcome, FR-4.8).",
       "oneOf": [
         { "enum": ["error", "escalate", "fail-closed", "fail-open"] },
         {
@@ -94,46 +94,54 @@
   },
   "allOf": [
     {
-      "$comment": "fail-closed needs a decision enum that declares its closed value (ADR-011).",
-      "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-closed" } } },
-      "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "fail-open needs a decision enum that declares its open value (ADR-011).",
-      "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-open" } } },
-      "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "deny-overrides ranks the closed value first, so the outcome type must declare it (ADR-011).",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "deny-overrides" } } } }
-      },
-      "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "collect returns the list of the outcomes of the matching rows, so the outcome type is a typed value.",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["hitPolicy"], "properties": { "hitPolicy": { "const": "collect" } } } }
-      },
-      "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
-    },
-    {
-      "$comment": "permit-overrides ranks the open value first, so the outcome type must declare it.",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "permit-overrides" } } } }
-      },
-      "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "sum and max combine numbers, so the outcome type must be a value type. The Core validator checks that its schema is a number or an integer.",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "enum": ["sum", "max"] } } } }
-      },
-      "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
+      "$comment": "The rules below read the definition of the outcome type. A draft that only names a shared outcome type has none here; the Core validator applies them after it has looked the type up.",
+      "if": { "required": ["outcomeType"], "properties": { "outcomeType": { "required": ["kind"] } } },
+      "then": {
+        "allOf": [
+        {
+          "$comment": "fail-closed needs a decision enum that declares its closed value (ADR-011).",
+          "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-closed" } } },
+          "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "fail-open needs a decision enum that declares its open value (ADR-011).",
+          "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-open" } } },
+          "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "deny-overrides ranks the closed value first, so the outcome type must declare it (ADR-011).",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "deny-overrides" } } } }
+          },
+          "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "collect returns the list of the outcomes of the matching rows, so the outcome type is a typed value.",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["hitPolicy"], "properties": { "hitPolicy": { "const": "collect" } } } }
+          },
+          "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
+        },
+        {
+          "$comment": "permit-overrides ranks the open value first, so the outcome type must declare it.",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "permit-overrides" } } } }
+          },
+          "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "sum and max combine numbers, so the outcome type must be a value type. The Core validator checks that its schema is a number or an integer.",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "enum": ["sum", "max"] } } } }
+          },
+          "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
+        }
+        ]
+      }
     }
   ],
   "$defs": {
@@ -148,13 +156,14 @@
       "not": { "type": "null" }
     },
     "outcomeType": {
-      "description": "Inline outcome type (FR-1.5): a decision enum or a typed JSON value.",
+      "description": "An outcome type (FR-1.5): a decision enum or a typed JSON value, written here, or the name of a shared outcome type (FR-1.9), or both. A draft may give the name alone. A published version always has the definition, which Studio writes at publish; the name then says which shared type it was.",
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
           "required": ["kind", "values"],
           "properties": {
+            "ref": { "$ref": "#/$defs/outcomeTypeName" },
             "kind": { "const": "enum" },
             "values": {
               "type": "array",
@@ -171,11 +180,24 @@
           "additionalProperties": false,
           "required": ["kind", "schema"],
           "properties": {
+            "ref": { "$ref": "#/$defs/outcomeTypeName" },
             "kind": { "const": "value" },
             "schema": { "description": "JSON Schema (2020-12) of the outcome value.", "type": "object" }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": { "ref": { "$ref": "#/$defs/outcomeTypeName" } }
         }
       ]
+    },
+    "outcomeTypeName": {
+      "description": "The name of a shared outcome type.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 63
     },
     "expression": {
       "description": "Source text in the policy's condition language.",
@@ -190,9 +212,26 @@
       "properties": { "type": { "type": "string", "minLength": 1 } }
     },
     "node": {
-      "description": "A rule node (ADR-010). kind defaults to rule. The schema admits nested rule sets; the Phase 1 validator accepts one level only (ADR-013).",
+      "description": "A rule node (ADR-010). kind defaults to rule. The schema admits nested rule sets; the validator accepts one level only (ADR-013). A reference to another policy is a node too (FR-1.10).",
       "type": "object",
-      "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }]
+      "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }, { "$ref": "#/$defs/reference" }]
+    },
+    "reference": {
+      "description": "A reference to another policy (FR-1.10, ADR-028). The other policy is evaluated with the same input, and its result is the result of this node. It resolves to the version of that policy that answers in the same bundle. Both policies must have the same outcome type, and the references between policies must not form a cycle.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "policy", "use"],
+      "properties": {
+        "kind": { "const": "policy" },
+        "id": { "$ref": "#/$defs/nodeId" },
+        "description": { "type": "string" },
+        "policy": { "description": "The id of the other policy.", "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63 },
+        "use": {
+          "description": "What the node takes from the other policy. Required, because the two differ whenever the other policy has a default. rules: the result of its rules, NOT_APPLICABLE when none fired and INDETERMINATE when they could not be evaluated; its default and onIndeterminate are not applied, those of this policy are. answer: what it would answer a caller, with its default and its onIndeterminate applied; an answer that is INDETERMINATE or ESCALATE is INDETERMINATE here.",
+          "enum": ["rules", "answer"]
+        },
+        "priority": { "$ref": "#/$defs/priority" }
+      }
     },
     "rule": {
       "type": "object",

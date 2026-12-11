@@ -49,7 +49,7 @@ message DecideRequest {
 }
 
 message DecideResponse {
-  // FIRED, NOT_APPLICABLE or INDETERMINATE.
+  // FIRED, NOT_APPLICABLE, INDETERMINATE or ESCALATE.
   string status = 1;
   // Present only when status is FIRED.
   google.protobuf.Value outcome = 2;
@@ -78,6 +78,14 @@ message TraceNode {
   // True when the node was indeterminate and skipped (onChildIndeterminate: skip).
   bool skipped = 3;
   optional string error = 4;
+  // The fields below are set on a reference to another policy: the policy
+  // and version that were evaluated in its place, whether its default or
+  // its onIndeterminate produced its outcome, and the nodes evaluated there.
+  optional string policy = 5;
+  optional int64 version = 6;
+  bool default_applied = 7;
+  bool on_indeterminate_applied = 8;
+  repeated TraceNode evaluated = 9;
 }
 
 message Indeterminate {

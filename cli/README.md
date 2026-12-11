@@ -12,7 +12,7 @@ go build -o pm ./cli/cmd/pm
 
 | Command | What it does | Needs Studio |
 |---|---|---|
-| `pm validate [--json] FILE...` | Checks each file against the schema and the semantic rules, and compiles every expression. Reports every file, then fails if any is invalid. | no |
+| `pm validate [--json] FILE...` | Checks each file against the schema and the semantic rules, and compiles every expression. Reports every file, then fails if any is invalid. A reference to another policy is looked up among the policy files in the same directory; a shared outcome type needs its definition written next to the name, because the registry is in Studio. | no |
 | `pm test [--json] [--tests FILE] POLICY` | Validates the policy, then runs its test cases. | no |
 | `pm diff [--json] OLD NEW` | Lists the differences between two policy documents. | only for `studio:` references |
 | `pm publish [--tests FILE] [--studio URL] POLICY` | Validates and tests locally, then saves the draft and the test cases in Studio and publishes. | yes |
