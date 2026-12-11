@@ -5,6 +5,11 @@
 # permissions; a user may hold several roles and may do what any of them
 # allows. A user with none of these roles may do nothing.
 #
+# A role can be limited to one namespace, written role@namespace in the
+# roles claim (ADR-024). It then holds for the policies of that namespace
+# only. What is shared needs a role without a limit: profiles, the whole
+# audit log, and policies that belong to no namespace.
+#
 # Studio enforces this file as it is: the table is data, not a description
 # of code. The roles are fixed in Phase 2; review and approval, which give
 # the reviewer more to do, arrive in Phase 3.

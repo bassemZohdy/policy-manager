@@ -414,6 +414,23 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 					fail(w, errf(CodeForbidden, "this needs the permission '%s', which none of your roles has", permission))
 					return
 				}
+				// A role limited to a namespace reaches the policies of
+				// that namespace and nothing that is shared (ADR-024).
+				if permission == PermConfigure && !id.CanEverywhere(permission) {
+					fail(w, errf(CodeForbidden, "this needs the permission '%s' without a namespace limit; your roles hold it for single namespaces only", permission))
+					return
+				}
+				if policy := r.PathValue("id"); policy != "" && strings.Contains(pattern, " /v1/policies/{id}") && validID(policy) && !id.CanEverywhere(permission) {
+					ns, found, e := s.PolicyNamespace(r.Context(), policy)
+					if e != nil {
+						fail(w, e)
+						return
+					}
+					if found && !id.CanIn(permission, ns) {
+						fail(w, forbiddenIn(permission, ns))
+						return
+					}
+				}
 				r = r.WithContext(withIdentity(WithActor(r.Context(), id.Actor), id))
 			}
 			status, body, e := h(w, r)
@@ -481,7 +498,18 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 
 	api("GET /v1/policies", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		list, e := s.ListPolicies(r.Context(), r.URL.Query().Get("q"))
-		return 200, map[string]any{"policies": list}, e
+		if e != nil {
+			return 0, nil, e
+		}
+		// Only what the caller may read, and only the namespace asked for.
+		id, only := identityOf(r.Context()), r.URL.Query()["namespace"]
+		visible := make([]PolicySummary, 0, len(list))
+		for _, p := range list {
+			if id.CanIn(PermRead, p.Namespace) && (len(only) == 0 || only[0] == p.Namespace) {
+				visible = append(visible, p)
+			}
+		}
+		return 200, map[string]any{"policies": visible}, nil
 	})
 	api("POST /v1/policies", PermWrite, func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		var in draftInput
@@ -490,6 +518,9 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		}
 		if e := in.check(); e != nil {
 			return 0, nil, e
+		}
+		if ns := namespaceOfDocument(in.Document); !identityOf(r.Context()).CanIn(PermWrite, ns) {
+			return 0, nil, forbiddenIn(PermWrite, ns)
 		}
 		d, e := s.CreatePolicy(r.Context(), in.Document)
 		return 201, d, e
@@ -654,6 +685,20 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		if limit > 500 {
 			return 0, nil, errf(CodeMalformed, "'limit' is at most 500")
 		}
+		// The whole log is for those who may audit everywhere; a role
+		// limited to a namespace reads the log of its policies.
+		if caller := identityOf(r.Context()); !caller.CanEverywhere(PermAudit) {
+			if id == "" {
+				return 0, nil, errf(CodeForbidden, "your roles hold the permission 'audit' for single namespaces only: name a policy with ?policy=")
+			}
+			ns, found, e := s.PolicyNamespace(r.Context(), id)
+			if e != nil {
+				return 0, nil, e
+			}
+			if !found || !caller.CanIn(PermAudit, ns) {
+				return 0, nil, forbiddenIn(PermAudit, ns)
+			}
+		}
 		entries, e := s.ListAudit(r.Context(), id, before, int(limit))
 		return 200, map[string]any{"entries": entries}, e
 	})
@@ -716,6 +761,10 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			return 0, nil, e
 		}
 		return 204, nil, s.DeleteProfile(r.Context(), id)
+	})
+	api("GET /v1/namespaces", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		list, e := s.ListNamespaces(r.Context())
+		return 200, map[string]any{"namespaces": list}, e
 	})
 	api("GET /v1/runtimes", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		runtimes, e := s.ListRuntimes(r.Context())
@@ -789,4 +838,11 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		}
 	})
 	return mux
+}
+
+func forbiddenIn(permission, namespace string) *Error {
+	if namespace == "" {
+		return errf(CodeForbidden, "this needs the permission '%s' for policies without a namespace, which none of your roles has", permission)
+	}
+	return errf(CodeForbidden, "this needs the permission '%s' in namespace '%s', which none of your roles has", permission, namespace)
 }

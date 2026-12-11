@@ -442,6 +442,17 @@
             }
           }
         },
+        "namespaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "description": "File that lists the namespaces of this Studio and what each requires of its policies (YAML or JSON, spec/namespaces.schema.json; FR-2.17, FR-7.8, ADR-024). Read once at startup. Empty: no namespaces, and a policy cannot name one.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
         "auth": {
           "description": "Authentication of the Studio API (FR-2.6, FR-2.14, ADR-019).",
           "type": "object",

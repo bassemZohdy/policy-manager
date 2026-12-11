@@ -139,6 +139,7 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `studio.limits.maxRulesPerPolicy` | `PM_STUDIO_LIMITS_MAX_RULES_PER_POLICY` | integer | `1000` | no | A draft with more rules fails validation. |
 | `studio.log.format` | `PM_STUDIO_LOG_FORMAT` | `json`, `text` | `json` | no | Log line format. |
 | `studio.log.level` | `PM_STUDIO_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` | no | Lowest level that is logged. |
+| `studio.namespaces.file` | `PM_STUDIO_NAMESPACES_FILE` | string | empty | no | File that lists the namespaces of this Studio and what each requires of its policies (YAML or JSON, spec/namespaces.schema.json; FR-2.17, FR-7.8, ADR-024). Read once at startup. Empty: no namespaces, and a policy cannot name one. |
 | `studio.profiles.dir` | `PM_STUDIO_PROFILES_DIR` | string | empty | no | Directory with additional purpose profiles (*.yaml). The built-in profiles are always available; a file with the same id replaces a built-in one. |
 | `studio.registry.databaseUrl` | `PM_STUDIO_REGISTRY_DATABASE_URL` | string | empty | yes | PostgreSQL connection URL. Required when store is postgres. |
 | `studio.registry.maxConnections` | `PM_STUDIO_REGISTRY_MAX_CONNECTIONS` | integer | `10` | no | Size of the database connection pool. |

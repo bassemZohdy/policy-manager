@@ -6,8 +6,8 @@ Snapshot: 2026-12-11.
 
 - **Phases 0, 1 and 2 are complete** and recorded in `CHANGELOG.md`
   (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). **Phase 3
-  (FEAT-006) is in progress** in `TODO.md`: its first task, shadow and
-  advisory modes, is done. Phases 4 and 5 (FEAT-007, FEAT-008) wait to be
+  (FEAT-006) is in progress** in `TODO.md`: its first two tasks, shadow and
+  advisory modes and namespaces, are done. Phases 4 and 5 (FEAT-007, FEAT-008) wait to be
   decomposed from their plans in `docs/plans/`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
@@ -115,6 +115,10 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-024 (D20), namespaces**, is Proposed. Open in it: whether
+  constraints should also be checked at promotion, whether a Studio can
+  require a namespace for every policy, and which further constraints are
+  wanted.
 - **ADR-023 (D19), shadow and advisory modes**, is Proposed. It reads
   FR-4.9 for advisory as "returned and marked as not binding" and changed
   the requirement text to say so. Open in it: whether advisory results
@@ -223,4 +227,12 @@ verdict, and `advisory` answers with `trace.mode: advisory` (ADR-023,
 To know: Verdicts of earlier builds reject a bundle that holds a shadow or
 advisory policy, so they are upgraded before one is published.
 
-Next in the backlog: FEAT-006.2 (namespaces and namespace constraints).
+FEAT-006.2 is done: a policy names a namespace in the field `namespace`
+(fixed at creation), `studio.namespaces.file` declares the namespaces and
+what each requires (`spec/namespaces.schema.json`, example in
+`spec/examples/namespaces.yaml`), a draft that breaks a constraint is
+invalid and cannot be published, and a role can be limited to one
+namespace as `role@namespace` (ADR-024). Constraints are checked at
+publish and not at promotion.
+
+Next in the backlog: FEAT-006.3 (review and approval).

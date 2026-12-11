@@ -63,10 +63,11 @@ type Options struct {
 
 // Policy is a validated, compiled policy, ready for concurrent evaluation.
 type Policy struct {
-	ID       string
-	Version  int
-	Mode     string
-	Language string
+	ID        string
+	Namespace string // empty: the policy belongs to no namespace
+	Version   int
+	Mode      string
+	Language  string
 	// Doc is the normalized policy document (plain JSON values).
 	Doc map[string]any
 
@@ -136,6 +137,26 @@ type node struct {
 // Rules is the number of leaf rules.
 func (p *Policy) Rules() int { return p.ruleCount }
 
+// DefaultOutcome is the outcome the policy gives when no rule fires. ok is
+// false when the policy has no default.
+func (p *Policy) DefaultOutcome() (outcome any, ok bool) {
+	if !p.hasDefault {
+		return nil, false
+	}
+	return p.def.outcome, true
+}
+
+// IndeterminateOutcome is the outcome the policy gives when it could not
+// be evaluated, with fail-closed and fail-open resolved to the outcome
+// they stand for. ok is false when the policy answers INDETERMINATE
+// instead of an outcome.
+func (p *Policy) IndeterminateOutcome() (outcome any, ok bool) {
+	if p.onInd.kind != "outcome" {
+		return nil, false
+	}
+	return p.onInd.outcome, true
+}
+
 // ParseDocument decodes a policy document from JSON or YAML (chosen by
 // name's extension; anything but .yaml/.yml is JSON) into plain values.
 func ParseDocument(name string, raw []byte) (map[string]any, error) {
@@ -198,6 +219,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		p.Version = int(i)
 	}
 	p.Mode, _ = doc["mode"].(string)
+	p.Namespace, _ = doc["namespace"].(string)
 	if l, ok := doc["log"].(map[string]any); ok {
 		list, _ := l["redact"].([]any)
 		p.redaction = newRedaction(list)

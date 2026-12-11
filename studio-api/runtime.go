@@ -92,8 +92,12 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if err != nil {
 		return nil, fmt.Errorf("environments: %w", err)
 	}
+	namespaces, err := LoadNamespaces(cfg.String("namespaces.file"))
+	if err != nil {
+		return nil, fmt.Errorf("namespaces.file: %w", err)
+	}
 	r.svc = &Service{
-		Store: store, Engines: engines, Profiles: profiles, Environments: environments,
+		Store: store, Engines: engines, Profiles: profiles, Environments: environments, Namespaces: namespaces,
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
 	}
 	if err := r.svc.Initialize(ctx); err != nil {

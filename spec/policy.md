@@ -23,6 +23,7 @@ which Studio assigns on publish. Unknown fields are rejected.
 | `default` | `none`, or `{ outcome, reason? }`. Required and explicit (ADR-006). |
 | `onIndeterminate` | `error`, `{ outcome, reason? }`, or for decision enums the aliases `fail-closed` and `fail-open`. `escalate` is reserved for Phase 3. |
 | `mode` | `enforce`, `shadow` or `advisory`. See [Modes](#modes). |
+| `namespace` | Optional. The namespace the policy belongs to (ADR-024). Fixed when the policy is created. It does not change a decision; Studio uses it for access and for the constraints of the namespace, which are checked with every validation (`UNKNOWN_NAMESPACE`, `NAMESPACE_CONSTRAINT`). |
 | `log` | Optional. `redact` lists what the policy keeps out of the decision log; see "Decision log" below. |
 
 ## Semantic rules

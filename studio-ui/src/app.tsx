@@ -1,9 +1,9 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { ApiError, api, can, clearToken, hasToken, setPermissions, setToken, setUnauthenticatedHandler } from './api';
+import { ApiError, api, can, canAnywhere, canEverywhere, canIn, clearToken, hasToken, setCurrentNamespace, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, Environment, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
-import { IssueList, JsonField, TextField } from './fields';
+import type { AuthInfo, Session, Environment, Namespace, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import { IssueList, JsonField, SelectField, TextField } from './fields';
 import { PolicyForm } from './form';
 
 // ---- routing: /, /new, /policies/:id ---------------------------------
@@ -75,22 +75,35 @@ function PolicyList(props: { go: (to: string) => void; selected?: string; refres
   const [q, setQ] = useState('');
   const [list, setList] = useState<PolicySummary[] | null>(null);
   const [error, setError] = useState('');
+  const [namespaces, setNamespaces] = useState<Namespace[]>([]);
+  const [only, setOnly] = useState('*'); // '*': every namespace; '': policies without one
+  useEffect(() => { api.listNamespaces().then(setNamespaces).catch(() => { /* the list then has no filter */ }); }, []);
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      api.listPolicies(q).then(l => { if (live) { setList(l); setError(''); } }).catch(e => { if (live) setError(message(e)); });
+      api.listPolicies(q, only === '*' ? undefined : only).then(l => { if (live) { setList(l); setError(''); } }).catch(e => { if (live) setError(message(e)); });
     }, q ? 200 : 0);
     return () => { live = false; clearTimeout(t); };
-  }, [q, props.refresh]);
+  }, [q, only, props.refresh]);
   return (
     <nav class="sidebar" aria-label="Policies">
       <div class="sidebar-head">
-        {can('write') && <button type="button" class="primary" onClick={() => props.go('/new')}>New policy</button>}
+        {canAnywhere('write') && <button type="button" class="primary" onClick={() => props.go('/new')}>New policy</button>}
         <label class="visually-hidden" for="search">Search policies</label>
         <input id="search" type="search" placeholder="Search policies" value={q} onInput={e => setQ((e.target as HTMLInputElement).value)} />
+        {namespaces.length > 0 && (
+          <>
+            <label class="visually-hidden" for="namespace-filter">Filter by namespace</label>
+            <select id="namespace-filter" value={only} onChange={e => setOnly((e.target as HTMLSelectElement).value)}>
+              <option value="*">All namespaces</option>
+              {namespaces.filter(n => canIn('read', n.id)).map(n => <option key={n.id} value={n.id}>{n.id}</option>)}
+              {canEverywhere('read') && <option value="">No namespace</option>}
+            </select>
+          </>
+        )}
       </div>
       {error && <p class="field-error" role="alert">{error}</p>}
-      {list && list.length === 0 && <p class="empty">{q ? 'No policy matches that search.' : (can('write') ? 'No policies yet. Create the first one.' : 'No policies yet.')}</p>}
+      {list && list.length === 0 && <p class="empty">{q ? 'No policy matches that search.' : only !== '*' ? 'No policy in this namespace.' : (canAnywhere('write') ? 'No policies yet. Create the first one.' : 'No policies yet.')}</p>}
       <ul class="policy-list">
         {(list ?? []).map(p => (
           <li key={p.id}>
@@ -98,6 +111,7 @@ function PolicyList(props: { go: (to: string) => void; selected?: string; refres
               onClick={e => { e.preventDefault(); props.go(`/policies/${p.id}`); }}>
               <span class="policy-id">{p.id}</span>
               <span class="policy-meta">
+                {p.namespace && <span class="chip namespace" title={`Namespace ${p.namespace}`}>{p.namespace}</span>}
                 {p.latestVersion ? <span class="chip">v{p.latestVersion}</span> : <span class="chip muted">not published</span>}
                 {[...new Set((p.deployed ?? []).map(d => d.mode).filter(m => m !== 'enforce'))].map(m => <span key={m} class="chip mode" title={m === 'shadow' ? 'A version in shadow mode is active: it is logged and gives no verdict' : 'The active version is advisory: its answer is not binding'}>{m}</span>)}
                 {p.hasDraft && <span class={p.draftValid ? 'chip draft' : 'chip invalid'}>{p.draftValid ? 'draft' : 'draft has errors'}</span>}
@@ -113,6 +127,17 @@ function PolicyList(props: { go: (to: string) => void; selected?: string; refres
 
 // ---- new policy ------------------------------------------------------
 
+// requires says in words what a namespace demands of its policies.
+function requires(n: Namespace): string {
+  const c = n.constraints ?? {};
+  const list = (v: unknown[]) => v.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' or ');
+  const parts: string[] = [];
+  if (c.defaultOutcome) parts.push(`a default with the outcome ${list(c.defaultOutcome)}`);
+  if (c.indeterminateOutcome) parts.push(`the outcome ${list(c.indeterminateOutcome)} when the policy cannot be evaluated`);
+  if (c.modes) parts.push(`one of the modes ${c.modes.join(', ')}`);
+  return parts.length ? `Policies of ${n.id} need ${parts.join(', and ')}. A draft that does not meet this cannot be published.` : '';
+}
+
 function NewPolicy(props: { go: (to: string) => void; created: () => void }) {
   const [profiles, setProfiles] = useState<Profile[] | null>(null);
   const [profileId, setProfileId] = useState('');
@@ -120,7 +145,18 @@ function NewPolicy(props: { go: (to: string) => void; created: () => void }) {
   const [fields, setFields] = useState<Record<string, unknown>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [namespaces, setNamespaces] = useState<Namespace[]>([]);
+  const [namespace, setNamespace] = useState('');
   useEffect(() => { api.listProfiles().then(setProfiles).catch(e => setError(message(e))); }, []);
+  // The namespaces this user may create a policy in.
+  useEffect(() => {
+    api.listNamespaces().then(all => {
+      const mine = all.filter(n => canIn('write', n.id));
+      setNamespaces(mine);
+      if (!canEverywhere('write') && mine.length > 0) setNamespace(mine[0].id);
+    }).catch(e => setError(message(e)));
+  }, []);
+  const chosen = namespaces.find(n => n.id === namespace);
   const profile = profiles?.find(p => p.id === profileId);
   const choose = (p: Profile) => {
     setProfileId(p.id);
@@ -132,7 +168,7 @@ function NewPolicy(props: { go: (to: string) => void; created: () => void }) {
     if (!profile || !idOk) return;
     setBusy(true); setError('');
     try {
-      await api.createPolicy({ id, ...structuredClone(profile.template), ...fields });
+      await api.createPolicy({ id, ...(namespace ? { namespace } : {}), ...structuredClone(profile.template), ...fields });
       props.created();
       props.go(`/policies/${id}`);
     } catch (err) {
@@ -162,6 +198,12 @@ function NewPolicy(props: { go: (to: string) => void; created: () => void }) {
           <TextField label="Policy id" code value={id} onChange={v => setId(v.trim())} placeholder="agent-tool-guardrail"
             hint="Lower-case letters, digits and single hyphens, starting with a letter. Callers use this id, and it cannot change." />
           {id !== '' && !idOk && <p class="field-error" role="alert">Use lower-case letters, digits and single hyphens, starting with a letter.</p>}
+          {namespaces.length > 0 && (
+            <SelectField label="Namespace" value={namespace} onChange={setNamespace}
+              hint="The team or unit that owns the policy. It decides who may change it and what it must satisfy to be published, and it cannot change later."
+              options={[...(canEverywhere('write') ? [{ value: '', label: 'No namespace' }] : []), ...namespaces.map(n => ({ value: n.id, label: n.description ? `${n.id}: ${n.description}` : n.id }))]} />
+          )}
+          {chosen?.constraints && <p class="section-note" role="note">{requires(chosen)}</p>}
         </section>
         {profile && (profile.authorMustSet ?? []).length > 0 && (
           <section class="card">
@@ -476,13 +518,14 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
     setError('');
     try {
       const d = await api.getDraft(id);
+      setCurrentNamespace(typeof d.document.namespace === 'string' ? d.document.namespace : '');
       setDraft(d); setDoc(d.document); setValidation(d.validation); setDirty(false);
     } catch (e) {
       setDraft(null);
       setError(e instanceof ApiError && e.code === 'NOT_FOUND' ? `There is no policy named ${id}.` : message(e));
     }
   }, [id]);
-  useEffect(() => { setDraft(null); setNotice(''); setTab('form'); load(); }, [load]);
+  useEffect(() => { setCurrentNamespace(undefined); setDraft(null); setNotice(''); setTab('form'); load(); return () => setCurrentNamespace(undefined); }, [load]);
 
   // Live validation, shortly after the last change.
   useEffect(() => {
@@ -714,7 +757,7 @@ function App() {
   useEffect(() => {
     if (!auth || signedOut) return;
     let live = true;
-    api.getSession().then(s => { if (live) { setPermissions(s.permissions); setSession(s); setProblem(''); if (s.permissions.includes('read')) api.listEnvironments().then(l => { if (live) setEnvironments(l); }).catch(() => { /* the history then shows one environment */ }); } }).catch(e => { if (live && !(e instanceof ApiError && e.status === 401)) setProblem(message(e)); });
+    api.getSession().then(s => { if (live) { setPermissions(s.permissions, s.namespacePermissions ?? {}); setSession(s); setProblem(''); if (canAnywhere('read')) api.listEnvironments().then(l => { if (live) setEnvironments(l); }).catch(() => { /* the history then shows one environment */ }); } }).catch(e => { if (live && !(e instanceof ApiError && e.status === 401)) setProblem(message(e)); });
     return () => { live = false; };
   }, [auth, signedOut, attempts]);
 
@@ -735,12 +778,12 @@ function App() {
       <header class="topbar">
         <a href="/" class="brand" onClick={e => { e.preventDefault(); go('/'); }}>Policy Manager <span>Studio</span></a>
         <div class="row">
-          {can('read') && <a href="/fleet" class={path === '/fleet' ? 'toplink current' : 'toplink'} aria-current={path === '/fleet' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/fleet'); }}>Runtimes</a>}
+          {canAnywhere('read') && <a href="/fleet" class={path === '/fleet' ? 'toplink current' : 'toplink'} aria-current={path === '/fleet' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/fleet'); }}>Runtimes</a>}
           {auth.mode === 'oidc' && <span class="who">{session.actor} · {session.roles.length ? session.roles.join(', ') : 'no role'}</span>}
           {auth.mode !== 'none' && <button type="button" class="quiet" onClick={signOut}>Sign out</button>}
         </div>
       </header>
-      {!can('read') ? (
+      {!canAnywhere('read') ? (
         <main class="content welcome">
           <h1>No access yet</h1>
           <p>You are signed in as {session.actor}, but your account has no Studio role. Ask whoever manages access for one of these: viewer, author, reviewer, publisher, admin. Then sign out and in again.</p>
@@ -748,13 +791,13 @@ function App() {
       ) : path === '/fleet' ? <Fleet /> : (
         <div class="layout">
           <PolicyList go={go} selected={selected} refresh={refresh} />
-          {path === '/new' && can('write') ? <NewPolicy go={go} created={changed} />
+          {path === '/new' && canAnywhere('write') ? <NewPolicy go={go} created={changed} />
             : selected ? <Editor key={`${selected}:${attempts}`} id={selected} go={go} changed={changed} environments={environments} />
             : (
               <main class="content welcome">
                 <h1>Policies</h1>
-                <p>Choose a policy on the left{can('write') ? ', or create one' : ''}. A policy is edited as a draft, tested here, and published as an immutable version that the decision runtime picks up at its next poll.</p>
-                {can('write') && <button type="button" class="primary" onClick={() => go('/new')}>New policy</button>}
+                <p>Choose a policy on the left{canAnywhere('write') ? ', or create one' : ''}. A policy is edited as a draft, tested here, and published as an immutable version that the decision runtime picks up at its next poll.</p>
+                {canAnywhere('write') && <button type="button" class="primary" onClick={() => go('/new')}>New policy</button>}
               </main>
             )}
         </div>

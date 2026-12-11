@@ -4,7 +4,7 @@ export interface Issue { severity: 'error' | 'warning'; code: string; path: stri
 export interface Validation { valid: boolean; issues: Issue[] }
 export type Doc = Record<string, any>;
 export interface Draft { id: string; revision: number; basedOnVersion?: number; document: Doc; updatedAt?: string; validation: Validation }
-export interface PolicySummary { id: string; description?: string; owner?: string; scopeKind?: string; latestVersion?: number; hasDraft: boolean; draftValid?: boolean; updatedAt?: string; deployed?: { environment: string; version: number; mode: string; answering?: number }[] }
+export interface PolicySummary { id: string; namespace?: string; description?: string; owner?: string; scopeKind?: string; latestVersion?: number; hasDraft: boolean; draftValid?: boolean; updatedAt?: string; deployed?: { environment: string; version: number; mode: string; answering?: number }[] }
 export interface VersionSummary { id: string; version: number; publishedAt: string; bundle: string; mode: string }
 export interface Version extends VersionSummary { document: Doc }
 export interface Profile { id: string; name: string; description: string; builtIn: boolean; template: Doc; authorMustSet?: { field: string; hint: string; example: unknown }[] }
@@ -28,7 +28,8 @@ export interface AuditEntry { seq: number; time: string; actor: string; action: 
 
 export interface SignIn { authorizationEndpoint: string; clientId: string; scopes: string }
 export interface AuthInfo { mode: 'token' | 'oidc' | 'none'; signIn?: SignIn }
-export interface Session { token?: string; expiresAt?: string; actor: string; roles: string[]; permissions: string[] }
+export interface Session { token?: string; expiresAt?: string; actor: string; roles: string[]; permissions: string[]; namespacePermissions?: Record<string, string[]> }
+export interface Namespace { id: string; description?: string; constraints?: { defaultOutcome?: unknown[]; indeterminateOutcome?: unknown[]; modes?: string[] } }
 export type Permission = 'read' | 'write' | 'publish' | 'audit' | 'configure';
 export interface Runtime {
   id: string; environment: string; status: 'healthy' | 'behind' | 'failing' | 'silent';
@@ -54,8 +55,25 @@ export function hasToken() { return sessionStorage.getItem(TOKEN_KEY) !== null; 
 // What the signed-in user may do (spec/roles.yaml). The API enforces it;
 // the UI uses it to leave out what would be refused.
 let permissions: string[] = [];
-export function setPermissions(p: string[]) { permissions = p; }
-export function can(p: Permission): boolean { return permissions.includes(p); }
+let inNamespace: Record<string, string[]> = {};
+// The namespace of the policy on screen: undefined while none is open.
+let current: string | undefined;
+export function setPermissions(p: string[], byNamespace: Record<string, string[]> = {}) { permissions = p; inNamespace = byNamespace; }
+export function setCurrentNamespace(ns: string | undefined) { current = ns; }
+// can says whether the user holds a permission for the policy on screen,
+// or, while none is open, anywhere at all. A role may be limited to one
+// namespace (role@namespace).
+export function can(p: Permission): boolean { return current === undefined ? canAnywhere(p) : canIn(p, current); }
+// canIn: for the policies of one namespace ('' for those that have none).
+export function canIn(p: Permission, namespace: string): boolean {
+  return permissions.includes(p) || (inNamespace[namespace] ?? []).includes(p);
+}
+// canAnywhere: everywhere or in at least one namespace.
+export function canAnywhere(p: Permission): boolean {
+  return permissions.includes(p) || Object.values(inNamespace).some(l => l.includes(p));
+}
+// canEverywhere: held without a namespace limit.
+export function canEverywhere(p: Permission): boolean { return permissions.includes(p); }
 
 async function call<T>(method: string, path: string, body?: unknown, signingIn = false): Promise<T> {
   const headers: Record<string, string> = {};
@@ -83,7 +101,14 @@ export const api = {
   getAuth: () => call<AuthInfo>('GET', '/v1/auth', undefined, true),
   redeem: (code: string, codeVerifier: string, redirectUri: string, nonce: string) => call<Session>('POST', '/v1/auth/token', { code, codeVerifier, redirectUri, nonce }, true),
   getSession: () => call<Session>('GET', '/v1/session'),
-  listPolicies: (q: string) => call<{ policies: PolicySummary[] }>('GET', `/v1/policies${q ? `?q=${encodeURIComponent(q)}` : ''}`).then(r => r.policies),
+  listPolicies: (q: string, namespace?: string) => {
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (namespace !== undefined) params.set('namespace', namespace);
+    const query = params.toString();
+    return call<{ policies: PolicySummary[] }>('GET', `/v1/policies${query ? `?${query}` : ''}`).then(r => r.policies);
+  },
+  listNamespaces: () => call<{ namespaces: Namespace[] }>('GET', '/v1/namespaces').then(r => r.namespaces),
   getPolicy: (id: string) => call<PolicySummary>('GET', `/v1/policies/${id}`),
   createPolicy: (document: Doc) => call<Draft>('POST', '/v1/policies', { document }),
   getDraft: (id: string) => call<Draft>('GET', `/v1/policies/${id}/draft`),

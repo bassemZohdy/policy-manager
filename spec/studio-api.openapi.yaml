@@ -175,6 +175,10 @@ paths:
           in: query
           description: Case-insensitive text matched against id, description, owner and scope kind.
           schema: { type: string }
+        - name: namespace
+          in: query
+          description: Only the policies of this namespace. An empty value asks for the policies that belong to none.
+          schema: { type: string }
       responses:
         '200':
           description: Policies sorted by id.
@@ -928,6 +932,43 @@ paths:
                       - { name: prod, policies: 0 }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/namespaces:
+    get:
+      tags: [policies]
+      operationId: listNamespaces
+      x-permission: read
+      summary: The namespaces and what each requires
+      description: |
+        The namespaces of `studio.namespaces.file` (FR-2.17, FR-7.8,
+        ADR-024). A policy names one in its `namespace` field when it is
+        created; the namespace does not change afterwards. `constraints`
+        are checked with every validation of a policy of the namespace: a
+        draft that breaks one is invalid, with an issue of code
+        `NAMESPACE_CONSTRAINT`, and cannot be published. A role can be
+        limited to one namespace, as `role@namespace` in the roles claim.
+      responses:
+        '200':
+          description: The namespaces, in the order of the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [namespaces]
+                properties:
+                  namespaces:
+                    type: array
+                    items: { $ref: '#/components/schemas/Namespace' }
+              examples:
+                one:
+                  value:
+                    namespaces:
+                      - id: security
+                        description: Guardrails owned by the security team
+                        constraints: { defaultOutcome: [DENY], indeterminateOutcome: [DENY] }
+                      - id: pricing
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/policies/{id}/promote:
     parameters:
       - $ref: '#/components/parameters/PolicyId'
@@ -1279,10 +1320,18 @@ components:
         actor: { type: string, description: The name recorded in the audit log. }
         roles:
           type: array
-          items: { enum: [viewer, author, reviewer, publisher, admin] }
+          description: The user's Studio roles. A role limited to one namespace is written role@namespace.
+          items: { type: string, pattern: '^(viewer|author|reviewer|publisher|admin)(@[a-z][a-z0-9]*(-[a-z0-9]+)*)?$' }
         permissions:
           type: array
+          description: What the user may do everywhere.
           items: { enum: [read, write, publish, audit, configure] }
+        namespacePermissions:
+          type: object
+          description: What the user may do for the policies of single namespaces, on top of `permissions`. Absent when no role is limited to a namespace.
+          additionalProperties:
+            type: array
+            items: { enum: [read, write, publish, audit, configure] }
     Tests:
       type: object
       additionalProperties: false
@@ -1387,6 +1436,7 @@ components:
       properties:
         id: { type: string }
         description: { type: string }
+        namespace: { type: string, description: The namespace the policy belongs to. Absent when it belongs to none. }
         owner: { type: string }
         scopeKind: { type: string }
         latestVersion: { type: integer, minimum: 1, description: Absent until the first publish. }
@@ -1405,6 +1455,23 @@ components:
               version: { type: integer, minimum: 1 }
               mode: { enum: [enforce, shadow, advisory], description: The mode of that version. }
               answering: { type: integer, minimum: 1, description: 'Present when the active version is in shadow mode and an earlier version keeps answering callers in this environment: that version.' }
+    Namespace:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: { type: string }
+        description: { type: string }
+        constraints:
+          type: object
+          additionalProperties: false
+          properties:
+            defaultOutcome: { type: array, description: The policy must have a default with one of these outcomes. }
+            indeterminateOutcome: { type: array, description: 'A policy that cannot be evaluated must answer one of these outcomes; `error` and `escalate` do not satisfy it.' }
+            modes:
+              type: array
+              description: The modes a policy may be published in.
+              items: { enum: [enforce, shadow, advisory] }
     Environment:
       type: object
       additionalProperties: false

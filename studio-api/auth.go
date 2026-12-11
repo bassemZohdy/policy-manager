@@ -50,47 +50,110 @@ var roleTable = func() map[string][]string {
 	return out
 }()
 
-// Identity is who makes a request and what they may do.
+// Identity is who makes a request and what they may do. A role is either
+// a role of spec/roles.yaml, which holds everywhere, or role@namespace,
+// which holds for the policies of that namespace only (ADR-024).
 type Identity struct {
 	Actor string   `json:"actor"`
 	Roles []string `json:"roles"`
 }
 
-// Permissions lists what the identity's roles allow together, sorted.
+// splitRole separates role@namespace. namespace is empty for a role that
+// holds everywhere.
+func splitRole(value string) (role, namespace string) {
+	role, namespace, _ = strings.Cut(value, "@")
+	return role, namespace
+}
+
+// Permissions lists what the identity may do everywhere, sorted.
 func (i Identity) Permissions() []string {
 	seen := map[string]bool{}
 	for _, r := range i.Roles {
-		for _, p := range roleTable[r] {
-			seen[p] = true
+		if role, ns := splitRole(r); ns == "" {
+			for _, p := range roleTable[role] {
+				seen[p] = true
+			}
 		}
 	}
-	out := make([]string, 0, len(seen))
-	for p := range seen {
-		out = append(out, p)
+	return sortedKeys(seen)
+}
+
+// NamespacePermissions lists what the identity may do in single
+// namespaces on top of Permissions; nil when it has no such role.
+func (i Identity) NamespacePermissions() map[string][]string {
+	sets := map[string]map[string]bool{}
+	for _, r := range i.Roles {
+		if role, ns := splitRole(r); ns != "" {
+			if sets[ns] == nil {
+				sets[ns] = map[string]bool{}
+			}
+			for _, p := range roleTable[role] {
+				sets[ns][p] = true
+			}
+		}
+	}
+	if len(sets) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for ns, set := range sets {
+		out[ns] = sortedKeys(set)
+	}
+	return out
+}
+
+func sortedKeys(set map[string]bool) []string {
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out
 }
 
-// Can reports whether one of the identity's roles holds the permission.
+// Can reports whether one of the identity's roles holds the permission,
+// everywhere or in some namespace. It gates an operation as a whole; an
+// operation on one policy also needs CanIn for that policy's namespace.
 func (i Identity) Can(permission string) bool {
 	for _, r := range i.Roles {
-		if slices.Contains(roleTable[r], permission) {
+		if role, _ := splitRole(r); slices.Contains(roleTable[role], permission) {
 			return true
 		}
 	}
 	return false
 }
 
-// knownRoles keeps the values that are Studio roles, in a stable order
-// and without repeats. Identity providers put many other things in a
-// roles claim.
+// CanIn reports whether the identity holds the permission for policies
+// of the namespace. An empty namespace stands for the policies that
+// belong to none, which only a role that holds everywhere reaches.
+func (i Identity) CanIn(permission, namespace string) bool {
+	for _, r := range i.Roles {
+		role, ns := splitRole(r)
+		if (ns == "" || ns == namespace) && slices.Contains(roleTable[role], permission) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanEverywhere reports whether a role that is not limited to a namespace
+// holds the permission.
+func (i Identity) CanEverywhere(permission string) bool { return i.CanIn(permission, "") }
+
+// knownRoles keeps the values that are Studio roles, alone or limited to
+// a namespace as role@namespace, in a stable order and without repeats.
+// Identity providers put many other things in a roles claim.
 func knownRoles(values []string) []string {
 	out := []string{}
 	for _, v := range values {
-		if _, ok := roleTable[v]; ok && !slices.Contains(out, v) {
-			out = append(out, v)
+		role, ns := splitRole(v)
+		if _, ok := roleTable[role]; !ok || slices.Contains(out, v) {
+			continue
 		}
+		if strings.Contains(v, "@") && !validID(ns) {
+			continue
+		}
+		out = append(out, v)
 	}
 	sort.Strings(out)
 	return out
@@ -223,6 +286,9 @@ type Session struct {
 	Actor       string   `json:"actor"`
 	Roles       []string `json:"roles"`
 	Permissions []string `json:"permissions"`
+	// NamespacePermissions: what the user may do in single namespaces on
+	// top of Permissions, which hold everywhere.
+	NamespacePermissions map[string][]string `json:"namespacePermissions,omitempty"`
 }
 
 func sessionOf(id Identity) Session {
@@ -230,7 +296,7 @@ func sessionOf(id Identity) Session {
 	if roles == nil {
 		roles = []string{}
 	}
-	return Session{Actor: id.Actor, Roles: roles, Permissions: id.Permissions()}
+	return Session{Actor: id.Actor, Roles: roles, Permissions: id.Permissions(), NamespacePermissions: id.NamespacePermissions()}
 }
 
 // redeem exchanges an authorization code for the user's ID token.

@@ -36,6 +36,7 @@ function Basics({ doc, update }: { doc: Doc; update: Update }) {
     <Section title="About">
       <div class="grid">
         <TextField label="Policy id" value={doc.id ?? ''} onChange={() => {}} readOnly code hint="Callers ask for the policy by this id. It cannot change." />
+        {doc.namespace && <TextField label="Namespace" value={doc.namespace} onChange={() => {}} readOnly code hint="Set when the policy was created. It decides who may change the policy and what it must satisfy to be published." />}
         <TextField label="Owner" value={doc.owner ?? ''} placeholder="team or person"
           onChange={v => update(d => { if (v) d.owner = v; else delete d.owner; })} />
         <TextField label="Description" wide value={doc.description ?? ''} onChange={v => update(d => { if (v) d.description = v; else delete d.description; })} />

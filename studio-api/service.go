@@ -74,6 +74,7 @@ type (
 	}
 	PolicySummary struct {
 		ID            string     `json:"id"`
+		Namespace     string     `json:"namespace,omitempty"`
 		Description   string     `json:"description,omitempty"`
 		Owner         string     `json:"owner,omitempty"`
 		ScopeKind     string     `json:"scopeKind,omitempty"`
@@ -104,6 +105,7 @@ type Service struct {
 	Engines        engine.Resolver
 	Profiles       []config.Profile
 	Environments   []string // in promotion order; empty means one, "default"
+	Namespaces     []Namespace
 	MaxPolicyBytes int
 	MaxRules       int
 	Now            func() time.Time
@@ -218,7 +220,17 @@ func (s *Service) compile(doc map[string]any) (*core.Policy, Validation) {
 		// with every validation, so the author sees them before publishing.
 		issues = append(issues, p.Analyze()...)
 	}
+	// What the policy's namespace requires (FR-7.8). Errors: a draft that
+	// breaks a constraint is invalid, so it cannot be published.
+	issues = append(issues, s.namespaceIssues(doc, p)...)
 	return p, Validation{Valid: !issues.HasErrors(), Issues: issues}
+}
+
+func quotedOrNone(namespace string) string {
+	if namespace == "" {
+		return "absent"
+	}
+	return "'" + namespace + "'"
 }
 
 func invalid(v Validation, what string) *Error {
@@ -270,7 +282,7 @@ func summarize(id string, draft *Draft, latest *Version) PolicySummary {
 	}
 	var doc map[string]any
 	json.Unmarshal(raw, &doc)
-	sum.Description, sum.Owner = stringField(doc, "description"), stringField(doc, "owner")
+	sum.Description, sum.Owner, sum.Namespace = stringField(doc, "description"), stringField(doc, "owner"), stringField(doc, "namespace")
 	if scope, ok := doc["scope"].(map[string]any); ok {
 		sum.ScopeKind = stringField(scope, "kind")
 	}
@@ -444,6 +456,13 @@ func (s *Service) SaveDraft(ctx context.Context, id string, raw json.RawMessage,
 		}
 		if cur == nil && latest == nil {
 			return errf(CodeNotFound, "policy '%s' does not exist", id)
+		}
+		// The namespace is fixed when the policy is created: access and
+		// constraints follow it.
+		if fixed, _, err := policyNamespace(tx, id); err != nil {
+			return err
+		} else if got := stringField(doc, "namespace"); got != fixed {
+			return errf(CodeMalformed, "document.namespace must stay %s: the namespace of a policy is set when it is created", quotedOrNone(fixed))
 		}
 		current := 0
 		if cur != nil {

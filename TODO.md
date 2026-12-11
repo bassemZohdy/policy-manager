@@ -7,9 +7,9 @@
   - Links: Ref: docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md · Depends: FEAT-005
   - [x] **FEAT-006.1** · high · Modes shadow and advisory: evaluated and logged, never returned as the verdict; the change to enforce is a recorded publish (FR-4.9)
     - Done when: a shadow policy is evaluated on every request and its result is in the decision log and not in the answer, an advisory result is returned marked as not binding, on both built-in engines and through HTTP and gRPC; `bash .todo/check.sh`
-  - [/] **FEAT-006.2** · mid · Namespaces and namespace constraints checked at publish (FR-2.17, FR-7.8)
+  - [x] **FEAT-006.2** · mid · Namespaces and namespace constraints checked at publish (FR-2.17, FR-7.8)
     - Done when: a policy belongs to a namespace, roles can be limited to one, and a publish into a namespace that requires default DENY and a DENY on failure is refused for a policy that has neither; `bash .todo/check.sh`
-  - [ ] **FEAT-006.3** · high · Review and approval before publish or promotion (FR-2.15)
+  - [/] **FEAT-006.3** · high · Review and approval before publish or promotion (FR-2.15)
     - Done when: with review required, a publish and a promotion wait for the approval of a second person with the review permission, the author cannot approve their own change, and request, approval and refusal are in the audit log; `bash .todo/check.sh`
     - Links: Depends: FEAT-006.2
   - [ ] **FEAT-006.4** · high · Decision data: log shipping to a store with retention, and a decision log explorer with the trace of each decision (FR-5.4, FR-2.16)
