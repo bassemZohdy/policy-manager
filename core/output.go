@@ -20,10 +20,12 @@ const (
 	CauseInvalidInput    = "INVALID_INPUT"
 	CauseExpressionError = "EXPRESSION_ERROR"
 	CauseInvalidOutcome  = "INVALID_OUTCOME"
+	CauseAmbiguousMatch  = "AMBIGUOUS_MATCH"
 
 	ReasonInvalidInput    = "Input does not match the input schema"
 	ReasonExpressionError = "A rule could not be evaluated"
 	ReasonInvalidOutcome  = "A rule produced an outcome that does not match the outcome type"
+	ReasonAmbiguousMatch  = "More than one row of a unique decision table matched"
 )
 
 func standardReason(cause string) string {
@@ -32,6 +34,8 @@ func standardReason(cause string) string {
 		return ReasonInvalidInput
 	case CauseInvalidOutcome:
 		return ReasonInvalidOutcome
+	case CauseAmbiguousMatch:
+		return ReasonAmbiguousMatch
 	}
 	return ReasonExpressionError
 }

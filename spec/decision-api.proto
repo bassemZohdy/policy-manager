@@ -81,7 +81,7 @@ message TraceNode {
 }
 
 message Indeterminate {
-  // INVALID_INPUT, EXPRESSION_ERROR or INVALID_OUTCOME.
+  // INVALID_INPUT, EXPRESSION_ERROR, INVALID_OUTCOME or AMBIGUOUS_MATCH.
   string cause = 1;
   optional string rule = 2;
   optional string message = 3;

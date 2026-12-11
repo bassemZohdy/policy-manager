@@ -107,8 +107,8 @@
           "additionalProperties": false,
           "required": ["cause"],
           "properties": {
-            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME"] },
-            "rule": { "description": "The rule that was INDETERMINATE. Absent for INVALID_INPUT.", "type": "string" },
+            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME", "AMBIGUOUS_MATCH"] },
+            "rule": { "description": "The rule, row, rule set or table that was INDETERMINATE, when it has an id. Absent for INVALID_INPUT.", "type": "string" },
             "message": { "description": "Informational detail, not covered by conformance.", "type": "string" }
           }
         },

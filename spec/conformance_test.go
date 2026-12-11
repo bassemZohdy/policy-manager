@@ -10,6 +10,7 @@ import (
 // every ADR-011 truth-table row and the skip option, both default postures with defaultApplied,
 // and the negative and boundary cases.
 var requiredCoverage = []string{
+	"fr-1.8/unique", "fr-1.8/first", "fr-1.8/priority", "fr-1.8/collect", "fr-1.8/ambiguous", "fr-1.8/row",
 	"fr-1.4/permit-overrides", "fr-1.4/priority", "fr-1.4/sum", "fr-1.4/max",
 	"adr-011/deny-overrides/1", "adr-011/deny-overrides/2", "adr-011/deny-overrides/3", "adr-011/deny-overrides/4",
 	"adr-011/first-match/1", "adr-011/first-match/2", "adr-011/first-match/3",

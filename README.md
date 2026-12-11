@@ -262,7 +262,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-1.5 | Outcomes are typed: an enum or a typed JSON value declared inline. | 1 |
 | FR-1.6 | The output carries a reason and a list of obligations. | 1 |
 | FR-1.7 | Conditions are deterministic. No I/O, clock or randomness. Time and other context arrive as input. | 1 |
-| FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). | 2 |
+| FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). More than one matching row under `unique` is `INDETERMINATE`, never a silent pick ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-1.9 | Shared outcome-type registry so callers know what to expect. | 3 |
 | FR-1.10 | Policy composition by reference, validated as acyclic. | 3 |
 | FR-1.11 | Evaluator leaves: external engine, classifier, agent. | 4 |

@@ -357,7 +357,7 @@ func (x *TraceNode) GetError() string {
 
 type Indeterminate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// INVALID_INPUT, EXPRESSION_ERROR or INVALID_OUTCOME.
+	// INVALID_INPUT, EXPRESSION_ERROR, INVALID_OUTCOME or AMBIGUOUS_MATCH.
 	Cause         string  `protobuf:"bytes,1,opt,name=cause,proto3" json:"cause,omitempty"`
 	Rule          *string `protobuf:"bytes,2,opt,name=rule,proto3,oneof" json:"rule,omitempty"`
 	Message       *string `protobuf:"bytes,3,opt,name=message,proto3,oneof" json:"message,omitempty"`

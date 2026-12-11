@@ -25,7 +25,13 @@ Snapshot: 2026-12-11.
   order of permit-overrides, `priority` as an integer on a child with
   document order among equals, sum and max evaluating every child and turning
   any INDETERMINATE child into INDETERMINATE, and sum joining reasons with
-  `; ` and concatenating obligations.
+  `; ` and concatenating obligations. FEAT-005.3, decision tables (`kind: table`
+  as a policy body). Also for the owner to confirm: a cell is a boolean
+  expression in the policy language, `priority` is a number on the row (not
+  an order over output values, as in DMN), `collect` returns the list of
+  outcomes with no built-in aggregation, and an ambiguous `unique` table is
+  INDETERMINATE with the new cause `AMBIGUOUS_MATCH`. The Studio form shows a
+  table read-only; the table editor is FEAT-005.10.
 
 ## Not verified
 
@@ -95,6 +101,6 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.3 (decision tables) is the next task in `TODO.md`. FEAT-005.6
+FEAT-005.4 (the CLI and saved test cases) is the next task in `TODO.md`. FEAT-005.6
 (signed bundles) and FEAT-005.7 (OIDC, mTLS, JWT) each start with a decision
 the owner should see: the signing scheme needs its own ADR.

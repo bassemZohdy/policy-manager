@@ -86,6 +86,7 @@ type outcomeType struct {
 	values map[string]int // value -> rank, lower ranks higher (deny-overrides)
 	permit map[string]int // the same for permit-overrides: open first, closed last
 	number bool           // a value type whose schema is a number or an integer
+	array  bool           // a value type whose schema is an array
 	closed string
 	open   string
 	schema *jsonschema.Schema
@@ -107,7 +108,11 @@ type node struct {
 	combinator  string
 	skip        bool
 	children    []*node
-	order       []*node // children in the order a priority set tries them
+	order       []*node           // children in the order a priority set tries them
+	hitPolicy   string            // set on a decision table; its rows are the children
+	cells       []engine.Compiled // a table row: its cells in column order, in place of when
+	isRow       bool
+	unchecked   bool // the outcome is checked by the parent, not here
 	priority    int64
 	when        engine.Compiled
 	outcome     any
@@ -245,6 +250,8 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		switch ot["schema"].(map[string]any)["type"] {
 		case "number", "integer":
 			p.outcome.number = true
+		case "array":
+			p.outcome.array = true
 		}
 		p.outcome.schema, err = compileSchema(ot["schema"].(map[string]any))
 		if err != nil {
@@ -284,6 +291,35 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 	}
 
 	ids := map[string]string{}
+	compileAt := func(path, source string, kind engine.ResultKind) engine.Compiled {
+		if eng == nil {
+			return nil
+		}
+		c, errs := eng.Compile(source, kind, inputSchema)
+		for _, ce := range errs {
+			issues = append(issues, Issue{Severity: "error", Code: "EXPRESSION", Path: path, Message: ce.Message, Line: ce.Line, Column: ce.Column})
+		}
+		return c
+	}
+	// leaf fills in what a rule and a table row share: the then part. A row of
+	// a collect table produces one element of the outcome, so its outcome is
+	// not checked on its own.
+	leaf := func(n *node, path string, then map[string]any, checked bool) {
+		n.unchecked = !checked
+		n.reason, _ = then["reason"].(string)
+		if obs, ok := then["obligations"].([]any); ok {
+			for _, o := range obs {
+				n.obligations = append(n.obligations, toPlain(o).(map[string]any))
+			}
+		}
+		if src, ok := then["outcomeExpr"].(string); ok {
+			n.outcomeExpr = compileAt(path+"/then/outcomeExpr", src, engine.Value)
+		} else if checked {
+			n.outcome = checkOutcome(path+"/then/outcome", then["outcome"])
+		} else {
+			n.outcome = toPlain(then["outcome"])
+		}
+	}
 	var build func(path string, raw map[string]any, depth int) *node
 	build = func(path string, raw map[string]any, depth int) *node {
 		n := &node{}
@@ -293,6 +329,63 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				fail("DUPLICATE_RULE_ID", path+"/id", "rule id %s is already used at %s", n.id, prev)
 			}
 			ids[n.id] = path
+		}
+		if raw["kind"] == "table" {
+			n.set = true
+			n.hitPolicy, _ = raw["hitPolicy"].(string)
+			if n.hitPolicy == "collect" && !p.outcome.array {
+				fail("COLLECT_NEEDS_ARRAY", path+"/hitPolicy", "collect returns a list: outcomeType.schema must have type array")
+			}
+			var columns []string
+			known := map[string]bool{}
+			for i, c := range raw["columns"].([]any) {
+				id, _ := c.(map[string]any)["id"].(string)
+				if known[id] {
+					fail("UNKNOWN_COLUMN", fmt.Sprintf("%s/columns/%d/id", path, i), "column id %s is used twice", id)
+				}
+				known[id] = true
+				columns = append(columns, id)
+			}
+			for i, r := range raw["rows"].([]any) {
+				rpath := fmt.Sprintf("%s/rows/%d", path, i)
+				rraw := r.(map[string]any)
+				row := &node{isRow: true}
+				row.id, _ = rraw["id"].(string)
+				if prev, dup := ids[row.id]; dup {
+					fail("DUPLICATE_RULE_ID", rpath+"/id", "rule id %s is already used at %s", row.id, prev)
+				}
+				ids[row.id] = rpath
+				if pr, has := rraw["priority"]; has {
+					if n.hitPolicy != "priority" {
+						fail("PRIORITY_NOT_USED", rpath+"/priority", "priority only has an effect in a table with hit policy priority; this one is %s", n.hitPolicy)
+					}
+					row.priority, _ = toPlain(pr).(int64)
+				}
+				when, _ := rraw["when"].(map[string]any)
+				names := make([]string, 0, len(when))
+				for name := range when {
+					names = append(names, name)
+				}
+				sort.Strings(names)
+				for _, name := range names {
+					if !known[name] {
+						fail("UNKNOWN_COLUMN", rpath+"/when/"+name, "%s is not a column of this table", name)
+					}
+				}
+				p.ruleCount++
+				for _, col := range columns {
+					if src, ok := when[col].(string); ok {
+						row.cells = append(row.cells, compileAt(rpath+"/when/"+col, src, engine.Condition))
+					}
+				}
+				leaf(row, rpath, rraw["then"].(map[string]any), n.hitPolicy != "collect")
+				n.children = append(n.children, row)
+			}
+			if n.hitPolicy == "priority" {
+				n.order = append([]*node{}, n.children...)
+				sort.SliceStable(n.order, func(i, j int) bool { return n.order[i].priority > n.order[j].priority })
+			}
+			return n
 		}
 		if raw["kind"] == "ruleSet" {
 			n.set = true
@@ -327,29 +420,8 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			return n
 		}
 		p.ruleCount++
-		then := raw["then"].(map[string]any)
-		n.reason, _ = then["reason"].(string)
-		if obs, ok := then["obligations"].([]any); ok {
-			for _, o := range obs {
-				n.obligations = append(n.obligations, toPlain(o).(map[string]any))
-			}
-		}
-		compile := func(field, source string, kind engine.ResultKind) engine.Compiled {
-			if eng == nil {
-				return nil
-			}
-			c, errs := eng.Compile(source, kind, inputSchema)
-			for _, ce := range errs {
-				issues = append(issues, Issue{Severity: "error", Code: "EXPRESSION", Path: path + field, Message: ce.Message, Line: ce.Line, Column: ce.Column})
-			}
-			return c
-		}
-		n.when = compile("/when", raw["when"].(string), engine.Condition)
-		if src, ok := then["outcomeExpr"].(string); ok {
-			n.outcomeExpr = compile("/then/outcomeExpr", src, engine.Value)
-		} else {
-			n.outcome = checkOutcome(path+"/then/outcome", then["outcome"])
-		}
+		n.when = compileAt(path+"/when", raw["when"].(string), engine.Condition)
+		leaf(n, path, raw["then"].(map[string]any), true)
 		return n
 	}
 	p.root = build("/body", doc["body"].(map[string]any), 0)

@@ -9,10 +9,10 @@
     - Done when: a Verdict with no reachable Studio answers from a bundle file, and a batch answers every item exactly as single decides do, through HTTP and gRPC; `bash .todo/check.sh`
   - [x] **FEAT-005.2** · mid · Remaining combinators: permit-overrides, priority, sum, max (FR-1.4)
     - Done when: policy vectors for each new combinator pass on both built-in engines and through both interfaces; `bash .todo/check.sh`
-  - [/] **FEAT-005.3** · high · Decision tables with hit policies unique, first, priority, collect (FR-1.8)
+  - [x] **FEAT-005.3** · high · Decision tables with hit policies unique, first, priority, collect (FR-1.8)
     - Done when: table vectors pass on both engines and an ambiguous unique table is INDETERMINATE, never a silent pick; `bash .todo/check.sh`
     - Links: Depends: FEAT-005.2
-  - [ ] **FEAT-005.4** · mid · CLI and test cases: validate, test, publish, diff; saved test cases run before publish; version diff and rollback (FR-6.1, FR-2.7, FR-2.8)
+  - [/] **FEAT-005.4** · mid · CLI and test cases: validate, test, publish, diff; saved test cases run before publish; version diff and rollback (FR-6.1, FR-2.7, FR-2.8)
     - Done when: a failing saved test case blocks a publish, and the CLI validates, tests and diffs a policy file with exit codes usable in CI; `bash .todo/check.sh`
   - [ ] **FEAT-005.5** · mid · Auditability: audit log of every Studio change, per-policy redaction in the decision log (FR-2.13, FR-5.3)
     - Done when: every change in the authoring loop has an audit entry with who, what and when, and a redacted field never reaches a decision sink; `bash .todo/check.sh`

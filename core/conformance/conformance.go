@@ -118,7 +118,19 @@ func (r Renderer) Policy(neutral map[string]any) map[string]any {
 			}
 			return
 		}
-		n["when"] = strings.ReplaceAll(r.condition, "{name}", n["when"].(string))
+		if rows, ok := n["rows"].([]any); ok {
+			for _, c := range rows {
+				walk(c.(map[string]any))
+			}
+			return
+		}
+		if cells, ok := n["when"].(map[string]any); ok { // a table row
+			for col, name := range cells {
+				cells[col] = strings.ReplaceAll(r.condition, "{name}", name.(string))
+			}
+		} else {
+			n["when"] = strings.ReplaceAll(r.condition, "{name}", n["when"].(string))
+		}
 		if then, ok := n["then"].(map[string]any); ok {
 			if e, ok := then["outcomeExpr"].(string); ok {
 				then["outcomeExpr"] = strings.ReplaceAll(r.value, "{name}", e)

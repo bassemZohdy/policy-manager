@@ -187,6 +187,9 @@ function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc
 
 function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
   const body: Doc = isObject(doc.body) ? doc.body : {};
+  if (body.kind === 'table') {
+    return <Section title="Decision table" issues={issues}><p class="empty">This policy is a decision table with hit policy <code>{String(body.hitPolicy ?? '')}</code> and {Array.isArray(body.rows) ? body.rows.length : 0} rows. Edit it in the raw view.</p></Section>;
+  }
   const single = body.kind !== 'ruleSet';
   const rules: Doc[] = single ? (Object.keys(body).length ? [body] : []) : (Array.isArray(body.rules) ? body.rules : []);
   if (!single && rules.some(r => r?.kind === 'ruleSet')) {

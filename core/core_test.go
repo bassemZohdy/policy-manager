@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -43,7 +44,7 @@ func TestValidExamplesCompile(t *testing.T) {
 // they were written for.
 func TestInvalidExamplesAreRejected(t *testing.T) {
 	codes := map[string]string{
-		"duplicate-rule-ids": "DUPLICATE_RULE_ID", "sum-needs-number": "COMBINATOR_NEEDS_NUMBER", "priority-not-used": "PRIORITY_NOT_USED", "outcome-not-in-enum": "INVALID_OUTCOME", "default-outcome-not-in-enum": "INVALID_OUTCOME",
+		"duplicate-rule-ids": "DUPLICATE_RULE_ID", "sum-needs-number": "COMBINATOR_NEEDS_NUMBER", "table-unknown-column": "UNKNOWN_COLUMN", "table-collect-needs-array": "COLLECT_NEEDS_ARRAY", "table-priority-not-used": "PRIORITY_NOT_USED", "priority-not-used": "PRIORITY_NOT_USED", "outcome-not-in-enum": "INVALID_OUTCOME", "default-outcome-not-in-enum": "INVALID_OUTCOME",
 		"on-indeterminate-outcome-not-in-enum": "INVALID_OUTCOME", "closed-not-in-values": "INVALID_OUTCOME_TYPE", "closed-equals-open": "INVALID_OUTCOME_TYPE",
 		"nested-rule-set": "NESTING_NOT_SUPPORTED", "mode-shadow-phase-1": "UNSUPPORTED_MODE", "escalate-phase-1": "UNSUPPORTED_ON_INDETERMINATE",
 		"unsupported-language": "UNSUPPORTED_LANGUAGE", "condition-syntax-error": "EXPRESSION", "condition-not-boolean": "EXPRESSION",
@@ -135,6 +136,12 @@ func TestExamplesDecide(t *testing.T) {
 	out = decide(t, fee, `{"amount":50,"tier":"standard"}`)
 	if out.Outcome != float64(2.5) || !out.Trace.DefaultApplied {
 		t.Errorf("default fee: %+v", out)
+	}
+	table, _ := compileFile(t, "examples/valid/business-rule-fee-table.yaml")
+	for input, want := range map[string]float64{`{"amount":5000,"tier":"gold"}`: 0, `{"amount":500,"tier":"standard"}`: 1.5, `{"amount":2000,"tier":"standard"}`: 4} {
+		if out = decide(t, table, input); out.Status != core.Fired || fmt.Sprint(out.Outcome) != fmt.Sprint(want) {
+			t.Errorf("fee table %s: want %v, got %+v", input, want, out)
+		}
 	}
 	out = decide(t, fee, `{"amount":"50","tier":"standard"}`)
 	if out.Status != core.Indeterminate || out.Trace.Indeterminate.Cause != core.CauseInvalidInput || out.Outcome != nil {

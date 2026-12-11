@@ -39,7 +39,7 @@
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*@[1-9][0-9]*$"
     },
-    "body": { "$ref": "#/$defs/node" },
+    "body": { "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }, { "$ref": "#/$defs/table" }] },
     "default": {
       "description": "Required and explicit (ADR-006): the outcome when no rule fires, or none to return NOT_APPLICABLE.",
       "oneOf": [
@@ -90,6 +90,14 @@
         "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "deny-overrides" } } } }
       },
       "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
+    },
+    {
+      "$comment": "collect returns the list of the outcomes of the matching rows, so the outcome type is a typed value.",
+      "if": {
+        "required": ["body"],
+        "properties": { "body": { "required": ["hitPolicy"], "properties": { "hitPolicy": { "const": "collect" } } } }
+      },
+      "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
     },
     {
       "$comment": "permit-overrides ranks the open value first, so the outcome type must declare it.",
@@ -176,16 +184,63 @@
         "description": { "type": "string" },
         "when": { "$ref": "#/$defs/expression" },
         "priority": { "$ref": "#/$defs/priority" },
-        "then": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "outcome": { "$ref": "#/$defs/outcomeValue" },
-            "outcomeExpr": { "$ref": "#/$defs/expression" },
-            "reason": { "type": "string" },
-            "obligations": { "type": "array", "items": { "$ref": "#/$defs/obligation" } }
-          },
-          "oneOf": [{ "required": ["outcome"] }, { "required": ["outcomeExpr"] }]
+        "then": { "$ref": "#/$defs/then" }
+      }
+    },
+    "then": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "outcome": { "$ref": "#/$defs/outcomeValue" },
+        "outcomeExpr": { "$ref": "#/$defs/expression" },
+        "reason": { "type": "string" },
+        "obligations": { "type": "array", "items": { "$ref": "#/$defs/obligation" } }
+      },
+      "oneOf": [{ "required": ["outcome"] }, { "required": ["outcomeExpr"] }]
+    },
+    "table": {
+      "description": "A decision table (FR-1.8): rows of cells under named columns, and a hit policy. Valid as the body of a policy.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "hitPolicy", "columns", "rows"],
+      "properties": {
+        "kind": { "const": "table" },
+        "id": { "$ref": "#/$defs/nodeId" },
+        "description": { "type": "string" },
+        "hitPolicy": { "enum": ["unique", "first", "priority", "collect"] },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id"],
+            "properties": {
+              "id": { "$ref": "#/$defs/nodeId" },
+              "label": { "type": "string" }
+            }
+          }
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "when", "then"],
+            "properties": {
+              "id": { "$ref": "#/$defs/nodeId" },
+              "description": { "type": "string" },
+              "priority": { "$ref": "#/$defs/priority" },
+              "when": {
+                "description": "One boolean expression per column id. A column that is left out matches anything.",
+                "type": "object",
+                "propertyNames": { "$ref": "#/$defs/nodeId" },
+                "additionalProperties": { "$ref": "#/$defs/expression" }
+              },
+              "then": { "$ref": "#/$defs/then" }
+            }
+          }
         }
       }
     },

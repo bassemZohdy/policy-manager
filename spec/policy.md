@@ -18,7 +18,7 @@ which Studio assigns on publish. Unknown fields are rejected.
 | `inputSchema` | JSON Schema 2020-12 of the input. The input is always an object. |
 | `outcomeType` | `{ kind: enum, values, closed?, open? }` for a decision enum, or `{ kind: value, schema }` for a typed JSON value. `closed` and `open` name the values that `fail-closed` and `fail-open` map to; `closed` is also the value `deny-overrides` ranks first. |
 | `language` | Condition language and major version, `cel@1`. Semantic configuration: it travels in the bundle (ADR-015). |
-| `body` | A node. `kind: rule` (the default kind) is a leaf: `id`, `when`, `then`. `kind: ruleSet` has a `combinator` and child `rules`. |
+| `body` | A node. `kind: rule` (the default kind) is a leaf: `id`, `when`, `then`. `kind: ruleSet` has a `combinator` and child `rules`. `kind: table` is a decision table: `hitPolicy`, `columns` and `rows`. |
 | `then` | `outcome` (a literal) or `outcomeExpr` (an expression), plus optional `reason` and `obligations`. |
 | `default` | `none`, or `{ outcome, reason? }`. Required and explicit (ADR-006). |
 | `onIndeterminate` | `error`, `{ outcome, reason? }`, or for decision enums the aliases `fail-closed` and `fail-open`. `escalate` is reserved for Phase 3. |
@@ -39,8 +39,10 @@ these. Core reports each with a stable code. The files under
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
-| `PRIORITY_NOT_USED` | `priority` appears only on children of a rule set whose combinator is `priority`. |
+| `PRIORITY_NOT_USED` | `priority` appears only on children of a rule set whose combinator is `priority`, and on rows of a table whose hit policy is `priority`. |
 | `COMBINATOR_NEEDS_NUMBER` | With `sum` or `max`, `outcomeType.schema` has `type: number` or `type: integer`. |
+| `UNKNOWN_COLUMN` | Every key of a table row's `when` is the id of one of the table's `columns`, and column ids are unique. |
+| `COLLECT_NEEDS_ARRAY` | With `hitPolicy: collect`, `outcomeType.schema` has `type: array`. |
 | `INVALID_OUTCOME` | Every literal outcome (in a rule, in `default`, in `onIndeterminate`) conforms to `outcomeType`. An outcome is never null. |
 | `INVALID_INPUT_SCHEMA` | `inputSchema` is a valid JSON Schema. |
 | `EXPRESSION` | Every `when` and `outcomeExpr` compiles in the policy's language, and a `when` is a boolean expression. Only the variable `input` is in scope. |
@@ -174,7 +176,49 @@ With `onChildIndeterminate: skip`, an `I` child counts as `N` in every
 combinator. The trace still shows it as `INDETERMINATE`, with
 `skipped: true`.
 
-**4. Policy root.**
+**4. Decision table.** A table is rows of cells under named columns. A cell
+is a boolean expression in the policy's language, with `input` in scope like
+any `when`; the column says what the cell is about and has no other meaning.
+A row and a rule share the same `then`, and row ids share the id space of
+rule ids.
+
+A row is evaluated like a rule whose condition is its cells joined by "and",
+in the order of `columns`:
+
+| Cells | Row result |
+|---|---|
+| a cell fails to evaluate, or is not a boolean, before any cell is false | `I`, cause `EXPRESSION_ERROR` |
+| a cell is `false` | `N`; the cells after it are not evaluated |
+| every cell is `true`, or the row has no cells | the row's outcome, as for a rule |
+
+The hit policy says which rows decide:
+
+- `first`: rows are tried in document order; the first row that is not `N`
+  is the result and evaluation stops. An `I` row stops evaluation.
+- `priority`: as `first`, with the rows tried from the highest `priority` to
+  the lowest, in document order among equals; a row without `priority` has
+  priority 0.
+- `unique`: every row is evaluated. Any `I` row: `I`, reporting the first
+  one, because it cannot be known whether that row would have matched. More
+  than one `F` row: `I` with cause `AMBIGUOUS_MATCH`; a table never picks
+  one of several matching rows silently. Exactly one `F` row: that row. None:
+  `N`.
+- `collect`: every row is evaluated. Any `I` row: `I`, reporting the first
+  one. No `F` row: `N`. Otherwise `F(list)`, where the list holds the
+  outcomes of the matching rows in document order; the reason is their
+  reasons joined with `; `, and the obligations are theirs in document
+  order. `collect` needs a value outcome type whose schema has
+  `type: array`. The outcome of a single row is not checked on its own: the
+  list is checked against `outcomeType`, and a list that does not conform is
+  `I` with cause `INVALID_OUTCOME`.
+
+The trace lists the rows that were evaluated, in the order they were tried,
+by row id. A table is valid as the body of a policy, not inside a rule set
+(ADR-013). Aggregating a collected list (a sum, a maximum, a count) is not
+part of the table: use the `sum` or `max` combinator, or aggregate in the
+caller.
+
+**5. Policy root.**
 
 | Body result | Output |
 |---|---|
@@ -195,8 +239,9 @@ Standard reasons, part of the contract:
 | `INVALID_INPUT` | Input does not match the input schema |
 | `EXPRESSION_ERROR` | A rule could not be evaluated |
 | `INVALID_OUTCOME` | A rule produced an outcome that does not match the outcome type |
+| `AMBIGUOUS_MATCH` | More than one row of a unique decision table matched |
 
-**5. Output.** `obligations` is always present, and empty unless the rule
+**6. Output.** `obligations` is always present, and empty unless the rule
 that produced the outcome declares some. A default or an `onIndeterminate`
 outcome carries none. `trace.evaluated` lists the rules that were evaluated,
 in order, each with its status; rules that were not reached are absent.

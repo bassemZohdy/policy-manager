@@ -5,6 +5,8 @@ import (
 	"math"
 	"strings"
 
+	"github.com/bassemZohdy/policy-manager/core/engine"
+
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
@@ -103,6 +105,14 @@ func (p *Policy) eval(n *node, in any, trace *[]TraceNode, root bool) result {
 		res := p.evalRule(n, in)
 		*trace = append(*trace, TraceNode{Rule: n.id, Status: res.status, Error: res.message})
 		return res
+	}
+	switch n.hitPolicy {
+	case "first":
+		return p.firstMatch(n, n.children, in, trace)
+	case "priority":
+		return p.firstMatch(n, n.order, in, trace)
+	case "unique", "collect":
+		return p.tableAll(n, in, trace)
 	}
 	switch n.combinator {
 	case "first-match":
@@ -258,28 +268,83 @@ func (p *Policy) sum(n *node, fired []result) result {
 	return out
 }
 
+// tableAll is the hit policies that look at every row: unique and collect.
+func (p *Policy) tableAll(n *node, in any, trace *[]TraceNode) result {
+	var firstInd *result
+	var fired []result
+	var ids []string
+	for _, row := range n.children {
+		res := p.eval(row, in, trace, false)
+		switch res.status {
+		case Fired:
+			fired = append(fired, res)
+			ids = append(ids, row.id)
+		case Indeterminate:
+			if firstInd == nil {
+				r := res
+				firstInd = &r
+			}
+		}
+	}
+	switch {
+	case firstInd != nil:
+		return *firstInd
+	case len(fired) == 0:
+		return result{status: NotApplicable}
+	case n.hitPolicy == "unique":
+		if len(fired) > 1 {
+			// Never a silent pick: which row is right is the author's call.
+			return result{status: Indeterminate, cause: CauseAmbiguousMatch, rule: n.id,
+				message: "rows " + strings.Join(ids, ", ") + " all matched"}
+		}
+		return fired[0]
+	}
+	out := result{status: Fired}
+	list := make([]any, 0, len(fired))
+	var reasons []string
+	for _, f := range fired {
+		list = append(list, f.outcome)
+		if f.reason != "" {
+			reasons = append(reasons, f.reason)
+		}
+		out.obligations = append(out.obligations, f.obligations...)
+	}
+	if msg := p.outcome.check(list); msg != "" {
+		return result{status: Indeterminate, cause: CauseInvalidOutcome, rule: n.id, message: "the collected list does not conform to the outcome type: " + msg}
+	}
+	out.outcome, out.reason = list, strings.Join(reasons, "; ")
+	return out
+}
+
 func (p *Policy) evalRule(n *node, in any) result {
 	ind := func(cause, format string, a ...any) result {
 		return result{status: Indeterminate, cause: cause, rule: n.id, message: fmt.Sprintf(format, a...)}
 	}
-	v, err := n.when.Evaluate(in)
-	if err != nil {
-		return ind(CauseExpressionError, "%v", err)
+	conditions := n.cells // a table row: every cell must be true, in column order
+	if !n.isRow {
+		conditions = []engine.Compiled{n.when}
 	}
-	matched, ok := v.(bool)
-	if !ok {
-		return ind(CauseExpressionError, "the condition returned %s, not a boolean", describe(v))
+	for _, c := range conditions {
+		v, err := c.Evaluate(in)
+		if err != nil {
+			return ind(CauseExpressionError, "%v", err)
+		}
+		matched, ok := v.(bool)
+		if !ok {
+			return ind(CauseExpressionError, "the condition returned %s, not a boolean", describe(v))
+		}
+		if !matched {
+			return result{status: NotApplicable}
+		}
 	}
-	if !matched {
-		return result{status: NotApplicable}
-	}
+	var err error
 	outcome := n.outcome
 	if n.outcomeExpr != nil {
 		outcome, err = n.outcomeExpr.Evaluate(in)
 		if err != nil {
 			return ind(CauseExpressionError, "outcome expression: %v", err)
 		}
-		if msg := p.outcome.check(outcome); msg != "" {
+		if msg := p.outcome.check(outcome); msg != "" && !n.unchecked {
 			return ind(CauseInvalidOutcome, "%s", msg)
 		}
 	}

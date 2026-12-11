@@ -121,3 +121,18 @@ cases:
 - file: priority-not-used.yaml
   layer: semantic
   reason: priority is only allowed on the children of a priority rule set
+- file: table-unknown-column.yaml
+  layer: semantic
+  reason: a cell must sit under one of the table's columns
+- file: table-collect-needs-array.yaml
+  layer: semantic
+  reason: collect needs a value schema of type array
+- file: table-priority-not-used.yaml
+  layer: semantic
+  reason: row priority is only allowed with hit policy priority
+- file: table-collect-on-enum.yaml
+  layer: schema
+  reason: collect needs a value outcome type
+- file: table-without-columns.yaml
+  layer: schema
+  reason: a table needs at least one column

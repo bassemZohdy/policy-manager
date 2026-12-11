@@ -1,0 +1,53 @@
+# INVALID (semantic): a cell must sit under one of the table's columns
+id: transfer-fee-table
+description: Fee for a transfer, as a decision table
+owner: payments
+scope:
+  kind: business-rule
+inputSchema:
+  type: object
+  required: [tier, amount]
+  properties:
+    tier:
+      enum: [standard, gold]
+    amount:
+      type: number
+      minimum: 0
+language: cel@1
+outcomeType:
+  kind: value
+  schema:
+    type: number
+    minimum: 0
+body:
+  kind: table
+  hitPolicy: unique
+  columns:
+  - id: tier
+    label: Customer tier
+  - id: amount
+    label: Amount
+  rows:
+  - id: gold-any
+    when:
+      tier: input.tier == "gold"
+    then:
+      outcome: 0
+      reason: Gold customers pay no fee
+  - id: standard-small
+    when:
+      tier: input.tier == "standard"
+      size: input.amount < 1000.0
+    then:
+      outcome: 1.5
+      reason: Flat fee below 1000
+  - id: standard-large
+    when:
+      tier: input.tier == "standard"
+      amount: input.amount >= 1000.0
+    then:
+      outcomeExpr: input.amount * 0.002
+      reason: 0.2 percent from 1000
+default: none
+onIndeterminate: error
+mode: enforce
