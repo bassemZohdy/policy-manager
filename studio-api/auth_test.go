@@ -116,8 +116,8 @@ func TestRolesPerEndpoint(t *testing.T) {
 			t.Errorf("%s without credentials: %d %v", op.id, status, m)
 		}
 	}
-	if checked < 22*len(callers) {
-		t.Errorf("only %d checks ran; the contract lists at least 22 operations with a permission", checked)
+	if checked < 23*len(callers) {
+		t.Errorf("only %d checks ran; the contract lists at least 23 operations with a permission", checked)
 	}
 }
 

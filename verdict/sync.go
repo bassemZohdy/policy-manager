@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -47,6 +48,9 @@ type HTTPSource struct {
 	APIKey      string
 	MaxBytes    int64
 	Client      *http.Client
+	// Describe, when set, returns headers that tell Studio about this
+	// instance, for the fleet view (FR-2.12).
+	Describe func() map[string]string
 }
 
 func (s *HTTPSource) Fetch(ctx context.Context, etag string) (Fetched, error) {
@@ -70,6 +74,11 @@ func (s *HTTPSource) Fetch(ctx context.Context, etag string) (Fetched, error) {
 	}
 	if s.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+s.APIKey)
+	}
+	if s.Describe != nil {
+		for k, v := range s.Describe() {
+			req.Header.Set(k, v)
+		}
 	}
 	client := s.Client
 	if client == nil {
@@ -356,11 +365,24 @@ func (r *Runtime) syncLoop(ctx context.Context) {
 	t := time.NewTicker(r.syncInterval)
 	defer t.Stop()
 	for {
-		r.SyncOnce(ctx)
+		if result, _ := r.SyncOnce(ctx); result == "updated" && r.reports {
+			// Tell Studio at once what is active now, and not only with
+			// the next poll: the fleet view (FR-2.12) would show this
+			// instance as behind until then. The answer is a 304.
+			r.SyncOnce(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-r.wake:
+			// A notification (FR-3.4). A short random delay keeps a
+			// whole fleet from pulling in the same instant.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(rand.N(250 * time.Millisecond)):
+			}
 		}
 	}
 }

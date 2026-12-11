@@ -39,6 +39,7 @@ type Runtime struct {
 	log        *slog.Logger
 	handler    http.Handler
 	srv        *http.Server
+	push       *Notifier
 	listener   net.Listener
 	serveErr   chan error
 	ownStore   bool
@@ -130,9 +131,12 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		}
 		r.signingKey = sign.PublicKeyText(signer.Public())
 	}
+	if cfg.Bool("distribution.push.sse.enabled") {
+		r.push = NewNotifier(r.svc, cfg.Duration("distribution.push.sse.keepAlive"))
+	}
 	r.handler = Handler(r.svc, HandlerOptions{
-		Signer: signer,
-		API:    cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
+		Signer: signer, Push: r.push,
+		API: cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
 		Token: token, OIDC: oidc, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
 	})
 	return r, nil
@@ -171,7 +175,7 @@ func (r *Runtime) Start() error {
 	for _, w := range r.cfg.Warnings() {
 		r.log.Warn(w)
 	}
-	l, err := net.Listen("tcp", r.cfg.String("interfaces.listen"))
+	l, err := config.Listen(r.cfg.String("interfaces.listen"), r.cfg.String("interfaces.socketMode"))
 	if err != nil {
 		return fmt.Errorf("interfaces.listen: %w", err)
 	}
@@ -186,7 +190,12 @@ func (r *Runtime) Start() error {
 	r.listener = l
 	timeout := r.cfg.Duration("interfaces.requestTimeout")
 	r.srv = &http.Server{Handler: r.handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: timeout, WriteTimeout: timeout + 5*time.Second}
-	r.log.Info("studio listening", "address", r.Addr(),
+	if r.push != nil {
+		// Open streams never go idle, so Shutdown would wait for them.
+		r.srv.RegisterOnShutdown(r.push.Close)
+		go r.push.Run()
+	}
+	r.log.Info("studio listening", "address", r.Addr(), "bundleNotification", r.push != nil,
 		"api", r.cfg.Bool("interfaces.api.enabled"), "ui", r.cfg.Bool("interfaces.ui.enabled"), "bundles", r.cfg.Bool("interfaces.bundles.enabled"))
 	go func() {
 		if err := r.srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -202,6 +211,9 @@ func (r *Runtime) Errors() <-chan error { return r.serveErr }
 // Shutdown drains requests and closes the store Studio opened itself.
 func (r *Runtime) Shutdown(ctx context.Context) error {
 	var err error
+	if r.push != nil {
+		r.push.Close()
+	}
 	if r.srv != nil {
 		err = r.srv.Shutdown(ctx)
 	}

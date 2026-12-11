@@ -674,6 +674,11 @@ func loopbackURL(raw string) bool {
 }
 
 func isLoopback(listen string) bool {
+	if _, ok := SocketPath(listen); ok {
+		// A Unix domain socket is not reachable from the network; the
+		// file mode decides who may connect.
+		return true
+	}
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {
 		return false
@@ -691,10 +696,18 @@ func (c *Config) crossChecks() []string {
 	listeners := map[string]string{} // address -> option
 	listen := func(path string) {
 		addr := c.String(path)
+		if _, unix := SocketPath(addr); unix {
+			if other, dup := listeners[addr]; dup {
+				problems = append(problems, fmt.Sprintf("%s.%s and %s.%s both listen on %s; each interface needs its own address", c.component, other, c.component, path, addr))
+				return
+			}
+			listeners[addr] = path
+			return
+		}
 		_, port, err := net.SplitHostPort(addr)
 		p, perr := strconv.Atoi(port)
 		if err != nil || perr != nil || p < 0 || p > 65535 {
-			problems = append(problems, fmt.Sprintf("%s.%s: %q is not a host:port address with a port between 0 and 65535", c.component, path, addr))
+			problems = append(problems, fmt.Sprintf("%s.%s: %q is not a host:port address with a port between 0 and 65535, nor unix:/path", c.component, path, addr))
 			return
 		}
 		if other, dup := listeners[addr]; dup && p != 0 {
@@ -735,6 +748,17 @@ func (c *Config) crossChecks() []string {
 		if c.Bool("sync.saveBundle") && (url == "" || file == "") {
 			problems = append(problems, "verdict.sync.saveBundle needs both verdict.sync.url (where bundles come from) and verdict.sync.bundleFile (where to write them)")
 		}
+		if c.Bool("sync.push.enabled") {
+			switch {
+			case url == "":
+				problems = append(problems, "verdict.sync.push.enabled needs verdict.sync.url: a notification only says that a new bundle is there, and the bundle is pulled from that URL")
+			case c.String("sync.push.url") == "" && PushURL(url) == "":
+				problems = append(problems, "verdict.sync.push.url is required: verdict.sync.url does not end in /latest, so the address of the notification stream cannot be derived from it")
+			}
+			if c.Duration("sync.push.idleTimeout") < time.Second {
+				problems = append(problems, "verdict.sync.push.idleTimeout must be at least 1s")
+			}
+		}
 		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") && !c.Bool("interfaces.http.endpoints.batch") {
 			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide and .batch are false and verdict.interfaces.grpc is off")
 		}
@@ -742,6 +766,14 @@ func (c *Config) crossChecks() []string {
 		listen("interfaces.listen")
 		if c.String("auth.mode") == "oidc" {
 			problems = append(problems, c.tokenIssuer("studio.auth.oidc", "auth.oidc", "oidc")...)
+		}
+		if c.Bool("distribution.push.sse.enabled") {
+			if !c.Bool("interfaces.bundles.enabled") {
+				problems = append(problems, "studio.distribution.push.sse.enabled needs studio.interfaces.bundles.enabled: the notification stream is part of the bundle endpoint")
+			}
+			if c.Duration("distribution.push.sse.keepAlive") < time.Second {
+				problems = append(problems, "studio.distribution.push.sse.keepAlive must be at least 1s")
+			}
 		}
 		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" &&
 			!isLoopback(c.String("interfaces.listen")) && !c.Bool("auth.allowUnauthenticatedNonLoopback") {

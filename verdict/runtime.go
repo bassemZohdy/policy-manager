@@ -16,6 +16,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -66,6 +67,15 @@ type Runtime struct {
 	syncTimeout  time.Duration
 	sync         syncState
 	syncDone     chan struct{}
+	wake         chan struct{} // a notification asks for a poll now
+	instance     string        // the name of this instance in Studio's fleet view
+	reports      bool          // bundle requests describe this instance (sync.report.enabled)
+	started      time.Time
+	pushURL      string // the notification stream; "" when sync.push is off
+	pushIdle     time.Duration
+	pushClient   *http.Client
+	pushState    atomic.Int32
+	pushDone     chan struct{}
 	cancel       context.CancelFunc
 
 	mu        sync.Mutex
@@ -80,6 +90,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	r := &Runtime{
 		cfg: cfg, svc: service.New(), metrics: newMetrics(), now: opts.Now,
 		listeners: map[string]net.Listener{}, serveErr: make(chan error, 4), syncDone: make(chan struct{}),
+		wake: make(chan struct{}, 1), pushDone: make(chan struct{}), instance: instanceName(cfg.String("sync.report.instanceId")),
 		syncInterval: cfg.Duration("sync.interval"), syncTimeout: cfg.Duration("sync.timeout"),
 		loadOptions: bundle.LoadOptions{
 			MaxBytes: cfg.Int("limits.maxBundleBytes"),
@@ -89,6 +100,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	if r.now == nil {
 		r.now = time.Now
 	}
+	r.started = r.now()
 	w := opts.Log
 	if w == nil {
 		w = os.Stderr
@@ -125,10 +137,28 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	r.environment = cfg.String("sync.environment")
 	r.source = opts.Source
 	if r.source == nil && cfg.String("sync.url") != "" {
-		r.source = &HTTPSource{
+		src := &HTTPSource{
 			URL: cfg.String("sync.url"), Environment: cfg.String("sync.environment"), APIKey: cfg.String("sync.apiKey"), MaxBytes: cfg.Int("limits.maxBundleBytes"),
 			Client: &http.Client{Timeout: r.syncTimeout},
 		}
+		if cfg.Bool("sync.report.enabled") {
+			src.Describe = r.describe
+			r.reports = true
+		}
+		r.source = src
+	}
+	if cfg.Bool("sync.push.enabled") {
+		if r.pushURL = cfg.String("sync.push.url"); r.pushURL == "" {
+			r.pushURL = config.PushURL(cfg.String("sync.url"))
+		}
+		r.pushIdle = cfg.Duration("sync.push.idleTimeout")
+		// No overall timeout: the stream stays open. Only the wait for
+		// the response headers is bounded.
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.ResponseHeaderTimeout = r.syncTimeout
+		r.pushClient = &http.Client{Transport: transport}
+		r.pushState.Store(pushDisconnected)
+		r.metrics.set("verdict_bundle_push_connected", "", 0)
 	}
 	sink := opts.Decisions
 	if sink == nil {
@@ -192,7 +222,7 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		return err
 	}
 	bind := func(name, prefix string) (net.Listener, error) {
-		l, err := net.Listen("tcp", r.cfg.String(prefix+".listen"))
+		l, err := config.Listen(r.cfg.String(prefix+".listen"), r.cfg.String("interfaces.socketMode"))
 		if err != nil {
 			return nil, fmt.Errorf("%s.listen: %w", prefix, err)
 		}
@@ -267,6 +297,11 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 	sctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
 	go r.syncLoop(sctx)
+	if r.pushURL != "" && r.source != nil {
+		go r.pushLoop(sctx)
+	} else {
+		close(r.pushDone)
+	}
 	return nil
 }
 
@@ -288,6 +323,7 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	if r.cancel != nil {
 		r.cancel()
 		<-r.syncDone
+		<-r.pushDone
 	}
 	var errs []string
 	for _, s := range r.httpSrvs {

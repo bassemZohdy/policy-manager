@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry, bundle notification over SSE, the fleet view, Unix socket listeners and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -283,7 +283,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-2.9 | Visual rule builder and decision table editor. | 2 |
 | FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts. | 2 |
 | FR-2.11 | Environments (for example dev, staging, prod) and promotion between them ([ADR-020](docs/adr/020-environments-and-promotion.md)). | 2 |
-| FR-2.12 | Fleet view: runtime instances, active bundle, last sync, health. | 2 |
+| FR-2.12 | Fleet view: runtime instances, active bundle, last sync, health ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). | 2 |
 | FR-2.13 | Audit log of every change: who, what, when. Entries are written with the change and cannot be edited or removed. | 2 |
 | FR-2.14 | OIDC authentication and RBAC (author, reviewer, publisher, viewer, admin). What each role may do is the table in `spec/roles.yaml` ([ADR-019](docs/adr/019-authentication-and-roles.md)). | 2 |
 | FR-2.15 | Review and approval workflow before publish or promotion. | 3 |
@@ -502,6 +502,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D14 | Bundle signing | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a detached Ed25519 signature over the bundle hash, sent beside the bundle; Studio signs when it serves, Verdict verifies against the public keys it is configured to trust; no rollback protection yet ([ADR-018](docs/adr/018-bundle-signing.md)). |
 | D15 | Authentication modes and Studio roles | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: JWT and mTLS on the decision interfaces; OIDC tokens for Studio with roles read from a claim and enforced from `spec/roles.yaml`; the UI signs in with the authorization code flow and PKCE, Studio redeeming the code. |
 | D16 | Environments and promotion | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an ordered list of environments in Studio's configuration; a publish makes a version active in the first one, a promotion moves a published version to a later one in order; one bundle per environment, and a Verdict accepts only the bundle of its own. |
+| D17 | Fleet view and bundle notification | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict describes itself in the bundle request it already sends and Studio shows the fleet from that; the SSE notification is a hint that triggers the ordinary pull, with polling always on; Unix sockets are a form of listen address ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). |
 
 Where each decision is recorded:
 
@@ -520,6 +521,7 @@ Where each decision is recorded:
 | D14 | ADR-018 |
 | D15 | ADR-019 |
 | D16 | ADR-020 |
+| D17 | ADR-021 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

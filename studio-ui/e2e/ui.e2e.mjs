@@ -24,7 +24,7 @@ const shots = process.env.SCREENSHOT_DIR;
 
 execFileSync('go', ['build', '-o', bin, './studio-api/cmd/studio'], { cwd: repo, stdio: 'inherit' });
 const studio = spawn(bin, [], {
-  env: { PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_AUTH_TOKEN: token, PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'warn' },
+  env: { PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_AUTH_TOKEN: token, PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'warn', PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED: 'true' },
   stdio: ['ignore', 'inherit', 'inherit'],
 });
 
@@ -37,6 +37,7 @@ async function waitUp() {
 }
 
 let browser;
+let verdict;
 let failed = false;
 try {
   await waitUp();
@@ -183,13 +184,41 @@ try {
   const v3 = await (await fetch(`${base}/v1/policies/email-guardrail/versions/3`, { headers: { Authorization: `Bearer ${token}` } })).json();
   assert.equal(v3.document.body.rules[0].then.reason, 'External email is not allowed', 'version 3 has the content of version 1');
 
+  // The fleet view (FR-2.12): empty at first, then a real Verdict that
+  // listens for notifications, and an instance that reports a problem.
+  await page.getByRole('link', { name: 'Runtimes' }).click();
+  await page.getByText('No runtime has asked for a bundle yet.').waitFor();
+  const verdictBin = join(dir, 'verdict');
+  execFileSync('go', ['build', '-o', verdictBin, './verdict/cmd/verdict'], { cwd: repo, stdio: 'inherit' });
+  verdict = spawn(verdictBin, [], {
+    env: {
+      PATH: process.env.PATH, PM_VERDICT_SYNC_URL: `${base}/v1/bundles/latest`, PM_VERDICT_SYNC_PUSH_ENABLED: 'true', PM_VERDICT_SYNC_REPORT_INSTANCE_ID: 'verdict-ui-e2e',
+      PM_VERDICT_SYNC_INTERVAL: '1s', PM_VERDICT_INTERFACES_HTTP_LISTEN: `127.0.0.1:${port + 1000}`, PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN: `127.0.0.1:${port + 2000}`,
+      PM_VERDICT_LOG_LEVEL: 'error', PM_VERDICT_DECISION_LOG_SINK: 'discard',
+    },
+    stdio: ['ignore', 'inherit', 'inherit'],
+  });
+  const row = page.getByRole('row', { name: /verdict-ui-e2e/ });
+  await row.getByText('Up to date').waitFor({ timeout: 15000 });
+  await row.getByText('Listening').waitFor({ timeout: 15000 });
+  await fetch(`${base}/v1/bundles/latest`, { headers: { 'X-Verdict-Instance': 'verdict-broken', 'X-Verdict-Interval': '10', 'X-Verdict-Error': 'the bundle is not signed, and this Verdict accepts only signed bundles' } });
+  const broken = page.getByRole('row', { name: /verdict-broken/ });
+  await broken.getByText('Sync failing').waitFor({ timeout: 15000 });
+  await broken.getByText('the bundle is not signed').waitFor();
+  await page.getByText('2 runtimes. 1 sync failing.').waitFor();
+  await shot('7-fleet');
+  // Back to the policies.
+  await page.getByRole('link', { name: /Policy Manager/ }).click();
+  await page.getByRole('link', { name: /email-guardrail/ }).waitFor();
+
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, and the fleet view showed the runtimes');
 } catch (e) {
   failed = true;
   console.error(e);
 } finally {
   if (browser) await browser.close();
+  if (verdict) verdict.kill('SIGTERM');
   studio.kill('SIGTERM');
 }
 process.exit(failed ? 1 : 0);

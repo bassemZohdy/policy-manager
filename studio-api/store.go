@@ -74,8 +74,34 @@ type Store interface {
 	// Update runs fn in a read-write transaction. Updates are serialized:
 	// two publishes can never both take the same version number.
 	Update(ctx context.Context, fn func(Tx) error) error
+	// The fleet (FR-2.12, ADR-021): what runtimes last said about
+	// themselves. It is not Registry content: it is overwritten with every
+	// report, forgotten when old, and written outside Update so that many
+	// polling runtimes never wait for, or delay, a publish.
+	// ReportRuntime keeps the latest status of an instance. A new instance
+	// is not added once MaxRuntimes are known.
+	ReportRuntime(ctx context.Context, r RuntimeStatus) error
+	Runtimes(ctx context.Context) ([]RuntimeStatus, error) // sorted by id
+	ForgetRuntimes(ctx context.Context, before time.Time) error
 	Close() error
 }
+
+// RuntimeStatus is what one runtime instance last reported with a bundle
+// request, and when.
+type RuntimeStatus struct {
+	ID          string
+	Environment string
+	Bundle      string // the hash of its active bundle; empty when it has none
+	LastError   string // its last synchronization error; empty when the last one went well
+	Push        string // connected, disconnected, or empty when it does not listen for notifications
+	StartedAt   time.Time
+	PollSeconds int
+	LastSeen    time.Time
+}
+
+// MaxRuntimes bounds the fleet records, so that whoever holds the bundle
+// key cannot fill the store with invented instances.
+const MaxRuntimes = 2000
 
 // Tx is the set of primitive operations on the Registry. Versions and
 // bundles can only be added; nothing changes or removes them.
@@ -99,6 +125,8 @@ type Tx interface {
 	// CurrentBundle is the newest bundle of an environment; nil while
 	// nothing was deployed there.
 	CurrentBundle(environment string) (*Bundle, error)
+	// BundleHash is the hash of CurrentBundle, or empty.
+	BundleHash(environment string) (string, error)
 	AddDeployment(d Deployment) error
 	// Active returns the active version of every policy deployed in an
 	// environment.
@@ -122,6 +150,43 @@ var ErrImmutable = errors.New("a published version cannot be changed")
 type MemoryStore struct {
 	mu   sync.RWMutex
 	data memData
+
+	fleetMu sync.Mutex
+	fleet   map[string]RuntimeStatus
+}
+
+func (m *MemoryStore) ReportRuntime(_ context.Context, r RuntimeStatus) error {
+	m.fleetMu.Lock()
+	defer m.fleetMu.Unlock()
+	if m.fleet == nil {
+		m.fleet = map[string]RuntimeStatus{}
+	}
+	if _, known := m.fleet[r.ID]; known || len(m.fleet) < MaxRuntimes {
+		m.fleet[r.ID] = r
+	}
+	return nil
+}
+
+func (m *MemoryStore) Runtimes(context.Context) ([]RuntimeStatus, error) {
+	m.fleetMu.Lock()
+	defer m.fleetMu.Unlock()
+	out := make([]RuntimeStatus, 0, len(m.fleet))
+	for _, r := range m.fleet {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) ForgetRuntimes(_ context.Context, before time.Time) error {
+	m.fleetMu.Lock()
+	defer m.fleetMu.Unlock()
+	for id, r := range m.fleet {
+		if r.LastSeen.Before(before) {
+			delete(m.fleet, id)
+		}
+	}
+	return nil
 }
 
 type memData struct {
@@ -311,6 +376,13 @@ func (t *memTx) Audit(policyID string, before int64, limit int) ([]AuditEntry, e
 
 func (t *memTx) CurrentBundle(environment string) (*Bundle, error) {
 	return t.d.bundles[environment], nil
+}
+
+func (t *memTx) BundleHash(environment string) (string, error) {
+	if b := t.d.bundles[environment]; b != nil {
+		return b.Hash, nil
+	}
+	return "", nil
 }
 
 func (t *memTx) AddDeployment(d Deployment) error {

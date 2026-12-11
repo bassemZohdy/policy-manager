@@ -154,3 +154,14 @@ summary { cursor: pointer; color: var(--accent); }
 .signin { display: grid; place-items: center; min-height: 100%; padding: 1rem; }
 .signin .card { max-width: 26rem; display: grid; gap: .6rem; }
 .who { color: var(--muted, inherit); font-size: .9em; }
+
+/* fleet */
+.content.wide > * { max-width: 72rem; }
+.chip.good { background: var(--good-bg); color: var(--good); border-color: transparent; }
+.toplink { text-decoration: none; padding: .2rem .5rem; border-radius: 6px; }
+.toplink:hover, .toplink.current { background: var(--surface-2); }
+.scroll-x { overflow-x: auto; }
+table.fleet th[scope="row"] { font-weight: 400; }
+table.fleet td, table.fleet th { vertical-align: top; }
+.sub { display: block; color: var(--muted); font-size: .85em; overflow-wrap: anywhere; }
+.sub.field-error { color: var(--bad); }

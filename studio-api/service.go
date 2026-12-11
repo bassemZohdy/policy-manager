@@ -93,6 +93,15 @@ type Service struct {
 	MaxPolicyBytes int
 	MaxRules       int
 	Now            func() time.Time
+	// Announce, when set, is told the new bundle of an environment after
+	// the change that built it is stored (FR-3.4).
+	Announce func(environment, hash string)
+}
+
+func (s *Service) announce(environment, hash string) {
+	if s.Announce != nil {
+		s.Announce(environment, hash)
+	}
 }
 
 // The actions of the audit log (FR-2.13).
@@ -560,6 +569,7 @@ func (s *Service) Publish(ctx context.Context, id string, revision *int) (*Versi
 	if err != nil {
 		return nil, internal(err)
 	}
+	s.announce(s.firstEnvironment(), out.Bundle)
 	return out, nil
 }
 

@@ -1,5 +1,7 @@
-# INVALID: bundle push notification is Phase 2 and not available in this build (FR-8.4)
+# INVALID: the AuthZEN adapter is Phase 3 and not available in this build (FR-8.4)
 verdict:
   sync:
     url: "http://studio-api:8081/v1/bundles/latest"
-    push: { enabled: true }
+  interfaces:
+    http:
+      adapters: { authzen: true }

@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bassemZohdy/policy-manager/core/sign"
 	"github.com/bassemZohdy/policy-manager/spec"
@@ -48,6 +49,7 @@ type HandlerOptions struct {
 	OIDC             *OIDC        // mode oidc; nil with Token empty is mode none
 	BundleKey        string       // empty: the bundle endpoint is open
 	Signer           *sign.Signer // nil: bundles are served unsigned
+	Push             *Notifier    // nil: the notification stream is switched off
 	MaxRequestBytes  int64
 	UIFiles          fs.FS // the built UI; nil serves a notice instead
 }
@@ -162,7 +164,20 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
 			return
 		}
-		b, e := s.EnvironmentBundle(r.Context(), r.URL.Query().Get("environment"))
+		environment, e := s.RuntimeEnvironment(r.URL.Query().Get("environment"))
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		// What the runtime says about itself is kept for the fleet view
+		// (FR-2.12), also when there is no bundle for it yet.
+		if id := r.Header.Get(HeaderInstance); id != "" {
+			status := RuntimeStatus{ID: id, Environment: environment, Bundle: r.Header.Get(HeaderBundle), LastError: r.Header.Get(HeaderError), Push: r.Header.Get(HeaderPush)}
+			status.StartedAt, _ = time.Parse(time.RFC3339, r.Header.Get(HeaderStarted))
+			status.PollSeconds, _ = strconv.Atoi(r.Header.Get(HeaderInterval))
+			s.RecordRuntime(r.Context(), status)
+		}
+		b, e := s.EnvironmentBundle(r.Context(), environment)
 		if e != nil {
 			fail(w, e)
 			return
@@ -185,6 +200,75 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		w.Header().Set("Content-Length", strconv.Itoa(len(b.Raw)))
 		w.Header().Set("Cache-Control", "no-cache")
 		w.Write(b.Raw)
+	})
+
+	// The notification stream (FR-3.4, FR-8.13) belongs to the bundle
+	// endpoint: the same switch and key, and its own switch on top. An
+	// event says only that an environment has a new bundle, and which.
+	mux.HandleFunc("GET /v1/bundles/events", func(w http.ResponseWriter, r *http.Request) {
+		if !o.Bundles || o.Push == nil {
+			fail(w, errf(CodeDisabled, "bundle-change notification is disabled (studio.distribution.push.sse.enabled)"))
+			return
+		}
+		if o.BundleKey != "" && !bearerOK(r.Header.Get("Authorization"), o.BundleKey) {
+			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
+			return
+		}
+		environment, e := s.RuntimeEnvironment(r.URL.Query().Get("environment"))
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		// Subscribe first, then read the current hash: a publish in
+		// between is delivered twice and never missed.
+		events, cancel := o.Push.subscribe(environment)
+		defer cancel()
+		current := ""
+		if err := s.Store.View(r.Context(), func(tx Tx) (err error) { current, err = tx.BundleHash(environment); return err }); err != nil {
+			fail(w, internal(err))
+			return
+		}
+		rc := http.NewResponseController(w)
+		rc.SetWriteDeadline(time.Time{}) // the stream outlives the server's write timeout
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		send := func(hash string) error {
+			data, _ := json.Marshal(map[string]string{"environment": environment, "hash": hash})
+			if _, err := w.Write([]byte("event: bundle\ndata: " + string(data) + "\n\n")); err != nil {
+				return err
+			}
+			return rc.Flush()
+		}
+		var err error
+		if current != "" {
+			err = send(current)
+		} else {
+			_, err = w.Write([]byte(": no bundle yet\n\n"))
+			if err == nil {
+				err = rc.Flush()
+			}
+		}
+		keepAlive := time.NewTicker(o.Push.KeepAlive)
+		defer keepAlive.Stop()
+		for err == nil {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-o.Push.closed:
+				return
+			case hash := <-events:
+				if hash != current {
+					current = hash
+					err = send(hash)
+				}
+			case <-keepAlive.C:
+				if _, err = w.Write([]byte(": keep-alive\n\n")); err == nil {
+					err = rc.Flush()
+				}
+			}
+		}
 	})
 
 	// identify says who is calling. The shared token and mode none act
@@ -527,6 +611,13 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 			return 0, nil, e
 		}
 		return 204, nil, s.DeleteProfile(r.Context(), id)
+	})
+	api("GET /v1/runtimes", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		runtimes, e := s.ListRuntimes(r.Context())
+		if e != nil {
+			return 0, nil, e
+		}
+		return http.StatusOK, map[string]any{"runtimes": runtimes}, nil
 	})
 	api("GET /v1/environments", PermRead, func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		list, e := s.ListEnvironments(r.Context())

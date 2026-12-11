@@ -130,9 +130,13 @@ type httpTarget struct {
 	src    *MemorySource
 	key    string
 	client *http.Client // nil: plain HTTP with the default client
+	base   string       // when set, the address to call with client, for example over a Unix socket
 }
 
 func (h *httpTarget) post(path string, body any) (int, map[string]any, http.Header) {
+	if h.base != "" {
+		return httpDoWith(h.t, h.client, "POST", h.base+path, h.key, body)
+	}
 	if h.client != nil {
 		return httpDoWith(h.t, h.client, "POST", "https://"+h.rt.Addr(InterfaceHTTP)+path, h.key, body)
 	}
@@ -366,7 +370,7 @@ func TestStartupRules(t *testing.T) {
 	base := "PM_VERDICT_SYNC_URL=http://s/v1/bundles/latest"
 	for want, env := range map[string][]string{
 		"unknown environment variable PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED": {base, "PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED=true"},
-		"not available in this build":                                          {base, "PM_VERDICT_SYNC_PUSH_ENABLED=true"},
+		"not available in this build":                                          {base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_AUTHZEN=true"},
 		"no decision interface is enabled":                                     {base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"},
 	} {
 		if _, err := config.Load(config.Verdict, config.Source{Env: env}); err == nil || !strings.Contains(err.Error(), want) {

@@ -175,6 +175,38 @@ Studio refuses a version that was never active in the environment before, and
 a Verdict refuses a bundle built for another environment. To put prod back to
 an earlier version, promote that version again.
 
+## Faster updates, the fleet view and Unix sockets
+
+By default a Verdict learns of a new bundle at its next poll, every 10
+seconds. To have it pull at once
+([ADR-021](../docs/adr/021-fleet-view-and-bundle-notification.md)):
+
+1. On Studio: `PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED=true`.
+2. On each Verdict: `PM_VERDICT_SYNC_PUSH_ENABLED=true`.
+
+Verdict then keeps a notification stream open to Studio and still polls, so
+a lost stream only costs time. `verdict_bundle_push_connected` on
+`/metrics` says whether the stream is open. A proxy in between must pass a
+long-lived response without buffering it.
+
+The **Runtimes** page of Studio lists every Verdict that asked for a bundle
+in the last day: its environment, the bundle it runs, when it last asked and
+whether its last synchronization failed. Verdict sends this with its bundle
+request; `PM_VERDICT_SYNC_REPORT_ENABLED=false` switches it off, and
+`PM_VERDICT_SYNC_REPORT_INSTANCE_ID` names the instance (default: the host
+name). The same list is at `GET /v1/runtimes`.
+
+For a sidecar, Verdict can listen on a Unix domain socket instead of a port:
+
+```bash
+PM_VERDICT_INTERFACES_HTTP_LISTEN=unix:/run/verdict/http.sock
+PM_VERDICT_INTERFACES_SOCKET_MODE=0660
+curl --unix-socket /run/verdict/http.sock http://verdict/v1/decide -d '{"policy":"maintenance-window","input":{}}'
+```
+
+The file mode decides which local users may call. The same form works for
+the gRPC and management interfaces and for Studio.
+
 ## Sign-in and roles
 
 The quickstart uses one shared token for Studio and one API key for Verdict.

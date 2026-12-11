@@ -189,6 +189,7 @@ func (s *Service) Promote(ctx context.Context, id string, version int, environme
 	if err != nil {
 		return nil, internal(err)
 	}
+	s.announce(out.Environment, out.Bundle)
 	return out, nil
 }
 
@@ -270,14 +271,9 @@ func (s *Service) deployedIn(tx Tx, id string) ([]DeployedIn, error) {
 // empty name means the only environment, and is refused when there are
 // several: a runtime must say which one it belongs to.
 func (s *Service) EnvironmentBundle(ctx context.Context, environment string) (*Bundle, *Error) {
-	envs := s.environments()
-	switch {
-	case environment == "" && len(envs) > 1:
-		return nil, errf(CodeMalformed, "this Studio has several environments (%s); name one with the query parameter 'environment' (verdict.sync.environment)", strings.Join(envs, ", "))
-	case environment == "":
-		environment = envs[0]
-	case !slices.Contains(envs, environment):
-		return nil, errf(CodeNotFound, "'%s' is not an environment of this Studio", environment)
+	environment, e := s.RuntimeEnvironment(environment)
+	if e != nil {
+		return nil, e
 	}
 	var b *Bundle
 	err := s.Store.View(ctx, func(tx Tx) (err error) {
@@ -291,6 +287,22 @@ func (s *Service) EnvironmentBundle(ctx context.Context, environment string) (*B
 		return nil, errf(CodeNotFound, "nothing has been deployed to %s yet", environment)
 	}
 	return b, nil
+}
+
+// RuntimeEnvironment is the environment a runtime means when it asks with
+// this name: the name itself when Studio has it, and the only environment
+// when the name is empty.
+func (s *Service) RuntimeEnvironment(environment string) (string, *Error) {
+	envs := s.environments()
+	switch {
+	case environment == "" && len(envs) > 1:
+		return "", errf(CodeMalformed, "this Studio has several environments (%s); name one with the query parameter 'environment' (verdict.sync.environment)", strings.Join(envs, ", "))
+	case environment == "":
+		return envs[0], nil
+	case !slices.Contains(envs, environment):
+		return "", errf(CodeNotFound, "'%s' is not an environment of this Studio", environment)
+	}
+	return environment, nil
 }
 
 // ---- custom profiles (FR-7.7) -------------------------------------------

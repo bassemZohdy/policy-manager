@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, can, clearToken, hasToken, setPermissions, setToken, setUnauthenticatedHandler } from './api';
 import { finishSignIn, returning, startSignIn } from './auth';
-import type { AuthInfo, Session, Environment, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuthInfo, Session, Environment, Runtime, AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -582,6 +582,85 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
   );
 }
 
+// ---- fleet (FR-2.12) -------------------------------------------------
+
+const runtimeState: Record<Runtime['status'], { label: string; chip: string; means: string }> = {
+  healthy: { label: 'Up to date', chip: 'chip good', means: 'asked lately and runs the current bundle' },
+  behind: { label: 'Behind', chip: 'chip draft', means: 'runs another bundle than the current one' },
+  failing: { label: 'Sync failing', chip: 'chip invalid', means: 'its last attempt to get the bundle failed' },
+  silent: { label: 'Not responding', chip: 'chip invalid', means: 'has not asked for a bundle for three of its poll intervals' },
+};
+
+function ago(iso: string, now: number): string {
+  const s = Math.max(0, Math.round((now - new Date(iso).getTime()) / 1000));
+  if (s < 5) return 'just now';
+  if (s < 90) return `${s} seconds ago`;
+  if (s < 5400) return `${Math.round(s / 60)} minutes ago`;
+  if (s < 129600) return `${Math.round(s / 3600)} hours ago`;
+  return when(iso);
+}
+
+function Fleet() {
+  const [list, setList] = useState<Runtime[] | null>(null);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    let live = true;
+    const load = () => api.listRuntimes().then(l => { if (live) { setList(l); setNow(Date.now()); setError(''); } }).catch(e => { if (live) setError(message(e)); });
+    load();
+    const t = setInterval(load, 5000);
+    return () => { live = false; clearInterval(t); };
+  }, []);
+  const count = (s: Runtime['status']) => (list ?? []).filter(r => r.status === s).length;
+  const attention = (list ?? []).filter(r => r.status !== 'healthy').length;
+  return (
+    <main class="content wide">
+      <h1>Runtimes</h1>
+      <p class="section-note">The decision runtimes that asked this Studio for a bundle in the last day, as of their last request. The list refreshes every few seconds.</p>
+      {error && <p class="field-error" role="alert">{error}</p>}
+      {!list && !error && <p role="status">Loading…</p>}
+      {list && list.length === 0 && (
+        <section class="card">
+          <p>No runtime has asked for a bundle yet.</p>
+          <p class="section-note">A runtime appears here once it polls this Studio's bundle endpoint. Runtimes that only read a bundle file, or have reporting switched off, are not listed.</p>
+        </section>
+      )}
+      {list && list.length > 0 && (
+        <section class="card">
+          <p role="status">
+            <strong>{list.length} {list.length === 1 ? 'runtime' : 'runtimes'}.</strong>{' '}
+            {attention === 0 ? 'All are up to date.' : (['behind', 'failing', 'silent'] as const).filter(s => count(s) > 0).map(s => `${count(s)} ${runtimeState[s].label.toLowerCase()}`).join(', ') + '.'}
+          </p>
+          <div class="scroll-x">
+            <table class="fleet">
+              <thead><tr><th scope="col">Instance</th><th scope="col">Environment</th><th scope="col">State</th><th scope="col">Bundle</th><th scope="col">Last request</th><th scope="col">Notification</th></tr></thead>
+              <tbody>
+                {list.map(r => (
+                  <tr key={r.id}>
+                    <th scope="row"><code>{r.id}</code>{r.startedAt && <span class="sub">started {when(r.startedAt)}</span>}</th>
+                    <td>{r.environment}</td>
+                    <td>
+                      <span class={runtimeState[r.status].chip} title={`This runtime ${runtimeState[r.status].means}.`}>{runtimeState[r.status].label}</span>
+                      {r.lastError && <span class="sub field-error">{r.lastError}</span>}
+                    </td>
+                    <td>
+                      {r.bundle ? <code title={r.bundle}>{shortHash(r.bundle)}</code> : 'none'}
+                      {r.expectedBundle && r.bundle !== r.expectedBundle && <span class="sub">current is <code title={r.expectedBundle}>{shortHash(r.expectedBundle)}</code></span>}
+                      {!r.expectedBundle && <span class="sub">nothing is deployed to {r.environment}</span>}
+                    </td>
+                    <td>{ago(r.lastSeen, now)}{r.pollSeconds ? <span class="sub">asks every {r.pollSeconds < 120 ? `${r.pollSeconds} s` : `${Math.round(r.pollSeconds / 60)} min`}</span> : null}</td>
+                    <td>{r.push === 'connected' ? 'Listening' : r.push === 'disconnected' ? 'Stream down, polling' : 'Polling only'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </main>
+  );
+}
+
 // ---- shell -----------------------------------------------------------
 
 function App() {
@@ -631,6 +710,7 @@ function App() {
       <header class="topbar">
         <a href="/" class="brand" onClick={e => { e.preventDefault(); go('/'); }}>Policy Manager <span>Studio</span></a>
         <div class="row">
+          {can('read') && <a href="/fleet" class={path === '/fleet' ? 'toplink current' : 'toplink'} aria-current={path === '/fleet' ? 'page' : undefined} onClick={e => { e.preventDefault(); go('/fleet'); }}>Runtimes</a>}
           {auth.mode === 'oidc' && <span class="who">{session.actor} · {session.roles.length ? session.roles.join(', ') : 'no role'}</span>}
           {auth.mode !== 'none' && <button type="button" class="quiet" onClick={signOut}>Sign out</button>}
         </div>
@@ -640,7 +720,7 @@ function App() {
           <h1>No access yet</h1>
           <p>You are signed in as {session.actor}, but your account has no Studio role. Ask whoever manages access for one of these: viewer, author, reviewer, publisher, admin. Then sign out and in again.</p>
         </main>
-      ) : (
+      ) : path === '/fleet' ? <Fleet /> : (
         <div class="layout">
           <PolicyList go={go} selected={selected} refresh={refresh} />
           {path === '/new' && can('write') ? <NewPolicy go={go} created={changed} />

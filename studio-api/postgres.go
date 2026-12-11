@@ -88,6 +88,17 @@ var migrations = []string{
 		document   text NOT NULL,
 		updated_at timestamptz NOT NULL DEFAULT now()
 	);`,
+	// The fleet (ADR-021): the last report of every runtime instance.
+	`CREATE TABLE pm_runtimes (
+		instance_id  text PRIMARY KEY,
+		environment  text NOT NULL,
+		bundle       text NOT NULL,
+		last_error   text NOT NULL,
+		push         text NOT NULL,
+		started_at   timestamptz,
+		poll_seconds integer NOT NULL,
+		last_seen    timestamptz NOT NULL
+	);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -173,6 +184,47 @@ func (s *PostgresStore) Update(ctx context.Context, fn func(Tx) error) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *PostgresStore) ReportRuntime(ctx context.Context, r RuntimeStatus) error {
+	var started any
+	if !r.StartedAt.IsZero() {
+		started = r.StartedAt
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO pm_runtimes (instance_id, environment, bundle, last_error, push, started_at, poll_seconds, last_seen)
+		SELECT $1, $2, $3, $4, $5, $6::timestamptz, $7, $8
+		WHERE EXISTS (SELECT 1 FROM pm_runtimes WHERE instance_id = $1) OR (SELECT count(*) FROM pm_runtimes) < $9
+		ON CONFLICT (instance_id) DO UPDATE SET environment = EXCLUDED.environment, bundle = EXCLUDED.bundle, last_error = EXCLUDED.last_error,
+			push = EXCLUDED.push, started_at = EXCLUDED.started_at, poll_seconds = EXCLUDED.poll_seconds, last_seen = EXCLUDED.last_seen`,
+		r.ID, r.Environment, r.Bundle, r.LastError, r.Push, started, r.PollSeconds, r.LastSeen, MaxRuntimes)
+	return err
+}
+
+func (s *PostgresStore) Runtimes(ctx context.Context) ([]RuntimeStatus, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT instance_id, environment, bundle, last_error, push, started_at, poll_seconds, last_seen FROM pm_runtimes ORDER BY instance_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RuntimeStatus{}
+	for rows.Next() {
+		var r RuntimeStatus
+		var started sql.NullTime
+		if err := rows.Scan(&r.ID, &r.Environment, &r.Bundle, &r.LastError, &r.Push, &started, &r.PollSeconds, &r.LastSeen); err != nil {
+			return nil, err
+		}
+		if started.Valid {
+			r.StartedAt = started.Time.UTC()
+		}
+		r.LastSeen = r.LastSeen.UTC()
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) ForgetRuntimes(ctx context.Context, before time.Time) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM pm_runtimes WHERE last_seen < $1`, before)
+	return err
 }
 
 type pgTx struct {
@@ -341,6 +393,15 @@ func (t *pgTx) CurrentBundle(environment string) (*Bundle, error) {
 	}
 	b.CreatedAt = b.CreatedAt.UTC()
 	return &b, nil
+}
+
+func (t *pgTx) BundleHash(environment string) (string, error) {
+	var hash string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT hash FROM pm_bundles WHERE environment = $1 ORDER BY seq DESC LIMIT 1`, environment).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return hash, err
 }
 
 func (t *pgTx) AddDeployment(d Deployment) error {

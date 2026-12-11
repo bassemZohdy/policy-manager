@@ -34,7 +34,7 @@ After changing anything under `src/`, run `npm run build` and commit the changed
 | --- | --- |
 | `src/api.ts` | Studio API client and types |
 | `src/auth.ts` | Sign-in with an identity provider (authorization code flow with PKCE) |
-| `src/app.tsx` | Shell, routing, policy list, editor tabs |
+| `src/app.tsx` | Shell, routing, policy list, editor tabs, the Runtimes page |
 | `src/form.tsx` | The policy form (about, input, outcome, rules, defaults) |
 | `src/fields.tsx` | Shared form controls |
 | `src/styles.css` | All styles |

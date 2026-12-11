@@ -67,7 +67,17 @@ Snapshot: 2026-12-11.
   `studio.environment` was replaced by `studio.environments`, which stops a
   Studio that still sets the old name; custom profiles have an API and no
   editor in the UI; one bundle key opens every environment's bundle; and
-  the Compose quickstart still has one environment.
+  the Compose quickstart still has one environment. FEAT-005.9, distribution
+  and operations: Studio offers `GET /v1/bundles/events` (SSE, off by
+  default) and Verdict listens with `sync.push.enabled`, then pulls as
+  always; polling never stops. Verdict describes itself in headers of the
+  bundle request and Studio shows the fleet at `GET /v1/runtimes` and on the
+  Runtimes page. `listen: unix:/path` works on every interface. Measured in
+  `e2e.TestNotificationAndPollingFallback`: about 0.1 to 0.25 s with
+  notification, under the 2 s poll interval with the stream cut. To know:
+  the Compose quickstart does not switch notification on; there is no limit
+  on open notification streams; the fleet view is as old as each runtime's
+  last request.
 
 ## Not verified
 
@@ -84,6 +94,12 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-021 (D17), fleet view and bundle notification**, is Proposed.
+  Choices in it: the fleet is fed by headers on the bundle request, on by
+  default; a notification is only a hint and polling always continues;
+  Studio instances find each other's publishes by looking at the Registry
+  every second; a Unix socket counts as loopback for the
+  unauthenticated-interface rule.
 - **ADR-020 (D16), environments and promotion**, is Proposed. Choices in it:
   promotion is per policy version, not per bundle; a version may go to an
   environment if it was ever active in the one before; saved tests are not
@@ -151,8 +167,8 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.9 (bundle notification over SSE with polling fallback, fleet view,
-Unix domain sockets) is the next task. `verdict.sync.push.enabled` is a
-reserved Phase 2 setting waiting for it. The fleet view needs Verdicts to
-report to Studio, which is a new direction of traffic and deserves a
-decision record.
+FEAT-005.10 (authoring quality in the UI: static analysis warnings before
+publish, a visual rule builder, a table editor) is the next task. Then
+FEAT-005.11, the security review; candidates noted so far for it: no limit
+on open notification streams, one bundle key for all environments, and
+fleet reports that any holder of the bundle key can write.

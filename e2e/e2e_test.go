@@ -11,7 +11,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -634,4 +637,165 @@ func TestEnvironments(t *testing.T) {
 	if ready["status"] == "ready" || !strings.Contains(fmt.Sprint(ready), "built for environment") {
 		t.Errorf("the misrouted Verdict must not be ready, and must say why: %v", ready)
 	}
+}
+
+// FEAT-005.9, FR-3.4 and FR-8.13: with notification a publish is active
+// within 5 seconds, far below the poll interval; when the notification
+// stream is cut, it is active within the poll interval. FR-2.12: the fleet
+// view shows both runtimes and what they run.
+func TestNotificationAndPollingFallback(t *testing.T) {
+	st := startStudio(t, nil, "PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED=true", "PM_STUDIO_DISTRIBUTION_PUSH_SSE_KEEP_ALIVE=1s")
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st.Shutdown(ctx)
+	}()
+	studioURL := "http://" + st.Addr()
+
+	// A proxy between one Verdict and Studio that can cut the
+	// notification stream and keep it cut, while bundle requests pass.
+	var cut atomic.Bool
+	var refused atomic.Int32
+	var streams sync.Map // cancel functions of the open streams
+	target, _ := url.Parse(studioURL)
+	forward := httputil.NewSingleHostReverseProxy(target)
+	forward.FlushInterval = -1
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/events") {
+			if cut.Load() {
+				refused.Add(1)
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			ctx, cancel := context.WithCancel(r.Context())
+			streams.Store(&cancel, cancel)
+			defer streams.Delete(&cancel)
+			r = r.WithContext(ctx)
+		}
+		forward.ServeHTTP(w, r)
+	}))
+	defer proxy.Close()
+
+	const pollInterval = 2 * time.Second
+	// "pushed" polls once an hour: after its first poll, only a
+	// notification can bring it a bundle within this test.
+	pushed := startVerdict(t, studioURL+"/v1/bundles/latest", "PM_VERDICT_SYNC_PUSH_ENABLED=true", "PM_VERDICT_SYNC_INTERVAL=1h", "PM_VERDICT_SYNC_REPORT_INSTANCE_ID=pushed")
+	polled := startVerdict(t, proxy.URL+"/v1/bundles/latest", "PM_VERDICT_SYNC_PUSH_ENABLED=true", "PM_VERDICT_SYNC_INTERVAL="+pollInterval.String(), "PM_VERDICT_SYNC_REPORT_INSTANCE_ID=polled")
+
+	metric := func(rt *verdict.Runtime, line string) bool {
+		resp, err := http.Get("http://" + rt.Addr(verdict.InterfaceManagement) + "/metrics")
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return strings.Contains(string(body), line)
+	}
+	version := func(rt *verdict.Runtime) int {
+		s, out := call(t, "POST", "http://"+rt.Addr(verdict.InterfaceHTTP)+"/v1/decide", "",
+			map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "send_email", "recipientDomain": "external.com"}})
+		if s != 200 {
+			return 0
+		}
+		v, _ := out["trace"].(map[string]any)["version"].(float64)
+		return int(v)
+	}
+	// activeAfter publishes the next version and measures how long each
+	// Verdict takes to decide with it.
+	doc := example(t, "guardrail-agent-tool.yaml")
+	delete(doc, "version")
+	next := 0
+	activeAfter := func(description string, rts ...*verdict.Runtime) []time.Duration {
+		t.Helper()
+		next++
+		doc["description"] = description
+		publish(t, studioURL, doc)
+		began := time.Now()
+		took := make([]time.Duration, len(rts))
+		deadline := began.Add(10 * time.Second)
+		for pending := len(rts); pending > 0; {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: version %d is not active everywhere after 10 s: %v", description, next, took)
+			}
+			for i, rt := range rts {
+				if took[i] == 0 && version(rt) == next {
+					took[i] = time.Since(began)
+					pending--
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return took
+	}
+
+	eventually(t, "both notification streams to be open", func() bool {
+		return metric(pushed, "verdict_bundle_push_connected 1") && metric(polled, "verdict_bundle_push_connected 1")
+	})
+
+	// With notification: three publishes, each active well within 5 s on
+	// both, although one of the two polls only once an hour.
+	for i := 0; i < 3; i++ {
+		took := activeAfter(fmt.Sprintf("pushed %d", i), pushed, polled)
+		t.Logf("with notification: active after %s (hourly poll) and %s (%s poll)", took[0].Round(time.Millisecond), took[1].Round(time.Millisecond), pollInterval)
+		if took[0] > 5*time.Second || took[1] > 5*time.Second {
+			t.Errorf("with notification a publish must be active within 5 s, took %v", took)
+		}
+		if took[0] > time.Second {
+			t.Errorf("a notified pull took %s", took[0])
+		}
+	}
+
+	// The fleet view knows both, with what they run.
+	fleet := func() map[string]map[string]any {
+		s, m := call(t, "GET", studioURL+"/v1/runtimes", token, nil)
+		if s != 200 {
+			t.Fatalf("runtimes: %d %v", s, m)
+		}
+		out := map[string]map[string]any{}
+		for _, r := range m["runtimes"].([]any) {
+			out[r.(map[string]any)["id"].(string)] = r.(map[string]any)
+		}
+		return out
+	}
+	eventually(t, "the fleet view to show both runtimes on the current bundle", func() bool {
+		f := fleet()
+		p, q := f["pushed"], f["polled"]
+		return len(f) == 2 && p["status"] == "healthy" && q["status"] == "healthy" && p["bundle"] == p["expectedBundle"] && p["push"] == "connected" && q["push"] == "connected"
+	})
+
+	// The stream of "polled" is cut and stays cut. Polling brings the
+	// next versions within the poll interval; "pushed" is not affected.
+	cut.Store(true)
+	streams.Range(func(_, cancel any) bool { cancel.(context.CancelFunc)(); return true })
+	eventually(t, "the cut stream to be noticed", func() bool { return metric(polled, "verdict_bundle_push_connected 0") && refused.Load() > 0 })
+	const margin = 500 * time.Millisecond
+	slowest := time.Duration(0)
+	for i := 0; i < 3; i++ {
+		time.Sleep(time.Duration(i) * 300 * time.Millisecond) // publish at different moments of the interval
+		took := activeAfter(fmt.Sprintf("polled %d", i), pushed, polled)
+		t.Logf("with the stream cut: active after %s (notified) and %s (%s poll)", took[0].Round(time.Millisecond), took[1].Round(time.Millisecond), pollInterval)
+		if took[1] > pollInterval+margin {
+			t.Errorf("without notification a publish must be active within the poll interval of %s, took %s", pollInterval, took[1])
+		}
+		if took[0] > time.Second {
+			t.Errorf("the other Verdict's notified pull took %s", took[0])
+		}
+		if took[1] > slowest {
+			slowest = took[1]
+		}
+	}
+	if slowest < 300*time.Millisecond {
+		t.Errorf("every polled activation took under 300 ms (%s): the stream was not really cut", slowest)
+	}
+	if !metric(polled, "verdict_bundle_push_connected 0") {
+		t.Error("the stream came back although it is cut")
+	}
+	eventually(t, "the fleet view to show the lost stream", func() bool {
+		f := fleet()
+		return f["polled"]["push"] == "disconnected" && f["polled"]["status"] == "healthy" && f["pushed"]["push"] == "connected"
+	})
+
+	// The stream is allowed again: Verdict finds it by itself.
+	cut.Store(false)
+	eventually(t, "the stream to be opened again", func() bool { return metric(polled, "verdict_bundle_push_connected 1") })
 }

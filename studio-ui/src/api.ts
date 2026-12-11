@@ -30,6 +30,11 @@ export interface SignIn { authorizationEndpoint: string; clientId: string; scope
 export interface AuthInfo { mode: 'token' | 'oidc' | 'none'; signIn?: SignIn }
 export interface Session { token?: string; expiresAt?: string; actor: string; roles: string[]; permissions: string[] }
 export type Permission = 'read' | 'write' | 'publish' | 'audit' | 'configure';
+export interface Runtime {
+  id: string; environment: string; status: 'healthy' | 'behind' | 'failing' | 'silent';
+  bundle?: string; expectedBundle?: string; lastSeen: string; startedAt?: string; pollSeconds?: number;
+  push?: 'connected' | 'disconnected'; lastError?: string;
+}
 export interface Environment { name: string; policies: number; bundle?: string; updatedAt?: string }
 
 export class ApiError extends Error {
@@ -97,5 +102,6 @@ export const api = {
   listAudit: (id: string) => call<{ entries: AuditEntry[] }>('GET', `/v1/audit?policy=${encodeURIComponent(id)}&limit=50`).then(r => r.entries),
   listEnvironments: () => call<{ environments: Environment[] }>('GET', '/v1/environments').then(r => r.environments),
   promote: (id: string, version: number, environment: string) => call<{ bundle: string }>('POST', `/v1/policies/${id}/promote`, { version, environment }),
+  listRuntimes: () => call<{ runtimes: Runtime[] }>('GET', '/v1/runtimes').then(r => r.runtimes),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

@@ -992,6 +992,35 @@ paths:
           in: header
           description: The ETag of the bundle the caller already has.
           schema: { type: string }
+        - name: X-Verdict-Instance
+          in: header
+          description: |
+            The name of the runtime instance that asks. With it, Studio keeps
+            what the X-Verdict headers of this request say, for the fleet
+            view (`GET /v1/runtimes`, FR-2.12, ADR-021). Without it nothing
+            is kept. A value that does not match its pattern is ignored and
+            never fails the request.
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }
+        - name: X-Verdict-Bundle
+          in: header
+          description: The hash of the bundle the instance has active. Absent when it has none.
+          schema: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        - name: X-Verdict-Started
+          in: header
+          description: When the instance started.
+          schema: { type: string, format: date-time }
+        - name: X-Verdict-Interval
+          in: header
+          description: The poll interval of the instance, in seconds. Studio calls an instance silent after three intervals without a request.
+          schema: { type: integer, minimum: 0, maximum: 86400 }
+        - name: X-Verdict-Error
+          in: header
+          description: The error of the instance's last synchronization, on one line. Absent when it went well. Studio keeps the first 300 characters.
+          schema: { type: string }
+        - name: X-Verdict-Push
+          in: header
+          description: Whether the instance's notification stream is open. Absent when it does not listen for notifications.
+          schema: { type: string, enum: [connected, disconnected] }
       responses:
         '200':
           description: The bundle.
@@ -1031,6 +1060,87 @@ paths:
               examples:
                 nothingPublished: { value: { error: { code: NOT_FOUND, message: no bundle has been published yet } } }
                 disabled: { value: { error: { code: ENDPOINT_DISABLED, message: the bundle endpoint is disabled } } }
+  /v1/bundles/events:
+    get:
+      tags: [bundles]
+      operationId: watchBundles
+      summary: Notification of new bundles
+      description: |
+        A server-sent event stream (FR-3.4, FR-8.13) that says when an
+        environment has a new bundle. An event carries the environment and
+        the bundle hash and nothing else; the bundle itself is pulled from
+        `GET /v1/bundles/latest` and checked as always, so the stream is a
+        hint and never a source of policy.
+
+        ```
+        event: bundle
+        data: {"environment":"prod","hash":"sha256:4b1f…"}
+        ```
+
+        The first event of a stream is the current bundle, when there is
+        one, so a client that was away misses nothing. Comment lines
+        (starting with `:`) are sent as keep-alives every
+        `studio.distribution.push.sse.keepAlive`. A hash is announced once
+        per stream; when several changes follow each other quickly, a slow
+        client may see only the newest.
+
+        The stream is switched on with
+        `studio.distribution.push.sse.enabled` and belongs to the bundle
+        endpoint: the same switch, the same key and the same rules for the
+        environment. Polling stays the fallback (`verdict.sync.interval`).
+      security:
+        - {}
+        - bundleKey: []
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment to watch. Required when Studio has more than one environment.
+          schema: { type: string }
+      responses:
+        '200':
+          description: The event stream. It stays open until the client or Studio closes it.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404':
+          description: The environment is unknown (`NOT_FOUND`), or notification or the bundle endpoint is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+  /v1/runtimes:
+    get:
+      tags: [operations]
+      operationId: listRuntimes
+      x-permission: read
+      summary: The fleet of runtime instances
+      description: |
+        Every runtime instance that asked for a bundle within the last day
+        (FR-2.12, ADR-021), sorted by id. What is shown is what the instance
+        said with its last request, so it is as old as `lastSeen`; an
+        instance that just took a new bundle shows it with its next request.
+
+        `status` is derived: `silent` when the instance has not asked for
+        three of its poll intervals (at least 30 seconds), otherwise
+        `failing` when its last synchronization failed, otherwise `behind`
+        when its bundle is not the current one of its environment,
+        otherwise `healthy`.
+      responses:
+        '200':
+          description: The instances.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RuntimeList' }
+              examples:
+                two:
+                  value:
+                    runtimes:
+                      - { id: verdict-7c9d4-x2x8k, environment: prod, status: healthy, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', expectedBundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', lastSeen: '2026-12-11T10:32:05Z', startedAt: '2026-12-10T07:00:00Z', pollSeconds: 10, push: connected }
+                      - { id: verdict-7c9d4-q8r2m, environment: prod, status: failing, expectedBundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', lastSeen: '2026-12-11T10:32:01Z', pollSeconds: 10, lastError: 'the bundle is not signed' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 components:
   securitySchemes:
     token:
@@ -1281,6 +1391,29 @@ components:
         policies: { type: integer, minimum: 0, description: How many policies are active in the environment. }
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
         updatedAt: { type: string, format: date-time }
+    RuntimeList:
+      type: object
+      additionalProperties: false
+      required: [runtimes]
+      properties:
+        runtimes:
+          type: array
+          items: { $ref: '#/components/schemas/Runtime' }
+    Runtime:
+      type: object
+      additionalProperties: false
+      required: [id, environment, status, lastSeen]
+      properties:
+        id: { type: string }
+        environment: { type: string, description: The environment whose bundle the instance asks for. }
+        status: { type: string, enum: [healthy, behind, failing, silent] }
+        bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle the instance said it has active. Absent when it has none. }
+        expectedBundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The current bundle of the environment. Absent while nothing is deployed there. }
+        lastSeen: { type: string, format: date-time, description: When Studio last got a bundle request from the instance. }
+        startedAt: { type: string, format: date-time }
+        pollSeconds: { type: integer, minimum: 1 }
+        push: { type: string, enum: [connected, disconnected], description: The state of the instance's notification stream. Absent when it does not listen for notifications. }
+        lastError: { type: string, description: The error of the instance's last synchronization. Absent when it went well. }
     Promotion:
       type: object
       additionalProperties: false

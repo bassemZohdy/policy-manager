@@ -67,11 +67,37 @@
               "additionalProperties": false,
               "properties": {
                 "enabled": {
-                  "description": "Bundle-change notification over SSE (FR-8.13).",
+                  "description": "Listen for bundle-change notifications over SSE (FR-3.4, FR-8.13), so a new bundle is pulled at once and not at the next poll. A notification carries only the bundle hash; the bundle is still pulled from sync.url and checked as always. Polling at sync.interval continues, so a lost notification stream only delays an update. Needs sync.url, and distribution.push.sse.enabled on Studio.",
                   "type": "boolean",
-                  "const": false,
-                  "default": false,
-                  "x-phase": 2
+                  "default": false
+                },
+                "url": {
+                  "description": "URL of the notification stream. Empty derives it from sync.url by replacing the final /latest with /events, which is right for Studio.",
+                  "type": "string",
+                  "pattern": "^(https?://[^\\s]+)?$",
+                  "default": ""
+                },
+                "idleTimeout": {
+                  "description": "A stream that delivers nothing for this long, not even a keep-alive, is closed and opened again. Keep it above Studio's distribution.push.sse.keepAlive.",
+                  "$ref": "#/$defs/duration",
+                  "default": "45s"
+                }
+              }
+            },
+            "report": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Send this instance's state with every bundle request, for Studio's fleet view (FR-2.12, ADR-021): the instance id, the active bundle hash, the start time, the poll interval and the last sync error. Nothing about decisions is sent.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "instanceId": {
+                  "description": "The name of this instance in the fleet view. Empty uses the host name, which is the pod name on Kubernetes.",
+                  "type": "string",
+                  "pattern": "^([A-Za-z0-9][A-Za-z0-9._:-]{0,127})?$",
+                  "default": ""
                 }
               }
             }
@@ -159,7 +185,7 @@
                   "default": true
                 },
                 "listen": {
-                  "description": "Listen address as host:port.",
+                  "description": "Listen address as host:port, or unix:/path for a Unix domain socket (FR-8.12).",
                   "$ref": "#/$defs/listen",
                   "default": "127.0.0.1:8080"
                 },
@@ -227,7 +253,7 @@
                   "default": false
                 },
                 "listen": {
-                  "description": "Listen address as host:port.",
+                  "description": "Listen address as host:port, or unix:/path for a Unix domain socket (FR-8.12).",
                   "$ref": "#/$defs/listen",
                   "default": "127.0.0.1:9000"
                 },
@@ -290,11 +316,17 @@
                   "default": true
                 },
                 "listen": {
-                  "description": "Listen address as host:port.",
+                  "description": "Listen address as host:port, or unix:/path for a Unix domain socket (FR-8.12).",
                   "$ref": "#/$defs/listen",
                   "default": "127.0.0.1:9090"
                 }
               }
+            },
+            "socketMode": {
+              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect.",
+              "type": "string",
+              "pattern": "^0[0-7]{3}$",
+              "default": "0660"
             }
           },
           "not": {
@@ -528,7 +560,7 @@
           "additionalProperties": false,
           "properties": {
             "listen": {
-              "description": "Listen address of Studio as host:port.",
+              "description": "Listen address of Studio as host:port, or unix:/path for a Unix domain socket.",
               "$ref": "#/$defs/listen",
               "default": "127.0.0.1:8081"
             },
@@ -589,6 +621,12 @@
                   "x-secret": true
                 }
               }
+            },
+            "socketMode": {
+              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect.",
+              "type": "string",
+              "pattern": "^0[0-7]{3}$",
+              "default": "0660"
             }
           },
           "not": {
@@ -645,11 +683,14 @@
                   "additionalProperties": false,
                   "properties": {
                     "enabled": {
-                      "description": "Bundle-change notification over SSE (FR-8.13).",
+                      "description": "Offer bundle-change notifications over SSE at GET /v1/bundles/events (FR-3.4, FR-8.13). The stream is part of the bundle endpoint: it needs interfaces.bundles.enabled and takes the same API key. An event carries only an environment name and its bundle hash.",
                       "type": "boolean",
-                      "const": false,
-                      "default": false,
-                      "x-phase": 2
+                      "default": false
+                    },
+                    "keepAlive": {
+                      "description": "Time between keep-alive comments on an idle notification stream. Keep it below the idle timeout of every proxy in between and below verdict.sync.push.idleTimeout.",
+                      "$ref": "#/$defs/duration",
+                      "default": "15s"
                     }
                   }
                 }
@@ -742,11 +783,11 @@
     },
     "listen": {
       "type": "string",
-      "pattern": "^(\\[[0-9a-fA-F:]+\\]|[A-Za-z0-9.-]*):[0-9]{1,5}$"
+      "pattern": "^((\\[[0-9a-fA-F:]+\\]|[A-Za-z0-9.-]*):[0-9]{1,5}|unix:/[^\\s]+)$"
     },
     "loopback": {
       "type": "string",
-      "pattern": "^(127\\.[0-9]+\\.[0-9]+\\.[0-9]+|localhost|\\[::1\\]):[0-9]{1,5}$"
+      "pattern": "^((127\\.[0-9]+\\.[0-9]+\\.[0-9]+|localhost|\\[::1\\]):[0-9]{1,5}|unix:/[^\\s]+)$"
     },
     "log": {
       "type": "object",

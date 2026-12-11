@@ -42,6 +42,8 @@ func newMetrics() *metrics {
 			"verdict_bundle_policies":                       "Policy versions in the active bundle.",
 			"verdict_bundle_last_success_timestamp_seconds": "Time of the last poll that reached the bundle endpoint and left a valid bundle active.",
 			"verdict_bundle_activated_timestamp_seconds":    "Time the active bundle was activated.",
+			"verdict_bundle_push_connected":                 "1 while the bundle notification stream is open (sync.push.enabled).",
+			"verdict_bundle_push_events_total":              "Bundle notifications received.",
 			"verdict_ready":                                 "1 when a bundle is loaded and decisions are served.",
 			"verdict_decision_log_dropped_total":            "Decision records dropped because the log buffer was full.",
 		},

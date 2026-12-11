@@ -143,6 +143,8 @@ studio:
 | `interfaces.bundles.enabled` | Studio | true | 1 |
 | `distribution.push.sse.enabled` | Studio | false | 2 |
 
+Both notification flags became available with FEAT-005.9; how the stream works is in [ADR-021](021-fleet-view-and-bundle-notification.md).
+
 **5. A new interface is admitted by a gate**, like an engine (ADR-015). It must pass the conformance vectors end to end, map errors as in the table, carry the interface label in metrics and logs, and be benchmarked against the reference interface. gRPC has to show its figures against HTTP in the Phase 1 benchmark (FEAT-004.7) before Phase 1 closes.
 
 ## Consequences
