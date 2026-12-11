@@ -272,10 +272,34 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
+                    "guardrail": {
+                      "description": "Serve the guardrail webhook on this interface: POST /guardrail/v1/check (FR-6.5, ADR-034, spec/guardrail-webhook.md). An agent gateway sends what it is about to pass on, and the policy that interfaces.http.guardrail maps the stage to answers allow or block. When false the route does not exist.",
+                      "type": "boolean",
+                      "default": false
+                    },
                     "authzen": {
                       "description": "Serve the OpenID AuthZEN access evaluation API on this interface: POST /access/v1/evaluation, and POST /access/v1/evaluations when endpoints.batch is on (FR-8.14, ADR-029). Each request is evaluated by the policy that interfaces.http.authzen maps it to, and answered with a boolean. When false the routes do not exist.",
                       "type": "boolean",
                       "default": false
+                    }
+                  }
+                },
+                "guardrail": {
+                  "description": "How the guardrail webhook maps a check to a policy. Used when adapters.guardrail is on.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "policy": {
+                      "description": "The policy that answers checks. Its input is the request the gateway sent.",
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*)?$",
+                      "default": ""
+                    },
+                    "policies": {
+                      "description": "Policies by stage, as stage=policy entries separated by commas, for example input=prompt-guardrail,tool_call=tool-guardrail. A check whose stage is not listed goes to guardrail.policy.",
+                      "type": "string",
+                      "pattern": "^\\s*([^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*(,\\s*[^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*)*)?$",
+                      "default": ""
                     }
                   }
                 },
@@ -342,11 +366,22 @@
                   "additionalProperties": false,
                   "properties": {
                     "extAuthz": {
-                      "description": "Envoy ext_authz adapter (FR-8.14).",
+                      "description": "Serve the Envoy external authorization service, envoy.service.auth.v3.Authorization, on this interface (FR-6.5, FR-8.14, ADR-034). Each check is evaluated by the policy its route names in the context extension policy, or by extAuthz.policy, and answered with OK or denied. When false the service does not exist.",
                       "type": "boolean",
-                      "const": false,
-                      "default": false,
-                      "x-phase": 4
+                      "default": false
+                    }
+                  }
+                },
+                "extAuthz": {
+                  "description": "How the ext_authz adapter maps a check to a policy. Used when adapters.extAuthz is on.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "policy": {
+                      "description": "The policy that answers a check whose route names none. Its input is what Envoy says about the request: request, source, destination and context. Empty: a check without the context extension policy is denied.",
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*)?$",
+                      "default": ""
                     }
                   }
                 },

@@ -54,6 +54,7 @@ and `resource` with a `type` and an `id`, `action` with a `name`.
 | `FIRED` with any other outcome | `false` |
 | `NOT_APPLICABLE`, `INDETERMINATE`, `ESCALATE` | `false` |
 | A policy that only has a shadow version | `false` |
+| An advisory policy, whatever it says | `true` |
 
 A decision enum without an `open` value never gives `true`. A default that
 returns the open decision is a yes like a rule that does.
@@ -98,9 +99,12 @@ that arrives in between applies to the entries after it.
 - **The difference between no and no answer.** `NOT_APPLICABLE`,
   `INDETERMINATE` and `ESCALATE` are all `false`. `context.status` tells
   them apart.
-- **Advisory mode.** An advisory policy answers as it would on
-  `/v1/decide`, and `context.mode` says `advisory`, but an enforcement
-  point enforces the boolean. Map only policies in mode `enforce`.
+- **Advice.** An advisory policy does not bind, and an enforcement point
+  enforces the boolean, so its `decision` is always `true`.
+  `context.mode` says `advisory`, `context.advisory` is `true` and
+  `context.advice` is the boolean the policy would have answered had it
+  been enforcing. A standard enforcement point does not read them
+  (ADR-034, which changed this: before, the boolean was the advice).
 - **The trace and the bundle hash.** They are not in the answer. They are
   in the decision record, which the adapter writes like every interface,
   with `interface: authzen`.

@@ -27,6 +27,8 @@ tags:
     description: Decision interface
   - name: authzen
     description: OpenID AuthZEN adapter, off by default
+  - name: guardrail
+    description: Guardrail webhook for agent gateways, off by default
   - name: operations
     description: Operations interface, on its own listener
 paths:
@@ -340,6 +342,82 @@ paths:
                 $ref: 'error.schema.json'
         '504':
           $ref: '#/components/responses/Timeout'
+  /guardrail/v1/check:
+    post:
+      tags: [guardrail]
+      operationId: guardrailCheck
+      summary: Guardrail check for an agent gateway
+      description: |
+        An agent gateway asks whether it may pass on a prompt, an answer or
+        a tool call (FR-6.5, ADR-034). The request is the input of the
+        policy that `verdict.interfaces.http.guardrail` maps its stage to,
+        and the answer is `allow` or `block`. `guardrail-webhook.md`
+        describes the mapping and what it loses.
+
+        The route exists only when
+        `verdict.interfaces.http.adapters.guardrail` is on. Authentication,
+        the size limit and the timeout are those of the listener. A check
+        that cannot be answered gets an error of the one error model, never
+        an action: a gateway treats everything but a 200 with `action:
+        allow` as block.
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuardrailCheck'
+            examples:
+              toolCall:
+                value:
+                  stage: tool_call
+                  tool: { name: send_email, arguments: { to: someone@example.com } }
+                  user: { id: u-17 }
+      responses:
+        '200':
+          description: The action.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GuardrailAction'
+              examples:
+                block:
+                  value:
+                    action: block
+                    reason: The text contains a private key
+                    decision: { status: FIRED, policy: prompt-guardrail, version: 4, mode: enforce, outcome: DENY }
+                advisory:
+                  value:
+                    action: allow
+                    advice: { action: block, reason: The text contains a private key }
+                    decision: { status: FIRED, policy: output-guardrail, version: 2, mode: advisory, outcome: DENY }
+        '400':
+          $ref: '#/components/responses/MalformedRequest'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '404':
+          description: |
+            The adapter is off (`NOT_FOUND`), no policy is mapped to the
+            stage, or the mapped policy is not in the loaded bundle
+            (`POLICY_NOT_FOUND`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '413':
+          $ref: '#/components/responses/RequestTooLarge'
+        '500':
+          $ref: '#/components/responses/Internal'
+        '503':
+          description: No bundle is loaded (`NO_BUNDLE`).
+          content:
+            application/json:
+              schema:
+                $ref: 'error.schema.json'
+        '504':
+          $ref: '#/components/responses/Timeout'
   /access/v1/evaluations:
     post:
       tags: [authzen]
@@ -578,6 +656,47 @@ components:
         resource: { $ref: '#/components/schemas/AuthZENEntity' }
         action: { $ref: '#/components/schemas/AuthZENAction' }
         context: { type: object }
+    GuardrailCheck:
+      type: object
+      description: What the gateway is about to pass on. It is the input of the policy, unchanged.
+      required: [stage]
+      properties:
+        stage:
+          type: string
+          minLength: 1
+          description: Where in the exchange the gateway is, for example input, output or tool_call. It picks the policy.
+      additionalProperties: true
+    GuardrailAction:
+      type: object
+      required: [action, decision]
+      properties:
+        action:
+          type: string
+          enum: [allow, block]
+          description: Always allow for an advisory policy, whose word is in advice.
+        reason: { type: string }
+        obligations:
+          type: array
+          items: { type: object }
+        advice:
+          type: object
+          description: Only for an advisory policy. What it would have answered had it been enforcing.
+          required: [action]
+          properties:
+            action: { type: string, enum: [allow, block] }
+            reason: { type: string }
+            obligations:
+              type: array
+              items: { type: object }
+        decision:
+          type: object
+          required: [status, policy, version, mode]
+          properties:
+            status: { type: string, enum: [FIRED, NOT_APPLICABLE, INDETERMINATE, ESCALATE] }
+            policy: { type: string }
+            version: { type: integer }
+            mode: { type: string, enum: [enforce, advisory, shadow] }
+            outcome: {}
     AuthZENDecision:
       type: object
       required: [decision, context]
@@ -587,7 +706,9 @@ components:
           description: |
             What the boolean does not say. For a decision: `status`,
             `policy`, `version`, `mode`, and when present `outcome`,
-            `reason` and `obligations`. For an entry of an evaluations
+            `reason` and `obligations`. For an advisory policy, whose
+            `decision` is always true: `advisory: true` and `advice`, the
+            boolean it would have answered. For an entry of an evaluations
             request that could not be answered: `error`.
           type: object
     Health:

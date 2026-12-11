@@ -125,9 +125,20 @@ func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 		az = newAuthzen(r.cfg.String(prefix+".authzen.policy"), r.cfg.String(prefix+".authzen.policies"))
 	}
 
+	var gr *guardrail
+	if r.cfg.Bool(prefix + ".adapters.guardrail") {
+		gr = newGuardrail(r.cfg.String(prefix+".guardrail.policy"), r.cfg.String(prefix+".guardrail.policies"))
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		batch, adapter := false, false
 		switch req.URL.Path {
+		case guardrailCheck:
+			if gr == nil {
+				fail(w, codeNotFound, "no such route")
+				return
+			}
+			adapter = true
 		case authzenEvaluation, authzenEvaluations:
 			// With the adapter off these are routes like any other that
 			// does not exist (FR-8.14).
@@ -193,6 +204,10 @@ func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 				err  *service.Error
 			}
 			res, ok := withTimeout(req.Context(), timeout, func() result {
+				if req.URL.Path == guardrailCheck {
+					v, perr := gr.serve(r, caller, body)
+					return result{v, perr}
+				}
 				v, perr := az.serve(r, caller, body, req.URL.Path == authzenEvaluations, maxItems)
 				return result{v, perr}
 			})

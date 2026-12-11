@@ -370,7 +370,7 @@ func TestStartupRules(t *testing.T) {
 	base := "PM_VERDICT_SYNC_URL=http://s/v1/bundles/latest"
 	for want, env := range map[string][]string{
 		"unknown environment variable PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED": {base, "PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED=true"},
-		"not available in this build":                                          {base, "PM_VERDICT_INTERFACES_GRPC_ADAPTERS_EXT_AUTHZ=true"},
+		"adapters.guardrail needs a policy":                                    {base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_GUARDRAIL=true"},
 		"adapters.authzen needs a policy":                                      {base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_AUTHZEN=true"},
 		"no decision interface is enabled":                                     {base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"},
 	} {

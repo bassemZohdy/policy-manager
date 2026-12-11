@@ -210,3 +210,19 @@ func TestAuthZENIsOffByDefault(t *testing.T) {
 		t.Errorf("evaluations with batch off: %d %v", s, m)
 	}
 }
+
+// ADR-034: an advisory policy does not bind, so through the adapter it is
+// never a no. What it would have said is in the context.
+func TestAuthZENAdvisoryPolicyNeverDenies(t *testing.T) {
+	rt, src, _ := start(t, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_AUTHZEN=true", "PM_VERDICT_INTERFACES_HTTP_AUTHZEN_POLICY=new-rules")
+	src.Set(buildBundle(t, adapterPolicy(t, "new-rules", "advisory", `    - {id: alice, when: 'input.subject.id == "alice"', then: {outcome: ALLOW}}`)))
+	rt.SyncOnce(context.Background())
+	url := "http://" + rt.Addr(InterfaceHTTP) + "/access/v1/evaluation"
+	for subject, advice := range map[string]bool{"alice": true, "bob": false} {
+		s, m, _ := httpDo(t, "POST", url, "", authzenRequest(subject, "account", "alice", "can_read"))
+		ctx, _ := m["context"].(map[string]any)
+		if s != 200 || m["decision"] != true || ctx["advisory"] != true || ctx["advice"] != advice || ctx["mode"] != "advisory" {
+			t.Errorf("%s: %d %v", subject, s, m)
+		}
+	}
+}

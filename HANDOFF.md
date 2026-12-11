@@ -374,4 +374,18 @@ record when a draft starts from a version. Nothing calls a real agent
 yet: an agent is an evaluator of type agent in the evaluators file,
 speaking the evaluator protocol.
 
-Next in the backlog: FEAT-007.5 (ext_authz and guardrail webhook adapters).
+FEAT-007.5 is done (ADR-034, D30, Proposed): two more adapters on the
+decision service. `verdict/extauthz.go` serves Envoy's
+`envoy.service.auth.v3.Authorization/Check` on the gRPC listener when
+`interfaces.grpc.adapters.extAuthz` is on (policy from the context
+extension `policy` or `interfaces.grpc.extAuthz.policy`; the decision is
+in dynamic metadata under `policy_manager`). `verdict/guardrail.go` serves
+`POST /guardrail/v1/check` when `interfaces.http.adapters.guardrail` is on
+(policy by `stage`). `verdictOf` is the one yes/no rule of all adapters,
+and an advisory policy now answers yes with its word as advice, also in
+the AuthZEN adapter. Contracts: `spec/ext-authz.md`,
+`spec/guardrail-webhook.md`. The module depends on
+`github.com/envoyproxy/go-control-plane/envoy`, which moved gRPC and
+protobuf forward. Not run behind a real Envoy or a gateway product.
+
+Next in the backlog: FEAT-007.6 (in-process library mode).

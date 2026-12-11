@@ -111,7 +111,13 @@ func (a *authzen) decide(r *Runtime, caller string, input map[string]any) (map[s
 	if len(out.Obligations) > 0 {
 		ctx["obligations"] = out.Obligations
 	}
-	return map[string]any{"decision": !d.NoVerdict && permits(d.Policy, out), "context": ctx}, nil
+	// An advisory answer does not bind the caller, so it is never a no
+	// (ADR-034): what the policy said is in the context.
+	binding, advice, advisory := verdictOf(d)
+	if advisory {
+		ctx["advisory"], ctx["advice"] = true, advice
+	}
+	return map[string]any{"decision": binding, "context": ctx}, nil
 }
 
 // permits says whether an answer is a yes: the open decision of the

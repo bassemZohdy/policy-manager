@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"google.golang.org/grpc/peer"
 	"strings"
 	"time"
@@ -101,6 +102,11 @@ func (r *Runtime) newGRPCServer(tc *tls.Config, auth *authenticator) *grpc.Serve
 	}
 	srv := grpc.NewServer(opts...)
 	pb.RegisterDecisionServiceServer(srv, &grpcAdapter{r: r, batchOn: r.cfg.Bool(prefix + ".endpoints.batch"), maxItems: int(r.cfg.Int("limits.maxBatchItems"))})
+	// With the adapter off the service is not registered, and a call to
+	// it is answered as any unknown service is (FR-8.14).
+	if r.cfg.Bool(prefix + ".adapters.extAuthz") {
+		authv3.RegisterAuthorizationServer(srv, &extAuthz{r: r, policy: r.cfg.String(prefix + ".extAuthz.policy")})
+	}
 	return srv
 }
 

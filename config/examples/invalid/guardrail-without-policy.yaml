@@ -1,0 +1,7 @@
+# INVALID: the guardrail webhook needs a policy to answer with (FR-6.5)
+verdict:
+  sync:
+    url: "http://studio-api:8081/v1/bundles/latest"
+  interfaces:
+    http:
+      adapters: { guardrail: true }

@@ -56,5 +56,5 @@ The mapping does not change what a policy decides: the same input on `/v1/decide
 
 1. Whether to map by more than the resource type (action name, subject type).
 2. Whether to serve the metadata document, which needs the external URL of the runtime as a new setting.
-3. Whether an advisory policy should be refused by the adapter instead of documented as unsuitable.
+3. Whether an advisory policy should be refused by the adapter instead of documented as unsuitable. Settled differently by ADR-034: an advisory policy answers `true` and its word is in `context.advice`.
 4. Running the interoperability suite before the adapter is called conformant.
