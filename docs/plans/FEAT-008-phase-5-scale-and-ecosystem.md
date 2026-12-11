@@ -14,6 +14,20 @@ Epics, each to be decomposed when the phase starts:
 - Kubernetes CRD and operator (FR-6.8).
 - Feedback analytics feeding reviewed changes, never applied automatically (FR-5.6).
 
+## Tasks
+
+Decomposed 2026-12-11 into FEAT-008.1 to FEAT-008.7 in `TODO.md`:
+
+1. A bundle mirror that serves the bundle endpoint from an upstream Studio.
+2. The SDK conformance harness, with the Go and Python SDKs.
+3. The TypeScript and Java SDKs.
+4. GitOps: a checkout of policies synchronised into Studio by one command.
+5. A Kubernetes Policy resource and an operator that brings it into Studio.
+6. Feedback analytics from stored decisions, and a record of human overrides.
+7. A guide that puts the five together.
+
+SDKs are clients of Verdict's HTTP decision interface. The in-process library (ADR-035) stays Go only. The operator and GitOps publish through Studio's API, so every gate of Studio applies to them.
+
 ## Out of scope
 
 New governance or evaluator capabilities (Phases 3 and 4).
@@ -24,4 +38,4 @@ None recorded yet.
 
 ## Open questions
 
-- SDK language list; each SDK is validated against the conformance vectors, so the vector format's stability matters.
+- Settled for this phase: Go, Python, TypeScript and Java. Each SDK is validated against the conformance vectors, so the vector format's stability matters.

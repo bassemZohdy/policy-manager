@@ -399,3 +399,6 @@ scenario with an agent that is an HTTP service of the test, named in an
 evaluators file that Studio and Verdict both read. Reading stored
 decisions needs the permission `audit`, which the reviewer role has and
 the author role does not.
+
+FEAT-008 (Phase 5) is decomposed into FEAT-008.1 to FEAT-008.7 in
+`TODO.md`.
