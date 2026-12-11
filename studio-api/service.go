@@ -90,6 +90,7 @@ type (
 		Version     int       `json:"version"`
 		PublishedAt time.Time `json:"publishedAt"`
 		Bundle      string    `json:"bundle"`
+		Mode        string    `json:"mode"`
 	}
 	VersionView struct {
 		VersionSummary
@@ -578,10 +579,10 @@ func (s *Service) Publish(ctx context.Context, id string, revision *int) (*Versi
 		if err := tx.DeleteDraft(id); err != nil {
 			return err
 		}
-		if err := s.audit(ctx, tx, ActionPublish, id, map[string]any{"version": next, "environment": env, "bundle": hash, "revision": draft.Revision, "testCases": len(cases)}); err != nil {
+		if err := s.audit(ctx, tx, ActionPublish, id, map[string]any{"version": next, "environment": env, "bundle": hash, "revision": draft.Revision, "testCases": len(cases), "mode": doc["mode"]}); err != nil {
 			return err
 		}
-		out = &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash}
+		out = &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash, Mode: fmt.Sprint(doc["mode"])}
 		return nil
 	})
 	if err != nil {
@@ -815,7 +816,7 @@ func (s *Service) ListVersions(ctx context.Context, id string) ([]VersionSummary
 		}
 		vs, err := tx.Versions(id)
 		for _, v := range vs {
-			out = append(out, VersionSummary{ID: v.PolicyID, Version: v.Version, PublishedAt: v.PublishedAt, Bundle: v.BundleHash})
+			out = append(out, VersionSummary{ID: v.PolicyID, Version: v.Version, PublishedAt: v.PublishedAt, Bundle: v.BundleHash, Mode: modeOf(v.Document)})
 		}
 		return err
 	})
@@ -836,7 +837,7 @@ func (s *Service) GetVersion(ctx context.Context, id string, version int) (*Vers
 		if v == nil {
 			return errf(CodeNotFound, "policy '%s' has no version %d", id, version)
 		}
-		out = &VersionView{VersionSummary{ID: id, Version: v.Version, PublishedAt: v.PublishedAt, Bundle: v.BundleHash}, v.Document}
+		out = &VersionView{VersionSummary{ID: id, Version: v.Version, PublishedAt: v.PublishedAt, Bundle: v.BundleHash, Mode: modeOf(v.Document)}, v.Document}
 		return nil
 	})
 	if err != nil {

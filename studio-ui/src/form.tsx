@@ -24,6 +24,13 @@ function Section(props: { title: string; description?: string; issues?: Issue[];
   );
 }
 
+// What each mode means for callers, in the author's words.
+export const modeHint: Record<string, string> = {
+  enforce: 'Callers act on the answer of this policy.',
+  shadow: 'This version is evaluated on every request and its result goes to the decision log only. Callers keep getting the answer of the last version that was not in shadow mode, or no verdict when there is none. Publish it again as Enforce to make it decide.',
+  advisory: 'Callers get the full answer, marked as advisory: they are expected to show or record it, and not to block on it.',
+};
+
 function Basics({ doc, update }: { doc: Doc; update: Update }) {
   return (
     <Section title="About">
@@ -36,10 +43,11 @@ function Basics({ doc, update }: { doc: Doc; update: Update }) {
           hint="What the policy applies to, so callers know when to ask it."
           onChange={v => update(d => { d.scope = { ...(isObject(d.scope) ? d.scope : {}), kind: v }; })} />
         <SelectField label="Mode" value={doc.mode ?? 'enforce'} onChange={v => update(d => { d.mode = v; })}
+          hint={modeHint[doc.mode ?? 'enforce']}
           options={[
             { value: 'enforce', label: 'Enforce' },
-            { value: 'shadow', label: 'Shadow (available later)', disabled: true },
-            { value: 'advisory', label: 'Advisory (available later)', disabled: true },
+            { value: 'shadow', label: 'Shadow: evaluate and log only' },
+            { value: 'advisory', label: 'Advisory: answer, not binding' },
           ]} />
         <TextField label="Keep out of the decision log" wide code multiline value={(Array.isArray(doc.log?.redact) ? doc.log.redact : []).join('\n')}
           placeholder="/input/card/number"

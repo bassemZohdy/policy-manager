@@ -205,9 +205,6 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 	p.Language, _ = doc["language"].(string)
 
 	// 2. Semantic rules (spec/policy.md).
-	if p.Mode != "enforce" {
-		fail("UNSUPPORTED_MODE", "/mode", "mode %s is not available yet; only enforce exists in Phase 1", p.Mode)
-	}
 	eng, ok := engines.EngineFor(p.Language)
 	if !ok {
 		fail("UNSUPPORTED_LANGUAGE", "/language", "no engine is registered for the language %s (supported: %s)", p.Language, strings.Join(engines.Languages(), ", "))
@@ -593,3 +590,14 @@ func plainNumber(f float64) any {
 	}
 	return f
 }
+
+// The modes of a policy (FR-4.9, ADR-023). An enforce policy gives the
+// verdict. An advisory policy answers too, and its answer is marked as
+// advice that the caller must not enforce. A shadow policy is evaluated
+// and logged and never answers: the caller gets what it would get if the
+// shadow version did not exist.
+const (
+	ModeEnforce  = "enforce"
+	ModeShadow   = "shadow"
+	ModeAdvisory = "advisory"
+)

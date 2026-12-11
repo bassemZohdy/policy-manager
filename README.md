@@ -141,7 +141,7 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
 | `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
-| `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
+| `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` (answer, not binding) |
 
 The schema is [spec/policy.schema.json](spec/policy.schema.json) and the semantics are in [spec/policy.md](spec/policy.md). The two examples below are shortened from [spec/examples/valid](spec/examples/valid), which CI validates.
 
@@ -314,7 +314,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.6 | Batch decide. | 2 |
 | FR-4.7 | gRPC decision interface, specified in FR-8.11. | 1 |
 | FR-4.8 | `escalate` handling for INDETERMINATE. | 3 |
-| FR-4.9 | Modes `shadow` and `advisory`: results are logged but not returned as the verdict. | 3 |
+| FR-4.9 | Modes `shadow` and `advisory`. A shadow result is logged and never returned; the version that enforces keeps answering. An advisory result is returned and marked as not binding (ADR-023). | 3 |
 | FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. | 4 |
 | FR-4.11 | Embeddable in-process library mode. | 4 |
 
@@ -504,6 +504,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D16 | Environments and promotion | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an ordered list of environments in Studio's configuration; a publish makes a version active in the first one, a promotion moves a published version to a later one in order; one bundle per environment, and a Verdict accepts only the bundle of its own. |
 | D17 | Fleet view and bundle notification | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict describes itself in the bundle request it already sends and Studio shows the fleet from that; the SSE notification is a hint that triggers the ordinary pull, with polling always on; Unix sockets are a form of listen address ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). |
 | D18 | Rollback protection for bundles | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: every bundle carries a signed sequence per environment, and a Verdict that verifies signatures refuses a bundle that is not newer than its active one ([ADR-022](docs/adr/022-bundle-sequence-and-rollback-protection.md)). |
+| D19 | Shadow and advisory modes | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: the mode belongs to the version; a shadow version is evaluated and logged next to the version that keeps answering, and an advisory version answers with its result marked as not binding ([ADR-023](docs/adr/023-shadow-and-advisory-modes.md)). |
 
 Where each decision is recorded:
 
@@ -524,6 +525,7 @@ Where each decision is recorded:
 | D16 | ADR-020 |
 | D17 | ADR-021 |
 | D18 | ADR-022 |
+| D19 | ADR-023 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

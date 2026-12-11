@@ -95,6 +95,7 @@ button.danger { color: var(--bad); }
 .chip { display: inline-block; padding: 0 .5rem; border-radius: 999px; font-size: .8em; background: var(--surface-2); border: 1px solid var(--border); }
 .chip.muted { color: var(--muted); }
 .chip.draft { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.chip.mode { border-style: dashed; font-weight: 600; }
 .chip.invalid { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.1rem; margin-bottom: 1rem; }

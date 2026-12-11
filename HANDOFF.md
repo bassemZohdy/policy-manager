@@ -5,9 +5,10 @@ Snapshot: 2026-12-11.
 ## Status
 
 - **Phases 0, 1 and 2 are complete** and recorded in `CHANGELOG.md`
-  (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). The backlog in
-  `TODO.md` holds Phases 3 to 5 (FEAT-006 to FEAT-008), each waiting to be decomposed
-  from its plan in `docs/plans/`.
+  (TASK-001 to TASK-003, TASK-009, FEAT-004, FEAT-005). **Phase 3
+  (FEAT-006) is in progress** in `TODO.md`: its first task, shadow and
+  advisory modes, is done. Phases 4 and 5 (FEAT-007, FEAT-008) wait to be
+  decomposed from their plans in `docs/plans/`.
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
   web UI (`studio-ui/`, built into the Studio binary), the Compose quickstart
@@ -114,6 +115,11 @@ Snapshot: 2026-12-11.
 
 ## For the owner to decide
 
+- **ADR-023 (D19), shadow and advisory modes**, is Proposed. It reads
+  FR-4.9 for advisory as "returned and marked as not binding" and changed
+  the requirement text to say so. Open in it: whether advisory results
+  should be withheld unless asked for, whether shadow evaluation should run
+  after the response, and whether going to enforce must always be reviewed.
 - **ADR-022 (D18), rollback protection for bundles**, is Proposed. Open in
   it: whether the check should also run without trusted keys, and whether a
   restored Registry should continue from the highest sequence it issued.
@@ -207,5 +213,14 @@ saw the newer bundle still accepts an old one.
 TASK-011 is finished too: `studio.interfaces.bundles.environmentKeys` gives
 an environment bundle keys of its own.
 
-Next in the backlog: FEAT-006 (Phase 3), which has to be decomposed from
-`docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md` first.
+FEAT-006 (Phase 3) is decomposed into ten tasks. FEAT-006.1 is done: a
+version published in mode `shadow` is evaluated and logged by Verdict next
+to the version that keeps answering (Studio keeps that version in the
+bundle), a policy with only shadow versions answers that it gives no
+verdict, and `advisory` answers with `trace.mode: advisory` (ADR-023,
+`spec/policy.md` "Modes"). Decision records of shadow evaluations carry
+`shadow` and `answered`; the metric is `verdict_shadow_decisions_total`.
+To know: Verdicts of earlier builds reject a bundle that holds a shadow or
+advisory policy, so they are upgraded before one is published.
+
+Next in the backlog: FEAT-006.2 (namespaces and namespace constraints).

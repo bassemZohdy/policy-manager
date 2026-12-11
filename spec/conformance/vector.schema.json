@@ -10,6 +10,7 @@
     "suite": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "description": { "type": "string", "minLength": 1 },
     "noBundle": { "description": "Run the cases against a service that has no bundle loaded.", "const": true },
+    "serviceOnly": { "description": "The suite is about what the decision service does with the versions of a bundle, and not about what one policy document decides. A target that evaluates one document directly, such as Studio's test run, may leave every case of it out.", "const": true },
     "policies": {
       "description": "The bundle for this suite: policies in neutral form (language neutral@1, expressions are names).",
       "type": "array",

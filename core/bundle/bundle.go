@@ -183,6 +183,7 @@ type Loaded struct {
 	// policies by id, then by version
 	policies map[string]map[int]*core.Policy
 	active   map[string]int
+	shadows  map[string][]*core.Policy
 	count    int
 }
 
@@ -200,6 +201,12 @@ func (l *Loaded) Policy(id string, version int) (p *core.Policy, found bool) {
 	}
 	return versions[version], true
 }
+
+// Shadows returns the shadow versions of a policy that run next to its
+// answering version: every other version in mode shadow, in ascending
+// order. A policy whose versions are all shadow has an answering version
+// (the highest), which gives no verdict, and no others next to it.
+func (l *Loaded) Shadows(id string) []*core.Policy { return l.shadows[id] }
 
 // Count is the number of policy versions in the bundle.
 func (l *Loaded) Count() int { return l.count }
@@ -307,7 +314,7 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 	if len(files) != len(m.Policies)+1 {
 		return nil, fmt.Errorf("bundle: the archive has %d policy files, the manifest lists %d", len(files)-1, len(m.Policies))
 	}
-	l := &Loaded{Hash: Hash(raw), Environment: m.Environment, Sequence: m.Sequence, Manifest: m, policies: map[string]map[int]*core.Policy{}, active: map[string]int{}}
+	l := &Loaded{Hash: Hash(raw), Environment: m.Environment, Sequence: m.Sequence, Manifest: m, policies: map[string]map[int]*core.Policy{}, active: map[string]int{}, shadows: map[string][]*core.Policy{}}
 	var problems []string
 	for _, e := range m.Policies {
 		data, ok := files[e.File]
@@ -337,13 +344,35 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 			l.policies[p.ID] = map[int]*core.Policy{}
 		}
 		l.policies[p.ID][p.Version] = p
-		if p.Version > l.active[p.ID] {
-			l.active[p.ID] = p.Version
-		}
 		l.count++
 	}
 	if len(problems) > 0 {
 		return nil, fmt.Errorf("bundle: rejected, %d invalid policies: %s", len(problems), strings.Join(problems, " | "))
+	}
+	// The version that answers for a policy is its highest version that is
+	// not in shadow mode. Its shadow versions are evaluated next to it,
+	// whatever their numbers: which versions are in a bundle is the
+	// builder's choice. A policy that has only shadow versions is answered by the
+	// highest, which gives no verdict (ADR-023).
+	for id, versions := range l.policies {
+		answering, highest := 0, 0
+		for v, p := range versions {
+			highest = max(highest, v)
+			if p.Mode != core.ModeShadow {
+				answering = max(answering, v)
+			}
+		}
+		if answering == 0 {
+			l.active[id] = highest
+			continue
+		}
+		l.active[id] = answering
+		for v, p := range versions {
+			if v != answering && p.Mode == core.ModeShadow {
+				l.shadows[id] = append(l.shadows[id], p)
+			}
+		}
+		sort.Slice(l.shadows[id], func(i, j int) bool { return l.shadows[id][i].Version < l.shadows[id][j].Version })
 	}
 	return l, nil
 }

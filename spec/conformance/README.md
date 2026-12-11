@@ -64,7 +64,11 @@ language means adding one entry to `languages.yaml`.
 A preset of `error` is sent by leaving the name out. A case with a
 `request` field sends that value exactly as written instead; this is how
 malformed requests are tested. A suite with `noBundle: true` runs against a
-service that has no bundle loaded.
+service that has no bundle loaded. A suite with `serviceOnly: true` is about
+what the decision service does with the versions in a bundle (which one
+answers, and that a shadow version gives no verdict); a target that
+evaluates one document directly, such as Studio's test run, may leave it
+out.
 
 **Expectation.** `expect.output` is the complete output contract
 (`../output.schema.json`) with three omissions that a runner must remove

@@ -442,6 +442,24 @@ func (t *pgTx) Deployed(environment, id string, version int) (bool, error) {
 	return found, err
 }
 
+func (t *pgTx) History(environment, id string) ([]int, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT version FROM pm_deployments
+		WHERE environment = $1 AND policy_id = $2 ORDER BY seq DESC`, environment, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (t *pgTx) AnyDeployment() (bool, error) {
 	var found bool
 	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments)`).Scan(&found)

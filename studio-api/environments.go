@@ -35,6 +35,10 @@ type (
 	DeployedIn struct {
 		Environment string `json:"environment"`
 		Version     int    `json:"version"`
+		Mode        string `json:"mode"`
+		// Answering is set when Version is in shadow mode and an earlier
+		// version keeps answering callers there (ADR-023).
+		Answering int `json:"answering,omitempty"`
 	}
 	// EnvironmentView is one environment and its current bundle.
 	EnvironmentView struct {
@@ -107,6 +111,30 @@ func (s *Service) environments() []string {
 
 func (s *Service) firstEnvironment() string { return s.environments()[0] }
 
+// answeringBehind returns the version that keeps answering in an
+// environment while shadow is its active version of the policy: the last
+// version made active there that is not in shadow mode. 0 when there is
+// none.
+func (s *Service) answeringBehind(tx Tx, environment, id string, shadow int) (int, error) {
+	history, err := tx.History(environment, id)
+	if err != nil {
+		return 0, err
+	}
+	for _, version := range history {
+		if version == shadow {
+			continue
+		}
+		v, err := tx.Version(id, version)
+		if err != nil {
+			return 0, err
+		}
+		if v != nil && modeOf(v.Document) != core.ModeShadow {
+			return version, nil
+		}
+	}
+	return 0, nil
+}
+
 // buildBundle builds the bundle of an environment from the versions in
 // active, and checks that Verdict will accept it. replace supplies a
 // document that is not stored yet (the version being published).
@@ -117,21 +145,44 @@ func (s *Service) buildBundle(tx Tx, environment string, active map[string]int, 
 	}
 	sort.Strings(ids)
 	policies := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		if doc, ok := replace[id]; ok {
-			policies = append(policies, doc)
-			continue
-		}
-		v, err := tx.Version(id, active[id])
+	stored := func(id string, version int) (map[string]any, error) {
+		v, err := tx.Version(id, version)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if v == nil {
-			return nil, "", fmt.Errorf("environment %s names %s@%d, which is not in the Registry", environment, id, active[id])
+			return nil, fmt.Errorf("environment %s names %s@%d, which is not in the Registry", environment, id, version)
 		}
 		doc, err := core.ParseDocument(id+".json", v.Document)
 		if err != nil {
-			return nil, "", fmt.Errorf("stored version %s@%d: %w", id, v.Version, err)
+			return nil, fmt.Errorf("stored version %s@%d: %w", id, v.Version, err)
+		}
+		return doc, nil
+	}
+	for _, id := range ids {
+		doc, ok := replace[id]
+		if !ok {
+			var err error
+			if doc, err = stored(id, active[id]); err != nil {
+				return nil, "", err
+			}
+		}
+		// A version in shadow mode gives no verdict, so the version it
+		// is being tried against stays in the bundle and keeps answering:
+		// the last version active here that was not in shadow mode
+		// (ADR-023).
+		if doc["mode"] == core.ModeShadow {
+			version, err := s.answeringBehind(tx, environment, id, active[id])
+			if err != nil {
+				return nil, "", err
+			}
+			if version != 0 {
+				earlier, err := stored(id, version)
+				if err != nil {
+					return nil, "", err
+				}
+				policies = append(policies, earlier)
+			}
 		}
 		policies = append(policies, doc)
 	}
@@ -221,7 +272,7 @@ func (s *Service) Promote(ctx context.Context, id string, version int, environme
 		if err := tx.PutBundle(Bundle{Environment: environment, Hash: hash, Raw: raw, CreatedAt: now}); err != nil {
 			return err
 		}
-		details := map[string]any{"version": version, "environment": environment, "bundle": hash}
+		details := map[string]any{"version": version, "environment": environment, "bundle": hash, "mode": modeOf(v.Document)}
 		if previous != 0 {
 			details["previousVersion"] = previous
 		}
@@ -305,9 +356,24 @@ func (s *Service) deployedIn(tx Tx, id string) ([]DeployedIn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if v, ok := active[id]; ok {
-			out = append(out, DeployedIn{Environment: name, Version: v})
+		version, ok := active[id]
+		if !ok {
+			continue
 		}
+		d := DeployedIn{Environment: name, Version: version}
+		v, err := tx.Version(id, version)
+		if err != nil {
+			return nil, err
+		}
+		if v != nil {
+			d.Mode = modeOf(v.Document)
+		}
+		if d.Mode == core.ModeShadow {
+			if d.Answering, err = s.answeringBehind(tx, name, id, version); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, d)
 	}
 	return out, nil
 }
@@ -434,4 +500,13 @@ func (s *Service) DeleteProfile(ctx context.Context, id string) *Error {
 		return internal(err)
 	}
 	return nil
+}
+
+// modeOf reads the mode of a stored policy document for the audit log.
+func modeOf(document []byte) string {
+	var doc struct {
+		Mode string `json:"mode"`
+	}
+	_ = json.Unmarshal(document, &doc)
+	return doc.Mode
 }

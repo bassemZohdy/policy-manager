@@ -92,7 +92,10 @@
           "type": "string",
           "pattern": "^(sha256:[0-9a-f]{64}|draft)$"
         },
-        "mode": { "enum": ["enforce", "shadow", "advisory"] },
+        "mode": {
+          "description": "What the caller may do with this output (ADR-023). enforce: act on it. advisory: show or record it, and do not enforce it. shadow: the policy gives no verdict; the output has no outcome and the real result is only in the decision log.",
+          "enum": ["enforce", "shadow", "advisory"]
+        },
         "defaultApplied": {
           "description": "True when no rule fired and the policy's default produced the outcome (ADR-006).",
           "type": "boolean"

@@ -46,7 +46,7 @@ func TestInvalidExamplesAreRejected(t *testing.T) {
 	codes := map[string]string{
 		"duplicate-rule-ids": "DUPLICATE_RULE_ID", "sum-needs-number": "COMBINATOR_NEEDS_NUMBER", "table-unknown-column": "UNKNOWN_COLUMN", "table-collect-needs-array": "COLLECT_NEEDS_ARRAY", "table-priority-not-used": "PRIORITY_NOT_USED", "priority-not-used": "PRIORITY_NOT_USED", "outcome-not-in-enum": "INVALID_OUTCOME", "default-outcome-not-in-enum": "INVALID_OUTCOME",
 		"on-indeterminate-outcome-not-in-enum": "INVALID_OUTCOME", "closed-not-in-values": "INVALID_OUTCOME_TYPE", "closed-equals-open": "INVALID_OUTCOME_TYPE",
-		"nested-rule-set": "NESTING_NOT_SUPPORTED", "mode-shadow-phase-1": "UNSUPPORTED_MODE", "escalate-phase-1": "UNSUPPORTED_ON_INDETERMINATE",
+		"nested-rule-set": "NESTING_NOT_SUPPORTED", "escalate-phase-1": "UNSUPPORTED_ON_INDETERMINATE",
 		"unsupported-language": "UNSUPPORTED_LANGUAGE", "condition-syntax-error": "EXPRESSION", "condition-not-boolean": "EXPRESSION",
 		"condition-unknown-variable": "EXPRESSION", "input-schema-invalid": "INVALID_INPUT_SCHEMA", "input-schema-external-ref": "INVALID_INPUT_SCHEMA", "value-outcome-not-conforming": "INVALID_OUTCOME",
 	}

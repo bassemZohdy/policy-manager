@@ -183,7 +183,9 @@ var ErrNotExpressible = errors.New("the request cannot be expressed on this tran
 // directly and has no bundle and no decide request, such as Studio's test
 // run. It is accepted only for cases that expect an error of the error
 // model, which such a target has no way to produce, and counted in
-// Report.Skipped. Every case that expects a decision must still be answered.
+// Report.Skipped. Every case that expects a decision must still be
+// answered, except in a suite marked serviceOnly, which is about what the
+// decision service does with the versions of a bundle.
 var ErrOutOfScope = errors.New("the target has no bundle or request layer")
 
 func RunPolicyVectors(target Target, language string) Report {
@@ -227,7 +229,7 @@ func RunPolicyVectors(target Target, language string) Report {
 			out, code, err := target.Decide(Request(cs))
 			expect := cs["expect"].(map[string]any)
 			if errors.Is(err, ErrOutOfScope) {
-				if _, wantsError := expect["error"].(string); wantsError {
+				if _, wantsError := expect["error"].(string); wantsError || suite["serviceOnly"] == true {
 					rep.Skipped++
 				} else {
 					fail(name, caseName, "the target did not answer a case that expects a decision")

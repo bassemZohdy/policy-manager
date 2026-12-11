@@ -137,6 +137,9 @@ type Tx interface {
 	// Deployed reports whether this version was ever active in the
 	// environment.
 	Deployed(environment, id string, version int) (bool, error)
+	// History returns the versions of a policy that were made active in
+	// the environment, newest first; the first one is the active version.
+	History(environment, id string) ([]int, error)
 	// AnyDeployment reports whether the Registry holds any deployment.
 	AnyDeployment() (bool, error)
 	// Custom profiles (FR-7.7), by id.
@@ -420,6 +423,16 @@ func (t *memTx) Deployed(environment, id string, version int) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (t *memTx) History(environment, id string) ([]int, error) {
+	var out []int
+	for i := len(t.d.deployed) - 1; i >= 0; i-- {
+		if d := t.d.deployed[i]; d.Environment == environment && d.PolicyID == id {
+			out = append(out, d.Version)
+		}
+	}
+	return out, nil
 }
 
 func (t *memTx) AnyDeployment() (bool, error) { return len(t.d.deployed) > 0, nil }

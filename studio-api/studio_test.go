@@ -20,6 +20,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/conformance"
 	"github.com/bassemZohdy/policy-manager/core/registry"
@@ -697,6 +698,14 @@ func (g *testRunTarget) Decide(request any) (map[string]any, string, error) {
 		j, _ := json.Marshal(p["version"])
 		f, _ := strconv.ParseFloat(string(j), 64)
 		return f
+	}
+	// A test run shows what a document decides, whatever its mode: the
+	// author is trying the rules. Which version answers a caller, and
+	// that a shadow version gives none, is the decision service's part.
+	for _, p := range g.policies[id] {
+		if p["mode"] == core.ModeShadow {
+			return nil, "", conformance.ErrOutOfScope
+		}
 	}
 	var doc map[string]any
 	if v, pinned := req["version"]; pinned {

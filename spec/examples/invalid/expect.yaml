@@ -88,9 +88,6 @@ cases:
 - file: nested-rule-set.yaml
   layer: semantic
   reason: Phase 1 accepts one level of combinator over leaf rules (ADR-013)
-- file: mode-shadow-phase-1.yaml
-  layer: semantic
-  reason: only enforce exists in Phase 1 (FR-1.2)
 - file: escalate-phase-1.yaml
   layer: semantic
   reason: escalate arrives in Phase 3 (FR-4.8)

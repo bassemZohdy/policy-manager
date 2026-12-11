@@ -4,8 +4,8 @@ export interface Issue { severity: 'error' | 'warning'; code: string; path: stri
 export interface Validation { valid: boolean; issues: Issue[] }
 export type Doc = Record<string, any>;
 export interface Draft { id: string; revision: number; basedOnVersion?: number; document: Doc; updatedAt?: string; validation: Validation }
-export interface PolicySummary { id: string; description?: string; owner?: string; scopeKind?: string; latestVersion?: number; hasDraft: boolean; draftValid?: boolean; updatedAt?: string; deployed?: { environment: string; version: number }[] }
-export interface VersionSummary { id: string; version: number; publishedAt: string; bundle: string }
+export interface PolicySummary { id: string; description?: string; owner?: string; scopeKind?: string; latestVersion?: number; hasDraft: boolean; draftValid?: boolean; updatedAt?: string; deployed?: { environment: string; version: number; mode: string; answering?: number }[] }
+export interface VersionSummary { id: string; version: number; publishedAt: string; bundle: string; mode: string }
 export interface Version extends VersionSummary { document: Doc }
 export interface Profile { id: string; name: string; description: string; builtIn: boolean; template: Doc; authorMustSet?: { field: string; hint: string; example: unknown }[] }
 export interface TraceNode { rule: string; status: string; skipped?: boolean; error?: string }

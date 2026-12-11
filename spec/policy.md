@@ -22,7 +22,7 @@ which Studio assigns on publish. Unknown fields are rejected.
 | `then` | `outcome` (a literal) or `outcomeExpr` (an expression), plus optional `reason` and `obligations`. |
 | `default` | `none`, or `{ outcome, reason? }`. Required and explicit (ADR-006). |
 | `onIndeterminate` | `error`, `{ outcome, reason? }`, or for decision enums the aliases `fail-closed` and `fail-open`. `escalate` is reserved for Phase 3. |
-| `mode` | `enforce`. `shadow` and `advisory` are reserved for Phase 3. |
+| `mode` | `enforce`, `shadow` or `advisory`. See [Modes](#modes). |
 | `log` | Optional. `redact` lists what the policy keeps out of the decision log; see "Decision log" below. |
 
 ## Semantic rules
@@ -35,7 +35,6 @@ these. Core reports each with a stable code. The files under
 |---|---|
 | `SCHEMA` | The document matches `policy.schema.json`. Reported once per violation, with the JSON pointer of the offending value. |
 | `UNSUPPORTED_LANGUAGE` | An engine must be registered for `language` (FR-6.11). |
-| `UNSUPPORTED_MODE` | Phase 1 accepts `mode: enforce` only (FR-1.2). |
 | `UNSUPPORTED_ON_INDETERMINATE` | Phase 1 does not accept `escalate` (FR-4.8). |
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
@@ -271,6 +270,43 @@ outcome carries none. `trace.evaluated` lists the rules that were evaluated,
 in order, each with its status; rules that were not reached are absent.
 `trace.indeterminate.message` and `trace.evaluated[].error` hold detail
 whose text depends on the engine and is not part of the contract.
+
+## Modes
+
+The mode says what a caller may do with the result (FR-4.9, ADR-023). It is
+part of the version, so changing it is a publish.
+
+| Mode | The caller receives | The decision log holds |
+|---|---|---|
+| `enforce` | the output | the output |
+| `advisory` | the output, with `trace.mode: advisory`: it is to be shown or recorded and not enforced | the output |
+| `shadow` | nothing of what the version computed | the output, marked `shadow` |
+
+A bundle may hold several versions of a policy. For a request that names no
+version:
+
+- the version that answers is the highest one that is not in shadow mode;
+- every shadow version of the policy in the bundle is evaluated on the same
+  input and logged, whatever its number;
+- when all versions are in shadow mode, the highest is evaluated and logged,
+  and the answer is the placeholder below.
+
+A request that names a version gets that version alone; if it is a shadow
+version, the answer is the placeholder.
+
+The placeholder has status `NOT_APPLICABLE`, no `outcome`, empty
+`obligations`, a `reason` saying that the policy is in shadow mode, and a
+trace with `mode: shadow` and an empty `evaluated`. Input validation and
+the errors of the error model apply as for any request.
+
+Studio puts the last version that was active in an environment and not in
+shadow mode into the bundle next to an active shadow version, so that
+publishing a shadow version changes what is logged and not what is
+answered.
+
+The record of a shadow evaluation carries `shadow: true`, and `answered`
+when another version answered the caller: that version, its status and
+outcome, and `differs` (status or outcome not equal).
 
 ## Decision log
 

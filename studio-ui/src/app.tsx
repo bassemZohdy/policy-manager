@@ -99,6 +99,7 @@ function PolicyList(props: { go: (to: string) => void; selected?: string; refres
               <span class="policy-id">{p.id}</span>
               <span class="policy-meta">
                 {p.latestVersion ? <span class="chip">v{p.latestVersion}</span> : <span class="chip muted">not published</span>}
+                {[...new Set((p.deployed ?? []).map(d => d.mode).filter(m => m !== 'enforce'))].map(m => <span key={m} class="chip mode" title={m === 'shadow' ? 'A version in shadow mode is active: it is logged and gives no verdict' : 'The active version is advisory: its answer is not binding'}>{m}</span>)}
                 {p.hasDraft && <span class={p.draftValid ? 'chip draft' : 'chip invalid'}>{p.draftValid ? 'draft' : 'draft has errors'}</span>}
               </span>
               {p.description && <span class="policy-desc">{p.description}</span>}
@@ -337,6 +338,7 @@ function SavedTests({ id, refresh }: { id: string; refresh: number }) {
 function History({ id, refresh, draftRevision, restored, environments }: { id: string; refresh: number; draftRevision?: number; restored: (version: number) => void; environments: Environment[] }) {
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [deployed, setDeployed] = useState<Record<string, number>>({});
+  const [answering, setAnswering] = useState<Record<string, number>>({});
   const [promoted, setPromoted] = useState(0);
   const [notice, setNotice] = useState('');
   const [open, setOpen] = useState<Version | null>(null);
@@ -346,7 +348,10 @@ function History({ id, refresh, draftRevision, restored, environments }: { id: s
   useEffect(() => {
     setOpen(null); setChanges(null);
     api.listVersions(id).then(setVersions).catch(e => setError(message(e)));
-    api.getPolicy(id).then(p => setDeployed(Object.fromEntries((p.deployed ?? []).map(d => [d.environment, d.version])))).catch(e => setError(message(e)));
+    api.getPolicy(id).then(p => {
+      setDeployed(Object.fromEntries((p.deployed ?? []).map(d => [d.environment, d.version])));
+      setAnswering(Object.fromEntries((p.deployed ?? []).filter(d => d.answering).map(d => [d.environment, d.answering as number])));
+    }).catch(e => setError(message(e)));
     if (can('audit')) api.listAudit(id).then(setAudit).catch(e => setError(message(e)));
   }, [id, refresh, draftRevision, promoted]);
   const names = environments.map(e => e.name);
@@ -356,18 +361,24 @@ function History({ id, refresh, draftRevision, restored, environments }: { id: s
   const nextFor = (v: number) => names.filter((n, i) => i > 0 && deployed[names[i - 1]] === v && deployed[n] !== v);
   const promote = (v: number, to: string) => {
     const now = deployed[to];
-    if (!confirm(`Make version ${v} of ${id} active in ${to}?${now ? ` It replaces version ${now} there.` : ''} Runtimes of ${to} pick it up at their next poll.`)) return;
+    const shadow = versions?.find(x => x.version === v)?.mode === 'shadow';
+    const effect = shadow ? ' It is in shadow mode: it will be evaluated and logged there, and the version that answers callers stays.' : (now ? ` It replaces version ${now} there.` : '');
+    if (!confirm(`Make version ${v} of ${id} active in ${to}?${effect} Runtimes of ${to} pick it up at their next poll.`)) return;
     setError(''); setNotice('');
     api.promote(id, v, to).then(() => { setNotice(`Version ${v} is active in ${to}.`); setPromoted(n => n + 1); }).catch(e => setError(message(e)));
   };
+  const inMode = (m: unknown) => (m === 'shadow' || m === 'advisory' ? ` in ${m} mode` : '');
+  // Where a shadow version is active, the version that still answers.
+  const place = (v: number, n: string) => (answering[n] && deployed[n] === v ? `${n} (logged only, v${answering[n]} answers)` : n);
+  const answersIn = (v: number) => names.filter(n => answering[n] === v);
   const did = (e: AuditEntry) => {
     const d = e.details ?? {};
     switch (e.action) {
       case 'policy.create': return 'Created the policy';
       case 'draft.save': return `Saved draft revision ${d.revision}`;
       case 'draft.discard': return `Discarded draft revision ${d.revision}`;
-      case 'policy.publish': return `Published version ${d.version}`;
-      case 'policy.promote': return `Made version ${d.version} active in ${d.environment}`;
+      case 'policy.publish': return `Published version ${d.version}${inMode(d.mode)}`;
+      case 'policy.promote': return `Made version ${d.version} active in ${d.environment}${inMode(d.mode)}`;
       case 'policy.rollback': return `Restored version ${d.fromVersion} as the draft`;
       case 'tests.replace': return `Saved ${d.testCases} test ${d.testCases === 1 ? 'case' : 'cases'}`;
       default: return e.action;
@@ -395,12 +406,16 @@ function History({ id, refresh, draftRevision, restored, environments }: { id: s
       {versions && versions.length === 0 && <p class="empty">Not published yet.</p>}
       {versions && versions.length > 0 && (
         <table class="trace">
-          <thead><tr><th scope="col">Version</th><th scope="col">Published</th>{names.length > 1 ? <th scope="col">Active in</th> : <th scope="col">Bundle</th>}<th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col">Version</th><th scope="col">Mode</th><th scope="col">Published</th>{names.length > 1 ? <th scope="col">Active in</th> : <th scope="col">Bundle</th>}<th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
           <tbody>
             {versions.map(v => (
               <tr key={v.version}>
-                <td>v{v.version}</td><td>{when(v.publishedAt)}</td>
-                {names.length > 1 ? <td>{activeIn(v.version).join(', ') || '—'}</td> : <td><code title={v.bundle}>{shortHash(v.bundle)}</code></td>}
+                <td>v{v.version}</td>
+                <td>{v.mode === 'enforce' ? 'enforce' : <span class="chip mode">{v.mode}</span>}
+                  {names.length === 1 && activeIn(v.version).length > 0 && answering[names[0]] && <span class="sub">logged only, v{answering[names[0]]} answers</span>}
+                  {names.length === 1 && answersIn(v.version).length > 0 && <span class="sub">answers callers</span>}</td>
+                <td>{when(v.publishedAt)}</td>
+                {names.length > 1 ? <td>{[...activeIn(v.version).map(n => place(v.version, n)), ...answersIn(v.version).map(n => `${n} (answers)`)].join(', ') || '—'}</td> : <td><code title={v.bundle}>{shortHash(v.bundle)}</code></td>}
                 <td><button type="button" class="quiet" aria-expanded={open?.version === v.version}
                   onClick={() => (open?.version === v.version ? setOpen(null) : api.getVersion(id, v.version).then(setOpen).catch(e => setError(message(e))))}>
                   {open?.version === v.version ? 'Hide' : 'View'}</button>

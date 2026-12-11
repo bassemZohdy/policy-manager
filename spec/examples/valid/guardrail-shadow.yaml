@@ -1,5 +1,6 @@
-# INVALID (semantic): only enforce exists in Phase 1 (FR-1.2)
-id: agent-tool-guardrail
+# A policy in shadow mode (FR-4.9, ADR-023): it is evaluated and logged on
+# every request and gives no verdict, so it can be watched before it decides.
+id: external-email-candidate
 scope:
   kind: agent-action
 inputSchema:

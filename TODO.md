@@ -5,9 +5,9 @@
 - [ ] **FEAT-006** · P2 · mid · Phase 3 governance and lifecycle: rollout, review, decision data and namespaces
   - Done when: a policy runs in shadow mode, compares against live traffic, promotes through review, rolls out gradually and rolls back with a full audit trail, and a namespace constraint blocks a publish with the wrong default; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-006-phase-3-governance-and-lifecycle.md · Depends: FEAT-005
-  - [/] **FEAT-006.1** · high · Modes shadow and advisory: evaluated and logged, never returned as the verdict; the change to enforce is a recorded publish (FR-4.9)
+  - [x] **FEAT-006.1** · high · Modes shadow and advisory: evaluated and logged, never returned as the verdict; the change to enforce is a recorded publish (FR-4.9)
     - Done when: a shadow policy is evaluated on every request and its result is in the decision log and not in the answer, an advisory result is returned marked as not binding, on both built-in engines and through HTTP and gRPC; `bash .todo/check.sh`
-  - [ ] **FEAT-006.2** · mid · Namespaces and namespace constraints checked at publish (FR-2.17, FR-7.8)
+  - [/] **FEAT-006.2** · mid · Namespaces and namespace constraints checked at publish (FR-2.17, FR-7.8)
     - Done when: a policy belongs to a namespace, roles can be limited to one, and a publish into a namespace that requires default DENY and a DENY on failure is refused for a policy that has neither; `bash .todo/check.sh`
   - [ ] **FEAT-006.3** · high · Review and approval before publish or promotion (FR-2.15)
     - Done when: with review required, a publish and a promotion wait for the approval of a second person with the review permission, the author cannot approve their own change, and request, approval and refusal are in the audit log; `bash .todo/check.sh`

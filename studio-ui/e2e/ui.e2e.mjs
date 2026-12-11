@@ -262,6 +262,23 @@ try {
   const decided = await (await fetch(`${base}/v1/test-run`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ document: table.document, input: { tool: 'send_email' } }) })).json();
   assert.equal(decided.output.outcome, 'DENY');
 
+  // Shadow mode (FR-4.9): the next version is published to be logged
+  // only, and the UI says which version keeps answering.
+  await page.getByLabel('Mode').selectOption('shadow');
+  await page.getByText('its result goes to the decision log only').waitFor();
+  await page.getByLabel('Row 1: outcome').selectOption('DENY');
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await page.getByRole('button', { name: 'Save and publish' }).click();
+  await page.getByText(/Published version 3\./).waitFor();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByRole('row', { name: /^v3/ }).getByText('logged only, v2 answers').waitFor();
+  await page.getByRole('row', { name: /^v2/ }).getByText('answers callers').waitFor();
+  await page.getByRole('link', { name: /tool-access/ }).getByText('shadow').waitFor();
+  await page.getByText('Published version 3 in shadow mode').waitFor();
+  await shot('10-shadow-version');
+  const summary = await (await fetch(`${base}/v1/policies/tool-access`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.deepEqual(summary.deployed, [{ environment: 'default', version: 3, mode: 'shadow', answering: 2 }]);
+
   // The fleet view (FR-2.12): empty at first, then a real Verdict that
   // listens for notifications, and an instance that reports a problem.
   await page.getByRole('link', { name: 'Runtimes' }).click();
@@ -291,7 +308,7 @@ try {
   await page.getByRole('link', { name: /tool-access/ }).waitFor();
 
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, and the fleet view showed the runtimes');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, and the fleet view showed the runtimes');
 } catch (e) {
   failed = true;
   console.error(e);
