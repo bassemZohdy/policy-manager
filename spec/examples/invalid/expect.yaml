@@ -166,3 +166,12 @@ cases:
 - file: classify-threshold-zero.yaml
   layer: schema
   reason: a threshold is above 0 and at most 1
+- file: agent-before-rule.yaml
+  layer: semantic
+  reason: rules and other evaluators come before an agent leaf (FR-6.4)
+- file: agent-in-deny-overrides.yaml
+  layer: semantic
+  reason: an agent leaf is a child of a first-match rule set (FR-6.4)
+- file: agent-approval-without-agent.yaml
+  layer: semantic
+  reason: agentEnforcement is only on a policy with an agent leaf in mode enforce

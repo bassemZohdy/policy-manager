@@ -1,4 +1,4 @@
-# INVALID (semantic, AGENT_MODE): a policy with an agent leaf runs in shadow or advisory mode (FR-6.4).
+# INVALID (semantic, AGENT_MODE): a policy with an agent leaf enforces only with the record of a review, agentEnforcement (FR-6.4).
 id: agent-enforcing
 scope:
   kind: agent-action

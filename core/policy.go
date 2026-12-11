@@ -78,6 +78,11 @@ type Options struct {
 	// for form only and are INDETERMINATE when evaluated, as in a place
 	// that authors policies and does not run evaluators.
 	Evaluators evaluator.Resolver
+	// AgentReviewPending: a policy with an agent leaf in mode enforce and
+	// no record of a review is valid, with a warning, and reports
+	// NeedsAgentReview. Set where such a policy is written and waits for
+	// its review; a runtime leaves it unset and refuses the policy.
+	AgentReviewPending bool
 }
 
 // MaxEvaluatorTimeout is the longest timeout a leaf may ask for.
@@ -117,6 +122,7 @@ type Policy struct {
 	redaction   *Redaction
 	refs        []*Policy // the policies it refers to, in document order
 	leaves      []Leaf    // its evaluator leaves, in document order
+	agentReview bool      // an agent leaf in mode enforce without the record of a review
 	depth       int       // the longest chain of references below it
 }
 
@@ -207,6 +213,11 @@ type Leaf struct {
 
 // Leaves are the evaluator leaves of the policy, in document order.
 func (p *Policy) Leaves() []Leaf { return p.leaves }
+
+// NeedsAgentReview reports that the policy has an agent leaf, mode enforce
+// and no record of a review (FR-6.4): it can be written and tested, and is
+// published only through a review.
+func (p *Policy) NeedsAgentReview() bool { return p.agentReview }
 
 type node struct {
 	path        string   // where the node is in the document, for example /body/rules/0
@@ -483,6 +494,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			n.outcome = toPlain(then["outcome"])
 		}
 	}
+	var agents []string // the ids of the agent leaves
 	var build func(path string, raw map[string]any, depth int) *node
 	build = func(path string, raw map[string]any, depth int) *node {
 		n := &node{path: path}
@@ -599,8 +611,8 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			// An agent judges, and is not deterministic: its answer is
 			// logged or given as advice until a person has reviewed the
 			// step to enforce (FR-6.4).
-			if l.typ == evaluator.TypeAgent && p.Mode == ModeEnforce {
-				fail("AGENT_MODE", "/mode", "a policy with an agent leaf (%s) runs in shadow or advisory mode", n.id)
+			if l.typ == evaluator.TypeAgent {
+				agents = append(agents, n.id)
 			}
 			if opts.Evaluators != nil {
 				ev, ok := opts.Evaluators.Evaluator(l.name)
@@ -695,6 +707,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				fail("NESTING_NOT_SUPPORTED", path, "a rule set inside a rule set is not available yet; Phase 1 accepts one level of rules (ADR-013)")
 				return n
 			}
+			agentSeen := false
 			for i, c := range raw["rules"].([]any) {
 				cpath := fmt.Sprintf("%s/rules/%d", path, i)
 				child := build(cpath, c.(map[string]any), depth+1)
@@ -705,6 +718,18 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 					child.priority, _ = toPlain(pr).(int64)
 				}
 				n.children = append(n.children, child)
+				// Deterministic first (FR-6.4): an agent is asked only
+				// when nothing before it decided, which only first-match
+				// promises, and only when nothing deterministic follows.
+				isAgent := child.leaf != nil && child.leaf.typ == evaluator.TypeAgent
+				switch {
+				case isAgent && n.combinator != "first-match":
+					fail("AGENT_ORDER", cpath, "an agent leaf is a child of a first-match rule set, so that it is asked only when no rule before it decided; this one is %s", n.combinator)
+				case isAgent:
+					agentSeen = true
+				case agentSeen:
+					fail("AGENT_ORDER", cpath, "%s comes after an agent leaf; rules and other evaluators come first, so that the agent is asked only when they did not decide", child.id)
+				}
 			}
 			if n.combinator == "priority" {
 				n.order = append([]*node{}, n.children...)
@@ -719,6 +744,23 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		return n
 	}
 	p.root = build("/body", doc["body"].(map[string]any), 0)
+	// An agent never enforces on the word of the author alone (FR-6.4,
+	// ADR-033): a policy with an agent leaf enforces only when it carries
+	// the record of a review that approved exactly that.
+	approval, approved := doc["agentEnforcement"].(map[string]any)
+	needs := len(agents) > 0 && p.Mode == ModeEnforce
+	switch {
+	case needs && !approved && opts.AgentReviewPending:
+		p.agentReview = true
+		issues = append(issues, Issue{Severity: "warning", Code: "AGENT_NEEDS_REVIEW", Path: "/mode",
+			Message: fmt.Sprintf("this policy has an agent leaf (%s) and mode enforce: publishing it needs the approval of a second person", strings.Join(agents, ", "))})
+	case needs && !approved:
+		fail("AGENT_MODE", "/mode", "a policy with an agent leaf (%s) runs in shadow or advisory mode, or in enforce after a review approved it", strings.Join(agents, ", "))
+	case approved && !needs:
+		fail("AGENT_APPROVAL", "/agentEnforcement", "agentEnforcement is the record of a review that let an agent leaf enforce; this policy has no agent leaf in mode enforce")
+	case approved && approval["approvedBy"] == approval["requestedBy"]:
+		fail("AGENT_APPROVAL", "/agentEnforcement", "the approval of an enforcing agent is given by a second person")
+	}
 	if _, has := doc["body"].(map[string]any)["priority"]; has {
 		fail("PRIORITY_NOT_USED", "/body/priority", "priority only has an effect under a rule set with combinator priority; the body has no parent")
 	}

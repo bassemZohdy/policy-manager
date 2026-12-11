@@ -113,9 +113,18 @@ func (s *Service) RequestPublish(ctx context.Context, id string, revision *int, 
 		}
 		if !s.reviewRequired(ns) {
 			out.Version, err = s.publishTx(ctx, tx, id, revision, false, nil)
-			return err
+			if err != errAgentReview {
+				return err
+			}
+			// An agent that would enforce is reviewed also where review
+			// is not required otherwise (FR-6.4).
+			out.Version = nil
+			if !s.PeopleKnown {
+				return errf(CodeConflict, "this draft has an agent leaf and mode enforce, which needs the approval of a second person; with a shared token or without authentication Studio cannot tell people apart (studio.auth.mode oidc)")
+			}
 		}
-		if _, err := s.publishTx(ctx, tx, id, revision, true, nil); err != nil {
+		dry, err := s.publishTx(ctx, tx, id, revision, true, nil)
+		if err != nil {
 			return err
 		}
 		if waiting, err := pendingReview(tx, id, ReviewPublish, ""); err != nil {
@@ -132,12 +141,16 @@ func (s *Service) RequestPublish(ctx context.Context, id string, revision *int, 
 			return err
 		}
 		r := Review{Kind: ReviewPublish, PolicyID: id, Namespace: ns, Revision: draft.Revision, Status: ReviewPending,
-			RequestedBy: actorOf(ctx), RequestedAt: s.now(), Comment: comment, Authors: authors}
+			RequestedBy: actorOf(ctx), RequestedAt: s.now(), Comment: comment, Authors: authors, AgentEnforcement: dry.agentReview}
 		if r.ID, err = tx.AddReview(r); err != nil {
 			return err
 		}
 		out.Review = &r
-		return s.audit(ctx, tx, ActionReviewRequest, id, map[string]any{"review": r.ID, "kind": r.Kind, "revision": r.Revision})
+		details := map[string]any{"review": r.ID, "kind": r.Kind, "revision": r.Revision}
+		if r.AgentEnforcement {
+			details["agentEnforcement"] = true
+		}
+		return s.audit(ctx, tx, ActionReviewRequest, id, details)
 	})
 	if err != nil {
 		return nil, internal(err)
@@ -337,6 +350,9 @@ func pending(tx Tx, id int64) (*Review, error) {
 
 func reviewDetails(r *Review) map[string]any {
 	d := map[string]any{"review": r.ID, "kind": r.Kind, "requestedBy": r.RequestedBy}
+	if r.AgentEnforcement {
+		d["agentEnforcement"] = true
+	}
 	if r.Version != 0 {
 		d["version"] = r.Version
 	}

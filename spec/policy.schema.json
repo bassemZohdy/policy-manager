@@ -18,6 +18,17 @@
       "type": "integer",
       "minimum": 1
     },
+    "agentEnforcement": {
+      "description": "The record of the review that let this version enforce although it has an agent leaf (FR-6.4, ADR-033). Added by Studio when a second person approves the publish; absent in a draft. A policy with an agent leaf and mode enforce is valid only with it, and it is valid only on such a policy.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestedBy", "approvedBy"],
+      "properties": {
+        "requestedBy": { "description": "Who asked for the version to be published.", "type": "string", "minLength": 1 },
+        "approvedBy": { "description": "Who approved it: another person.", "type": "string", "minLength": 1 },
+        "review": { "description": "The id of the review in the Studio that published the version.", "type": "integer", "minimum": 1 }
+      }
+    },
     "namespace": {
       "description": "The namespace the policy belongs to (FR-2.17, ADR-024): the team or unit that owns it. Set when the policy is created and fixed from then on. It does not change a decision; Studio uses it for access and for the constraints checked at publish. Absent: the policy belongs to no namespace.",
       "type": "string",

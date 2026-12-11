@@ -40,7 +40,7 @@ export type Permission = 'read' | 'write' | 'publish' | 'audit' | 'review' | 'co
 export interface Review {
   id: number; kind: 'publish' | 'promote'; policy: string; namespace?: string; revision?: number; version?: number; environment?: string;
   status: 'pending' | 'approved' | 'rejected' | 'withdrawn' | 'outdated'; requestedBy: string; requestedAt: string; comment?: string;
-  authors?: string[]; decidedBy?: string; decidedAt?: string; reason?: string;
+  authors?: string[]; decidedBy?: string; decidedAt?: string; reason?: string; agentEnforcement?: boolean;
 }
 // A publish or a promotion answers with the change, or with the review it now waits for.
 export function isReview(v: unknown): v is Review { return typeof v === 'object' && v !== null && 'requestedBy' in v; }

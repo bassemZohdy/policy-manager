@@ -89,10 +89,13 @@ type Review struct {
 	Comment     string    `json:"comment,omitempty"` // what the requester wrote
 	// Authors are the people who wrote what is to be published; none of
 	// them may approve it.
-	Authors   []string   `json:"authors,omitempty"`
-	DecidedBy string     `json:"decidedBy,omitempty"`
-	DecidedAt *time.Time `json:"decidedAt,omitempty"`
-	Reason    string     `json:"reason,omitempty"` // what the decider wrote, or why the request lapsed
+	Authors []string `json:"authors,omitempty"`
+	// AgentEnforcement: approving this publish lets an agent leaf enforce
+	// (FR-6.4). The reviewer is told, and the version records who approved.
+	AgentEnforcement bool       `json:"agentEnforcement,omitempty"`
+	DecidedBy        string     `json:"decidedBy,omitempty"`
+	DecidedAt        *time.Time `json:"decidedAt,omitempty"`
+	Reason           string     `json:"reason,omitempty"` // what the decider wrote, or why the request lapsed
 }
 
 // AuditEntry records one change made through Studio: who, what and when

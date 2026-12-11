@@ -39,7 +39,7 @@ these. Core reports each with a stable code. The files under
 | `UNSUPPORTED_ON_INDETERMINATE` | `onIndeterminate` is one of the values above. |
 | `OUTCOME_TYPE_NOT_FOUND` | An outcome type given by name alone is one that is registered. |
 | `REFERENCE_NOT_FOUND`, `REFERENCE_INVALID`, `REFERENCE_CYCLE`, `REFERENCE_TOO_DEEP`, `REFERENCE_OUTCOME_TYPE`, `REFERENCE_MODE`, `REFERENCE_AS_BODY` | The rules for a reference to another policy; see [References](#references). |
-| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_PARAMS`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `CLASSIFY_TYPE`, `AGENT_MODE` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
+| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_PARAMS`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `CLASSIFY_TYPE`, `AGENT_MODE`, `AGENT_ORDER`, `AGENT_APPROVAL` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
@@ -405,7 +405,32 @@ Rules, each with its code:
 | `EVALUATOR_TIMEOUT` | `timeout` and `breaker.cooldown` are durations such as `200ms` or `2s`; `timeout` is at most 30s. |
 | `EVALUATOR_AS_BODY` | A leaf is a child of a rule set, not the whole body, so that the policy says what happens when the evaluator does not decide. |
 | `EVALUATOR_PARAMS` | The leaf's `params` are ones the evaluator can work with. What each kind of evaluator takes is in [evaluator-protocol.md](evaluator-protocol.md). |
-| `AGENT_MODE` | A policy with a leaf of type `agent` runs in mode `shadow` or `advisory` (FR-6.4). |
+| `AGENT_MODE`, `AGENT_ORDER`, `AGENT_APPROVAL` | The rules for a leaf of type `agent`; see [Agent leaves](#agent-leaves). |
+
+### Agent leaves
+
+A leaf of type `agent` is answered by something that judges and is not
+deterministic. Two rules keep it from being the only thing that decides
+(FR-6.4, ADR-033):
+
+- **Deterministic first.** An agent leaf is a child of a `first-match`
+  rule set, and only other agent leaves come after it (`AGENT_ORDER`). So
+  the agent is asked only when no rule, reference, engine or classifier
+  before it decided.
+- **Enforcing only after a review.** A policy with an agent leaf runs in
+  mode `shadow` or `advisory`. In mode `enforce` it is valid only with
+  `agentEnforcement: { requestedBy, approvedBy, review }`, the record that
+  a second person approved the publish of exactly that version
+  (`AGENT_MODE` without it). Studio adds the record when the review is
+  approved and takes no draft that brings its own; the next version needs
+  its own review. The record on a policy that has no agent leaf in mode
+  enforce, or with the same person in both places, is `AGENT_APPROVAL`.
+
+Where a policy is written and waits for its review, an enforcing agent
+without the record is a warning, `AGENT_NEEDS_REVIEW`; a runtime refuses
+it. Core checks that the record is there. That a second person made it is
+Studio's doing, and for a bundle built another way, the doing of whoever
+signs the bundle.
 
 ### Classifier leaves
 

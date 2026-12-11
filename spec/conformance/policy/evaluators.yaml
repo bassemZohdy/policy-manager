@@ -1,6 +1,6 @@
 # Policy-layer conformance vectors. Format: spec/conformance/README.md
 suite: evaluators
-description: Evaluator leaves (FR-1.11, FR-4.10). A leaf is answered by an evaluator outside the policy's rules. The vectors use scripted evaluators (scripted-engine,
+description: Evaluator leaves (FR-1.11, FR-4.10, FR-6.4). A leaf is answered by an evaluator outside the policy's rules. The vectors use scripted evaluators (scripted-engine,
   scripted-classifier, scripted-agent), which every target registers; what each answers is in the leaf's params. The trace names the evaluator that was asked.
 policies:
 - id: leaf-first
@@ -236,6 +236,53 @@ policies:
     outcome: ALLOW
   onIndeterminate: error
   mode: advisory
+- id: leaf-agent-enforced
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+        reason: Blocked
+    - id: judge
+      kind: evaluator
+      evaluator: scripted-agent
+      type: agent
+      timeout: 1s
+      params:
+        script:
+        - when:
+            tool: broken
+          error: no answer
+        - result:
+            status: FIRED
+            outcome: REVIEW
+            reason: The agent is not sure
+  default:
+    outcome: ALLOW
+  onIndeterminate:
+    outcome: DENY
+  mode: enforce
+  agentEnforcement:
+    requestedBy: dana
+    approvedBy: rae
+    review: 7
 cases:
 - name: an evaluator decides, and the trace names it
   covers:
@@ -596,5 +643,82 @@ cases:
           status: NOT_APPLICABLE
         - rule: judge
           status: FIRED
+          evaluator: scripted-agent
+          evaluatorType: agent
+- name: a rule decides and the agent is not asked
+  covers:
+  - fr-6.4/after-rules
+  policy: leaf-agent
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: leaf-agent
+        version: 1
+        mode: advisory
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: an agent enforces in a version that carries the record of its review
+  covers:
+  - fr-6.4/enforced
+  policy: leaf-agent-enforced
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: The agent is not sure
+      obligations: []
+      trace:
+        policy: leaf-agent-enforced
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: judge
+          status: FIRED
+          evaluator: scripted-agent
+          evaluatorType: agent
+- name: an enforcing agent that fails is indeterminate, and the failure setting answers
+  covers:
+  - fr-6.4/enforced
+  - fr-4.10/error
+  policy: leaf-agent-enforced
+  input:
+    tool: broken
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: leaf-agent-enforced
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: judge
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: judge
+          status: INDETERMINATE
           evaluator: scripted-agent
           evaluatorType: agent

@@ -2250,6 +2250,7 @@ components:
           type: array
           description: 'publish: who created, saved or restored the draft since the last version. None of them may approve.'
           items: { type: string }
+        agentEnforcement: { type: boolean, description: 'publish: approving lets an agent leaf enforce (FR-6.4). Such a publish is reviewed also where review is not required, and the version records who approved.' }
         decidedBy: { type: string }
         decidedAt: { type: string, format: date-time }
         reason: { type: string, description: 'What the decider wrote, or why the review became outdated.' }

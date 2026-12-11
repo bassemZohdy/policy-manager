@@ -362,4 +362,16 @@ evaluator protocol carries `text`/`labels` and `scores`. Vectors:
 `spec/conformance/policy/classifier.yaml`. The form edits labels and
 thresholds. Not done: a mapping onto a specific model server's API.
 
-Next in the backlog: FEAT-007.4 (agent leaf and reviewed promotion).
+FEAT-007.4 is done (ADR-033, D29, Proposed): Core refuses an agent leaf
+that is not last in a first-match rule set (`AGENT_ORDER`) and a policy
+with one in mode enforce without `agentEnforcement` (`AGENT_MODE`).
+Studio compiles with `core.Options.AgentReviewPending`, which makes that
+a warning; `publishTx` returns `errAgentReview` for such a draft unless
+it runs for an approval, `RequestPublish` then stores a review also where
+review is not required (needs `auth.mode oidc`, `Service.PeopleKnown`),
+and the approval stamps the record into the version. `draftOf` drops the
+record when a draft starts from a version. Nothing calls a real agent
+yet: an agent is an evaluator of type agent in the evaluators file,
+speaking the evaluator protocol.
+
+Next in the backlog: FEAT-007.5 (ext_authz and guardrail webhook adapters).

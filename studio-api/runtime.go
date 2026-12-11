@@ -146,6 +146,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		DecisionsEnabled: cfg.Bool("decisions.enabled"), DecisionRetention: cfg.Duration("decisions.retention"),
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
 	}
+	r.svc.PeopleKnown = cfg.String("auth.mode") == "oidc"
 	if r.svc.ReviewRequiredAnywhere() && cfg.String("auth.mode") != "oidc" {
 		return nil, errors.New("review is required (studio.review.required, or review: required of a namespace) and needs studio.auth.mode oidc: a review is the approval of a second person, and with a shared token or without authentication Studio cannot tell people apart")
 	}

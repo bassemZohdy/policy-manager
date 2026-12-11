@@ -519,7 +519,7 @@ function Reviews(props: { policy?: string; refresh?: number; changed?: () => voi
           <tr key={r.id}>
             <td>{r.id}</td>
             {!props.policy && <td><a href={`/policies/${r.policy}`} onClick={e => { e.preventDefault(); props.go?.(`/policies/${r.policy}`); }}>{r.policy}</a></td>}
-            <td>{asks(r)}{r.comment && <span class="sub">{r.comment}</span>}</td>
+            <td>{asks(r)}{r.agentEnforcement && <span class="sub"><span class="chip invalid">lets an agent enforce</span> Approving makes the answer of an agent binding for callers.</span>}{r.comment && <span class="sub">{r.comment}</span>}</td>
             <td>{r.requestedBy}<span class="sub">{when(r.requestedAt)}</span></td>
             <td>{state(r)}</td>
             <td>{r.status === 'pending' && <>

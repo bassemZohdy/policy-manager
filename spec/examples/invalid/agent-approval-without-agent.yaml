@@ -1,0 +1,25 @@
+# INVALID (semantic, AGENT_APPROVAL): agentEnforcement is the record of a review that let an agent leaf enforce; this policy has none.
+id: approval-without-agent
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+agentEnforcement:
+  requestedBy: dana
+  approvedBy: rae
+body:
+  kind: rule
+  id: block-shell
+  when: input.tool == "shell"
+  then:
+    outcome: DENY
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

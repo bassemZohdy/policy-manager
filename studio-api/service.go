@@ -94,6 +94,7 @@ type (
 		PublishedAt time.Time `json:"publishedAt"`
 		Bundle      string    `json:"bundle"`
 		Mode        string    `json:"mode"`
+		agentReview bool      // dry run: publishing lets an agent leaf enforce and needs a review
 	}
 	VersionView struct {
 		VersionSummary
@@ -112,6 +113,9 @@ type Service struct {
 	// ReviewRequired: every publish and promotion waits for the approval
 	// of a second person (FR-2.15). A namespace can require it for itself.
 	ReviewRequired bool
+	// PeopleKnown: Studio can tell people apart (auth.mode oidc), so the
+	// approval of a second person means something.
+	PeopleKnown    bool
 	MaxPolicyBytes int
 	MaxRules       int
 	// The decision store (ADR-026): whether records are taken and shown,
@@ -415,7 +419,7 @@ func (s *Service) GetDraft(ctx context.Context, id string) (*DraftView, *Error) 
 		if latest == nil {
 			return errf(CodeNotFound, "policy '%s' does not exist", id)
 		}
-		doc, err := dropTopLevel(latest.Document, "version")
+		doc, err := draftOf(latest.Document)
 		if err != nil {
 			return err
 		}
@@ -578,12 +582,38 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 	if e != nil {
 		return nil, e
 	}
-	if _, v := s.compileTx(tx, draftDoc); !v.Valid {
+	if _, has := draftDoc["agentEnforcement"]; has {
+		return nil, invalid(Validation{Issues: core.Issues{{Severity: "error", Code: "AGENT_APPROVAL", Path: "/agentEnforcement",
+			Message: "agentEnforcement is added by Studio when a review approves the publish; remove it from the draft"}}}, "the draft")
+	}
+	compiledDraft, v := s.compileTx(tx, draftDoc)
+	if !v.Valid {
 		return nil, invalid(v, "the draft")
 	}
 	raw, err := s.pinOutcomeType(tx, draft.Document)
 	if err != nil {
 		return nil, err
+	}
+	// An agent leaf enforces only after a second person approved exactly
+	// this publish (FR-6.4, ADR-033). The version carries the record.
+	agentReview := compiledDraft.NeedsAgentReview()
+	if agentReview {
+		approvedBy, _ := extra["approvedBy"].(string)
+		requestedBy, _ := extra["requestedBy"].(string)
+		switch {
+		case dryRun:
+			// What is checked is what an approval would publish.
+			requestedBy, approvedBy = actorOf(ctx), "(a reviewer)"
+		case approvedBy == "":
+			return nil, errAgentReview
+		}
+		record := map[string]any{"requestedBy": requestedBy, "approvedBy": approvedBy}
+		if review, ok := extra["review"].(int64); ok {
+			record["review"] = review
+		}
+		if raw, err = setTopLevel(raw, "agentEnforcement", record); err != nil {
+			return nil, err
+		}
 	}
 	if raw, err = setTopLevel(raw, "version", next); err != nil {
 		return nil, err
@@ -619,7 +649,7 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 		return nil, err
 	}
 	if dryRun {
-		return &VersionSummary{ID: id, Version: next, Mode: fmt.Sprint(doc["mode"])}, nil
+		return &VersionSummary{ID: id, Version: next, Mode: fmt.Sprint(doc["mode"]), agentReview: agentReview}, nil
 	}
 	stable, err := tx.CurrentBundle(env)
 	if err != nil {
@@ -655,11 +685,18 @@ func (s *Service) publishTx(ctx context.Context, tx Tx, id string, revision *int
 	for k, v := range extra {
 		details[k] = v
 	}
+	if agentReview {
+		details["agentEnforcement"] = true
+	}
 	if err := s.audit(ctx, tx, ActionPublish, id, details); err != nil {
 		return nil, err
 	}
 	return &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash, Mode: fmt.Sprint(doc["mode"])}, nil
 }
+
+// errAgentReview: the draft has an agent leaf and mode enforce, and the
+// publish was not approved by a review.
+var errAgentReview = errf(CodeConflict, "this draft has an agent leaf and mode enforce: it is published only when a second person approves it")
 
 func testsFailed(rep core.TestReport) *Error {
 	plural := "s"
@@ -865,7 +902,7 @@ func (s *Service) Rollback(ctx context.Context, id string, version int, revision
 		if v == nil {
 			return errf(CodeNotFound, "policy '%s' has no version %d", id, version)
 		}
-		raw, err = dropTopLevel(v.Document, "version")
+		raw, err = draftOf(v.Document)
 		return err
 	})
 	if err != nil {
@@ -976,6 +1013,17 @@ func setTopLevel(raw json.RawMessage, key string, value any) (json.RawMessage, e
 	keys = append(keys[:at], append([]string{key}, keys[at:]...)...)
 	values = append(values[:at], append([]json.RawMessage{vb}, values[at:]...)...)
 	return writeTopLevel(keys, values), nil
+}
+
+// draftOf is the document of a version as a draft starts from it: without
+// what a publish adds. The record that a review let an agent enforce
+// belongs to the version it was given for (FR-6.4).
+func draftOf(version json.RawMessage) (json.RawMessage, error) {
+	raw, err := dropTopLevel(version, "version")
+	if err != nil {
+		return nil, err
+	}
+	return dropTopLevel(raw, "agentEnforcement")
 }
 
 func dropTopLevel(raw json.RawMessage, key string) (json.RawMessage, error) {

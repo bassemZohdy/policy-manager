@@ -249,3 +249,60 @@ func TestLeafCompileChecks(t *testing.T) {
 		t.Fatalf("unbound leaf: %+v", out)
 	}
 }
+
+// FR-6.4: an agent leaf comes after everything deterministic, and enforces
+// only with the record of a review.
+func TestAgentLeafRules(t *testing.T) {
+	agent := &fake{typ: evaluator.TypeAgent}
+	agent.set(deny)
+	reg := evaluator.NewRegistry(agent)
+	doc := func(mode string, change func(doc map[string]any)) map[string]any {
+		d := leafPolicy(strings.Replace(engineLeaf, "type: engine", "type: agent", 1), mode)
+		if change != nil {
+			change(d)
+		}
+		return d
+	}
+	codes := func(issues core.Issues) string {
+		var out []string
+		for _, i := range issues {
+			out = append(out, i.Severity+":"+i.Code)
+		}
+		return strings.Join(out, ",")
+	}
+	rules := func(d map[string]any) []any { return d["body"].(map[string]any)["rules"].([]any) }
+	rule := map[string]any{"id": "r1", "when": "true", "then": map[string]any{"outcome": "ALLOW"}}
+	record := map[string]any{"requestedBy": "dana", "approvedBy": "rae"}
+
+	cases := []struct {
+		name    string
+		doc     map[string]any
+		pending bool
+		want    string // the issue codes; "" for none
+	}{
+		{"advisory", doc("advisory", nil), false, ""},
+		{"shadow", doc("shadow", nil), false, ""},
+		{"enforce without a record", doc("enforce", nil), false, "error:AGENT_MODE"},
+		{"enforce without a record, where it is written", doc("enforce", nil), true, "warning:AGENT_NEEDS_REVIEW"},
+		{"enforce with the record", doc("enforce", func(d map[string]any) { d["agentEnforcement"] = record }), false, ""},
+		{"approved by the requester", doc("enforce", func(d map[string]any) {
+			d["agentEnforcement"] = map[string]any{"requestedBy": "dana", "approvedBy": "dana"}
+		}), false, "error:AGENT_APPROVAL"},
+		{"a record on an advisory policy", doc("advisory", func(d map[string]any) { d["agentEnforcement"] = record }), false, "error:AGENT_APPROVAL"},
+		{"a rule after the agent", doc("advisory", func(d map[string]any) { d["body"].(map[string]any)["rules"] = append(rules(d), rule) }), false, "error:AGENT_ORDER"},
+		{"a rule before the agent", doc("advisory", func(d map[string]any) { d["body"].(map[string]any)["rules"] = append([]any{rule}, rules(d)...) }), false, ""},
+		{"not first-match", doc("advisory", func(d map[string]any) { d["body"].(map[string]any)["combinator"] = "deny-overrides" }), false, "error:AGENT_ORDER"},
+	}
+	for _, c := range cases {
+		p, issues := core.Compile(c.doc, cel, core.Options{Evaluators: reg, AgentReviewPending: c.pending})
+		if got := codes(issues); got != c.want {
+			t.Errorf("%s: issues %q, want %q", c.name, got, c.want)
+		}
+		if (p != nil) != !strings.Contains(c.want, "error:") {
+			t.Errorf("%s: compiled=%v", c.name, p != nil)
+		}
+		if p != nil && p.NeedsAgentReview() != c.pending {
+			t.Errorf("%s: NeedsAgentReview=%v", c.name, p.NeedsAgentReview())
+		}
+	}
+}

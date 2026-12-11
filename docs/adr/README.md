@@ -55,5 +55,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [030](030-evaluator-leaves.md) | Evaluator leaves: a named evaluator as a child of a rule set, with its timeout and circuit breaker in the policy | Proposed (implemented 2026-12-11) | D26 | FEAT-007.1 |
 | [031](031-evaluators-over-http.md) | Evaluators are reached over HTTP from an evaluators file: the evaluator protocol, OPA and DMN | Proposed (implemented 2026-12-11) | D27 | FEAT-007.2 |
 | [032](032-classifier-leaves.md) | A classifier leaf returns scores, and thresholds in the policy decide | Proposed (implemented 2026-12-11) | D28 | FEAT-007.3 |
+| [033](033-agent-leaves-and-reviewed-enforcement.md) | An agent leaf comes last, and enforces only in a version that records its review | Proposed (implemented 2026-12-11) | D29 | FEAT-007.4 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.

@@ -13,10 +13,10 @@
   - [x] **FEAT-007.3** · mid · Classifier leaf for content guardrails (FR-6.3)
     - Done when: a guardrail policy decides from the labels and scores a classifier returns for a text in the input, with the scores in the trace and a threshold that is part of the policy; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.2
-  - [/] **FEAT-007.4** · high · Agent leaf: shadow or advisory only, deterministic leaves first, enforce only through a reviewed promotion (FR-6.4)
+  - [x] **FEAT-007.4** · high · Agent leaf: shadow or advisory only, deterministic leaves first, enforce only through a reviewed promotion (FR-6.4)
     - Done when: an agent leaf is called only when no deterministic rule before it decided, a policy with one is refused in mode enforce unless a review approved exactly that, and the trace shows that an agent answered; `bash .todo/check.sh`
     - Links: Depends: FEAT-007.2
-  - [ ] **FEAT-007.5** · mid · Adapters: Envoy ext_authz and an agent-gateway guardrail webhook, each behind its own flag (FR-6.5, FR-8.14)
+  - [/] **FEAT-007.5** · mid · Adapters: Envoy ext_authz and an agent-gateway guardrail webhook, each behind its own flag (FR-6.5, FR-8.14)
     - Done when: with its flag on each adapter answers a request of its protocol from the mapped policy, with the flag off it is not served, and what each mapping loses is documented; `bash .todo/check.sh`
   - [ ] **FEAT-007.6** · mid · Embeddable in-process library mode (FR-4.11)
     - Done when: a Go program loads a bundle and decides through a documented package without a listener, passes the transport-neutral conformance vectors, and its API is covered by an example test; `bash .todo/check.sh`
