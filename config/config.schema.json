@@ -947,6 +947,172 @@
           }
         }
       ]
+    },
+    "mirror": {
+      "description": "The bundle mirror (FR-3.7, ADR-036): a relay that serves the bundle endpoint of an upstream Studio to the runtimes of a region. It evaluates nothing and signs nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "upstream": {
+          "description": "The bundle endpoint the mirror gets bundles from: a Studio, or another mirror.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "description": "Base URL of the upstream, for example https://studio.example.com:8081. The mirror calls /v1/bundles/latest, /v1/bundles/events and /v1/decisions under it. Required.",
+              "type": "string",
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "apiKey": {
+              "description": "API key sent to the upstream as a bearer token. Empty sends none.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "environmentKeys": {
+              "description": "Upstream keys per environment, as environment=key entries separated by commas or white space, for an upstream that has a key per environment. An environment without an entry uses apiKey.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "interval": {
+              "description": "Time between two polls of the upstream for each environment. The mirror also asks the upstream every time a runtime asks the mirror.",
+              "$ref": "#/$defs/duration",
+              "default": "10s"
+            },
+            "timeout": {
+              "description": "Timeout of one request to the upstream. When it passes, the mirror answers from what it has.",
+              "$ref": "#/$defs/duration",
+              "default": "5s"
+            },
+            "events": {
+              "description": "Listen to the notification stream of the upstream and pass its events on at once. When the upstream has no stream, the mirror notices a change at its next poll.",
+              "type": "boolean",
+              "default": true
+            },
+            "trustedKeys": {
+              "description": "Public keys whose bundle signatures the mirror accepts (ADR-018), in the form of verdict.sync.trustedKeys. When the list is not empty, the mirror keeps and serves only bundles with a valid signature. Empty: the mirror does not check, and the runtimes do. Either way a runtime checks for itself.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
+        "environments": {
+          "description": "The environments this mirror serves, separated by commas, for example prod or staging,prod. A request for another environment is refused. Empty: the mirror serves requests that name no environment, for an upstream that has only one.",
+          "type": "string",
+          "pattern": "^([a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*)?$",
+          "default": ""
+        },
+        "interfaces": {
+          "description": "The listener runtimes call.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "listen": {
+              "description": "Listen address.",
+              "$ref": "#/$defs/listen",
+              "default": "127.0.0.1:8083"
+            },
+            "tls": {
+              "$ref": "#/$defs/tls"
+            },
+            "apiKey": {
+              "description": "API key runtimes send as a bearer token (verdict.sync.apiKey). At least 16 characters. Empty: no key is asked for, which is refused on a non-loopback address unless acknowledged.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "environmentKeys": {
+              "description": "Keys per environment, as environment=key entries separated by commas or white space. An environment listed here accepts only its own keys; one that is not listed accepts apiKey. List an environment twice to rotate its key.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "allowUnauthenticatedNonLoopback": {
+              "description": "Acknowledge serving bundles without a key on a non-loopback address.",
+              "type": "boolean",
+              "default": false
+            },
+            "maxRequestBytes": {
+              "description": "Largest request body accepted: a batch of decision records to pass on.",
+              "type": "integer",
+              "minimum": 1024,
+              "default": 1048576
+            },
+            "events": {
+              "description": "The notification stream for runtimes, GET /v1/bundles/events (verdict.sync.push).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the notification stream.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "keepAlive": {
+                  "description": "Time between keep-alive comments on an idle stream.",
+                  "$ref": "#/$defs/duration",
+                  "default": "15s"
+                },
+                "maxStreams": {
+                  "description": "Most streams open at once. One more is refused, and that runtime keeps polling.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 1000
+                }
+              }
+            },
+            "decisions": {
+              "description": "Decision records from runtimes (verdict.decisionLog.ship).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "forward": {
+                  "description": "Pass POST /v1/decisions on to the upstream, so that a runtime needs to reach only the mirror. Nothing is kept: while the upstream cannot be reached the runtime gets an error and sends the records again later. When false the route does not exist.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
+          }
+        },
+        "cache": {
+          "description": "What the mirror keeps.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dir": {
+              "description": "Directory where the mirror writes the last bundle of each environment with its signature, so that it can serve after a restart while the upstream is unreachable. Empty: bundles are kept in memory only.",
+              "type": "string",
+              "default": ""
+            },
+            "maxBundles": {
+              "description": "Most bundles kept in memory for one environment. More than one are in use during a gradual rollout.",
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 64,
+              "default": 8
+            }
+          }
+        },
+        "limits": {
+          "description": "Safety limits.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxBundleBytes": {
+              "description": "Largest bundle the mirror takes from the upstream.",
+              "type": "integer",
+              "minimum": 1024,
+              "default": 67108864
+            }
+          }
+        },
+        "log": {
+          "$ref": "#/$defs/log"
+        }
+      }
     }
   },
   "$defs": {

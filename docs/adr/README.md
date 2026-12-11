@@ -58,5 +58,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [033](033-agent-leaves-and-reviewed-enforcement.md) | An agent leaf comes last, and enforces only in a version that records its review | Proposed (implemented 2026-12-11) | D29 | FEAT-007.4 |
 | [034](034-ext-authz-and-guardrail-adapters.md) | Envoy ext_authz and a guardrail webhook as adapters, and advice never blocks through an adapter | Proposed (implemented 2026-12-11) | D30 | FEAT-007.5 |
 | [035](035-in-process-library.md) | The in-process library is the decision service with Verdict's bundle checks | Proposed (implemented 2026-12-11) | D31 | FEAT-007.6 |
+| [036](036-bundle-mirror.md) | A bundle mirror passes requests through and serves what it kept when the upstream is away | Proposed (implemented 2026-12-11) | D32 | FEAT-008.1 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.

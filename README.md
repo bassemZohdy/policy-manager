@@ -300,7 +300,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-3.4 | Notification of new bundles over SSE (FR-8.13), with polling as fallback. | 2 |
 | FR-3.5 | Verdict can start from a local bundle file (Studio down at boot, air-gapped). | 2 |
 | FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle: a change first reaches a share of an environment's runtimes, the share is raised in one step, and a rollback gives every runtime the versions from before ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). | 3 |
-| FR-3.7 | Multi-region distribution through relays or mirrors. | 5 |
+| FR-3.7 | Multi-region distribution through relays or mirrors. The `mirror` component serves Studio's bundle endpoint to the runtimes of a region, passes rollouts, notifications, fleet reports and decision records through, and serves the bundles it kept while Studio cannot be reached ([docs/mirror.md](docs/mirror.md), ADR-036). | 5 |
 
 ### 5.4 Decision runtime (Verdict)
 
@@ -517,6 +517,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D29 | Agent leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an agent leaf comes after everything deterministic in a first-match rule set; a policy with one enforces only in a version that carries the record of a review by a second person, and each such version is reviewed again ([ADR-033](docs/adr/033-agent-leaves-and-reviewed-enforcement.md)). |
 | D30 | ext_authz and guardrail adapters | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict is an Envoy external authorization service on the gRPC listener and answers a guardrail webhook on the HTTP listener; through every adapter an advisory policy answers yes and its word is passed along as advice, which changes the AuthZEN adapter ([ADR-034](docs/adr/034-ext-authz-and-guardrail-adapters.md)). |
 | D31 | In-process library | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: package `embedded` is the decision service with Verdict's bundle checks and nothing in the background; bundle sync, the decision log and metrics belong to the host program ([ADR-035](docs/adr/035-in-process-library.md)). |
+| D32 | Bundle mirror | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a relay that asks Studio for every bundle request while it can, so that rollouts and the fleet view work through it, and answers from what it kept while it cannot; it holds no signing key ([ADR-036](docs/adr/036-bundle-mirror.md)). |
 
 Where each decision is recorded:
 
@@ -550,6 +551,7 @@ Where each decision is recorded:
 | D29 | ADR-033 |
 | D30 | ADR-034 |
 | D31 | ADR-035 |
+| D32 | ADR-036 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

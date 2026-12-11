@@ -85,6 +85,7 @@ func TestValidExamples(t *testing.T) {
 		{"examples/verdict-sidecar.json", Verdict, nil},
 		{"examples/verdict-offline.yaml", Verdict, nil},
 		{"examples/studio.yaml", Studio, []string{"PM_STUDIO_REGISTRY_DATABASE_URL=postgres://u:p@db:5432/pm", "PM_STUDIO_AUTH_TOKEN_FILE=" + keyFile, "PM_STUDIO_INTERFACES_BUNDLES_API_KEY_FILE=" + keyFile}},
+		{"examples/mirror.yaml", Mirror, []string{"PM_MIRROR_UPSTREAM_API_KEY_FILE=" + keyFile, "PM_MIRROR_INTERFACES_API_KEY_FILE=" + keyFile}},
 	}
 	for _, c := range cases {
 		cfg, err := Load(c.component, Source{File: c.file, Env: c.env})
@@ -135,6 +136,7 @@ func TestInvalidExamples(t *testing.T) {
 		"studio-open-bundle-endpoint":      {Studio, "the bundle endpoint is open"},
 		"open-socket":                      {Verdict, "a Unix socket that every local user can open"},
 		"studio-short-bundle-key":          {Studio, "studio.interfaces.bundles.apiKey needs at least 16 characters"},
+		"mirror-without-upstream":          {Mirror, "mirror.upstream.url is required"},
 	}
 	files, _ := filepath.Glob("examples/invalid/*.yaml")
 	if len(files) != len(want) {

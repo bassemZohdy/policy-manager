@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,12 @@ const schemaURL = "https://github.com/bassemZohdy/policy-manager/config/config.s
 const (
 	Verdict = "verdict"
 	Studio  = "studio"
+	Mirror  = "mirror"
 )
+
+var components = []string{Verdict, Studio, Mirror}
+
+func isComponent(key string) bool { return slices.Contains(components, key) }
 
 // Option describes one configuration option, derived from the schema.
 type Option struct {
@@ -108,7 +114,7 @@ func load() {
 		return
 	}
 	compiled = map[string]*jsonschema.Schema{}
-	for _, comp := range []string{Verdict, Studio} {
+	for _, comp := range components {
 		s, err := c.Compile(schemaURL + "#/properties/" + comp)
 		if err != nil {
 			schemaErr = err
@@ -267,17 +273,17 @@ func Load(component string, src Source) (*Config, error) {
 		}
 		top, ok := doc.(map[string]any)
 		if !ok && doc != nil {
-			return nil, fmt.Errorf("configuration: %s must be a mapping with the keys verdict and studio", file)
+			return nil, fmt.Errorf("configuration: %s must be a mapping with the keys verdict, studio and mirror", file)
 		}
 		for key := range top {
-			if key != Verdict && key != Studio {
-				fail("%s: unknown top-level key %q (expected verdict or studio)", file, key)
+			if !isComponent(key) {
+				fail("%s: unknown top-level key %q (expected verdict, studio or mirror)", file, key)
 			}
 		}
 		// The other component's section is not used here, but a file is
 		// checked as a whole: a misspelt key there is still reported.
 		for key, section := range top {
-			if key == component || (key != Verdict && key != Studio) {
+			if key == component || !isComponent(key) {
 				continue
 			}
 			flat := map[string]any{}
@@ -657,8 +663,17 @@ func (c *Config) Warnings() []string {
 		out = append(out, "interfaces.management.listen is not a loopback address: /healthz, /readyz and /metrics have no authentication in Phase 1; restrict access to this port at the network level")
 	}
 	issuers := []string{"interfaces.http.auth.jwt", "interfaces.grpc.auth.jwt"}
-	if c.component == Studio {
+	switch c.component {
+	case Studio:
 		issuers = []string{"auth.oidc"}
+	case Mirror:
+		issuers = nil
+		if u := c.String("upstream.url"); strings.HasPrefix(u, "http://") && !loopbackURL(u) {
+			out = append(out, "upstream.url is a plain HTTP address: the upstream key and the bundles travel unencrypted; use https")
+		}
+		if c.String("upstream.trustedKeys") == "" {
+			out = append(out, "upstream.trustedKeys is empty: the mirror serves what the upstream sends without checking a signature; runtimes that set verdict.sync.trustedKeys still check for themselves")
+		}
 	}
 	for _, p := range issuers {
 		for _, k := range []string{"issuer", "jwksUrl"} {
@@ -811,6 +826,24 @@ func (c *Config) crossChecks() []string {
 		}
 		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") && !c.Bool("interfaces.http.endpoints.batch") {
 			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide and .batch are false and verdict.interfaces.grpc is off")
+		}
+	case Mirror:
+		listen("interfaces.listen")
+		if c.String("upstream.url") == "" {
+			problems = append(problems, "mirror.upstream.url is required: the mirror has nothing to serve without an upstream")
+		}
+		if c.Duration("upstream.interval") < 100*time.Millisecond {
+			problems = append(problems, "mirror.upstream.interval must be at least 100ms")
+		}
+		if c.Duration("interfaces.events.keepAlive") < time.Second {
+			problems = append(problems, "mirror.interfaces.events.keepAlive must be at least 1s")
+		}
+		if k := c.String("interfaces.apiKey"); k != "" && len(k) < 16 {
+			problems = append(problems, fmt.Sprintf("mirror.interfaces.apiKey needs at least 16 characters (%s or %s_FILE)", EnvName("mirror.interfaces.apiKey"), EnvName("mirror.interfaces.apiKey")))
+		}
+		if c.String("interfaces.apiKey") == "" && c.String("interfaces.environmentKeys") == "" &&
+			!isLoopback(c.String("interfaces.listen")) && !c.Bool("interfaces.allowUnauthenticatedNonLoopback") {
+			problems = append(problems, "mirror.interfaces: bundles are served without a key on a non-loopback address; set mirror.interfaces.apiKey, or acknowledge with mirror.interfaces.allowUnauthenticatedNonLoopback: true")
 		}
 	case Studio:
 		listen("interfaces.listen")

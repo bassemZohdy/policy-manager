@@ -2,7 +2,7 @@
 
 <!-- Generated from config/config.schema.json by `go run ./config/cmd/configdoc`. Do not edit. -->
 
-Every operational setting of Verdict and Studio (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
+Every operational setting of Verdict, Studio and the bundle mirror (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
 decision: settings that can (defaults, failure modes, combinators, outcome types, the condition language) live in
 the policy and travel in the bundle.
 
@@ -11,8 +11,8 @@ the policy and travel in the bundle.
 From lowest to highest. A higher source replaces a lower one, option by option.
 
 1. Built-in defaults, listed below.
-2. A config file in YAML or JSON, named by `--config <path>` or `PM_CONFIG_FILE`. Its top-level keys are `verdict` and
-   `studio`; each component reads its own section.
+2. A config file in YAML or JSON, named by `--config <path>` or `PM_CONFIG_FILE`. Its top-level keys are `verdict`,
+   `studio` and `mirror`; each component reads its own section.
 3. Environment variables.
 4. Command-line flags, `--<option path>=<value>`, for example `--verdict.sync.interval=30s`.
 
@@ -30,8 +30,8 @@ A secret can also be read from a file: append `_FILE` to its variable and set it
 The effective configuration is validated at startup against `config/config.schema.json`. An unknown option, file key,
 `PM_*` variable or flag, a value of the wrong type, a missing required option, or an option of a
 later phase that is switched on stops the process with a message that names the option. Nothing is ignored
-silently: the whole config file is checked, including the section of the other component, and the prefix
-`PM_` is reserved, so a variable with that prefix that names no option of either component is an error. Two
+silently: the whole config file is checked, including the sections of the other components, and the prefix
+`PM_` is reserved, so a variable with that prefix that names no option of any component is an error. Two
 interfaces cannot share a listen address. The effective configuration is logged at startup with secrets masked.
 
 Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `host:port`.
@@ -161,6 +161,36 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `studio.registry.store` | `PM_STUDIO_REGISTRY_STORE` | `postgres`, `memory` | `postgres` | no | Adapter of the Registry repository. memory keeps nothing across restarts and is for tests and demos. |
 | `studio.review.required` | `PM_STUDIO_REVIEW_REQUIRED` | boolean | `false` | no | Every publish and every promotion waits for the approval of a second person with the review permission (FR-2.15, ADR-025): the request is stored, and approving it performs the change. The one who asked, and for a publish whoever wrote the draft, cannot approve. Needs auth.mode oidc, so that people can be told apart. A namespace can require review for itself in the namespaces file. |
 | `studio.signing.privateKey` | `PM_STUDIO_SIGNING_PRIVATE_KEY` | string | empty | yes | Ed25519 private key in PKCS#8 PEM. When set, the bundle endpoint signs every bundle it serves and sends the signature in the X-Bundle-Signature header. Normally given as a file through PM_STUDIO_SIGNING_PRIVATE_KEY_FILE. Empty serves unsigned bundles. The startup log shows the matching public key, which is what verdict.sync.trustedKeys takes. |
+
+## Mirror
+
+| Option | Environment variable | Type | Default | Secret | Description |
+|---|---|---|---|---|---|
+| `mirror.cache.dir` | `PM_MIRROR_CACHE_DIR` | string | empty | no | Directory where the mirror writes the last bundle of each environment with its signature, so that it can serve after a restart while the upstream is unreachable. Empty: bundles are kept in memory only. |
+| `mirror.cache.maxBundles` | `PM_MIRROR_CACHE_MAX_BUNDLES` | integer | `8` | no | Most bundles kept in memory for one environment. More than one are in use during a gradual rollout. |
+| `mirror.environments` | `PM_MIRROR_ENVIRONMENTS` | string | empty | no | The environments this mirror serves, separated by commas, for example prod or staging,prod. A request for another environment is refused. Empty: the mirror serves requests that name no environment, for an upstream that has only one. |
+| `mirror.interfaces.allowUnauthenticatedNonLoopback` | `PM_MIRROR_INTERFACES_ALLOW_UNAUTHENTICATED_NON_LOOPBACK` | boolean | `false` | no | Acknowledge serving bundles without a key on a non-loopback address. |
+| `mirror.interfaces.apiKey` | `PM_MIRROR_INTERFACES_API_KEY` | string | empty | yes | API key runtimes send as a bearer token (verdict.sync.apiKey). At least 16 characters. Empty: no key is asked for, which is refused on a non-loopback address unless acknowledged. |
+| `mirror.interfaces.decisions.forward` | `PM_MIRROR_INTERFACES_DECISIONS_FORWARD` | boolean | `true` | no | Pass POST /v1/decisions on to the upstream, so that a runtime needs to reach only the mirror. Nothing is kept: while the upstream cannot be reached the runtime gets an error and sends the records again later. When false the route does not exist. |
+| `mirror.interfaces.environmentKeys` | `PM_MIRROR_INTERFACES_ENVIRONMENT_KEYS` | string | empty | yes | Keys per environment, as environment=key entries separated by commas or white space. An environment listed here accepts only its own keys; one that is not listed accepts apiKey. List an environment twice to rotate its key. |
+| `mirror.interfaces.events.enabled` | `PM_MIRROR_INTERFACES_EVENTS_ENABLED` | boolean | `true` | no | Serve the notification stream. |
+| `mirror.interfaces.events.keepAlive` | `PM_MIRROR_INTERFACES_EVENTS_KEEP_ALIVE` | duration | `15s` | no | Time between keep-alive comments on an idle stream. |
+| `mirror.interfaces.events.maxStreams` | `PM_MIRROR_INTERFACES_EVENTS_MAX_STREAMS` | integer | `1000` | no | Most streams open at once. One more is refused, and that runtime keeps polling. |
+| `mirror.interfaces.listen` | `PM_MIRROR_INTERFACES_LISTEN` | string | `127.0.0.1:8083` | no | Listen address. |
+| `mirror.interfaces.maxRequestBytes` | `PM_MIRROR_INTERFACES_MAX_REQUEST_BYTES` | integer | `1048576` | no | Largest request body accepted: a batch of decision records to pass on. |
+| `mirror.interfaces.tls.certFile` | `PM_MIRROR_INTERFACES_TLS_CERT_FILE` | string | empty | no | PEM certificate chain. Required when TLS is enabled. |
+| `mirror.interfaces.tls.enabled` | `PM_MIRROR_INTERFACES_TLS_ENABLED` | boolean | `false` | no | Serve TLS on this listener. |
+| `mirror.interfaces.tls.keyFile` | `PM_MIRROR_INTERFACES_TLS_KEY_FILE` | string | empty | no | PEM private key. Required when TLS is enabled. |
+| `mirror.limits.maxBundleBytes` | `PM_MIRROR_LIMITS_MAX_BUNDLE_BYTES` | integer | `67108864` | no | Largest bundle the mirror takes from the upstream. |
+| `mirror.log.format` | `PM_MIRROR_LOG_FORMAT` | `json`, `text` | `json` | no | Log line format. |
+| `mirror.log.level` | `PM_MIRROR_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` | no | Lowest level that is logged. Changes in a running process: send it SIGHUP or change the config file, and the configuration is read again (FR-7.9). Every other option keeps the value the process started with until a restart, and a reload logs each one that differs. |
+| `mirror.upstream.apiKey` | `PM_MIRROR_UPSTREAM_API_KEY` | string | empty | yes | API key sent to the upstream as a bearer token. Empty sends none. |
+| `mirror.upstream.environmentKeys` | `PM_MIRROR_UPSTREAM_ENVIRONMENT_KEYS` | string | empty | yes | Upstream keys per environment, as environment=key entries separated by commas or white space, for an upstream that has a key per environment. An environment without an entry uses apiKey. |
+| `mirror.upstream.events` | `PM_MIRROR_UPSTREAM_EVENTS` | boolean | `true` | no | Listen to the notification stream of the upstream and pass its events on at once. When the upstream has no stream, the mirror notices a change at its next poll. |
+| `mirror.upstream.interval` | `PM_MIRROR_UPSTREAM_INTERVAL` | duration | `10s` | no | Time between two polls of the upstream for each environment. The mirror also asks the upstream every time a runtime asks the mirror. |
+| `mirror.upstream.timeout` | `PM_MIRROR_UPSTREAM_TIMEOUT` | duration | `5s` | no | Timeout of one request to the upstream. When it passes, the mirror answers from what it has. |
+| `mirror.upstream.trustedKeys` | `PM_MIRROR_UPSTREAM_TRUSTED_KEYS` | string | empty | no | Public keys whose bundle signatures the mirror accepts (ADR-018), in the form of verdict.sync.trustedKeys. When the list is not empty, the mirror keeps and serves only bundles with a valid signature. Empty: the mirror does not check, and the runtimes do. Either way a runtime checks for itself. |
+| `mirror.upstream.url` | `PM_MIRROR_UPSTREAM_URL` | string | empty | no | Base URL of the upstream, for example https://studio.example.com:8081. The mirror calls /v1/bundles/latest, /v1/bundles/events and /v1/decisions under it. Required. |
 
 ## Purpose profiles
 

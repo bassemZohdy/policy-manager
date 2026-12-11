@@ -402,3 +402,11 @@ the author role does not.
 
 FEAT-008 (Phase 5) is decomposed into FEAT-008.1 to FEAT-008.7 in
 `TODO.md`.
+
+FEAT-008.1 is done (ADR-036, D32, Proposed): `mirror/` is a third
+component with its own section in the config schema (`config.Mirror`,
+`PM_MIRROR_*`) and its own binary and Dockerfile. It passes every bundle
+request to its upstream and answers from memory (and `cache.dir`) when
+the upstream fails; `docs/mirror.md` is the guide. `e2e/images_test.go`
+checks that each Dockerfile copies every package its binary imports: the
+Verdict and Studio images had missed `evaluators/` since FEAT-007.2.

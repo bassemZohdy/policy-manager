@@ -1,0 +1,20 @@
+# A bundle mirror for one region (FR-3.7, ADR-036). Runtimes of the region
+# set verdict.sync.url to http://<this host>:8083/v1/bundles/latest and
+# verdict.sync.push.url to http://<this host>:8083/v1/bundles/events.
+#
+# Secrets come from the environment or from files:
+#   PM_MIRROR_UPSTREAM_API_KEY_FILE, PM_MIRROR_INTERFACES_API_KEY_FILE
+mirror:
+  upstream:
+    url: https://studio.example.com:8081
+    interval: 10s
+    timeout: 5s
+    # The public keys of Studio. The mirror then keeps only signed bundles.
+    trustedKeys: ed25519:Hk1h3ILcbxsE0h3RNMiCA4E5q8sPYOp2BTeqkyXLPeY=
+  environments: prod
+  interfaces:
+    listen: 0.0.0.0:8083
+  cache:
+    dir: /var/lib/policy-mirror
+  log:
+    level: info

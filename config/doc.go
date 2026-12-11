@@ -18,7 +18,7 @@ func Reference() (string, error) {
 
 <!-- Generated from config/config.schema.json by ` + "`go run ./config/cmd/configdoc`" + `. Do not edit. -->
 
-Every operational setting of Verdict and Studio (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
+Every operational setting of Verdict, Studio and the bundle mirror (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
 decision: settings that can (defaults, failure modes, combinators, outcome types, the condition language) live in
 the policy and travel in the bundle.
 
@@ -27,8 +27,8 @@ the policy and travel in the bundle.
 From lowest to highest. A higher source replaces a lower one, option by option.
 
 1. Built-in defaults, listed below.
-2. A config file in YAML or JSON, named by ` + "`--config <path>`" + ` or ` + "`PM_CONFIG_FILE`" + `. Its top-level keys are ` + "`verdict`" + ` and
-   ` + "`studio`" + `; each component reads its own section.
+2. A config file in YAML or JSON, named by ` + "`--config <path>`" + ` or ` + "`PM_CONFIG_FILE`" + `. Its top-level keys are ` + "`verdict`" + `,
+   ` + "`studio`" + ` and ` + "`mirror`" + `; each component reads its own section.
 3. Environment variables.
 4. Command-line flags, ` + "`--<option path>=<value>`" + `, for example ` + "`--verdict.sync.interval=30s`" + `.
 
@@ -46,13 +46,13 @@ A secret can also be read from a file: append ` + "`_FILE`" + ` to its variable 
 The effective configuration is validated at startup against ` + "`config/config.schema.json`" + `. An unknown option, file key,
 ` + "`PM_*`" + ` variable or flag, a value of the wrong type, a missing required option, or an option of a
 later phase that is switched on stops the process with a message that names the option. Nothing is ignored
-silently: the whole config file is checked, including the section of the other component, and the prefix
-` + "`PM_`" + ` is reserved, so a variable with that prefix that names no option of either component is an error. Two
+silently: the whole config file is checked, including the sections of the other components, and the prefix
+` + "`PM_`" + ` is reserved, so a variable with that prefix that names no option of any component is an error. Two
 interfaces cannot share a listen address. The effective configuration is logged at startup with secrets masked.
 
 Durations are a number and a unit: ` + "`ms`, `s`, `m` or `h`" + `. Listen addresses are ` + "`host:port`" + `.
 `)
-	for _, comp := range []struct{ name, title string }{{Verdict, "Verdict"}, {Studio, "Studio"}} {
+	for _, comp := range []struct{ name, title string }{{Verdict, "Verdict"}, {Studio, "Studio"}, {Mirror, "Mirror"}} {
 		fmt.Fprintf(&b, "\n## %s\n\n", comp.title)
 		b.WriteString("| Option | Environment variable | Type | Default | Secret | Description |\n|---|---|---|---|---|---|\n")
 		for _, o := range opts {

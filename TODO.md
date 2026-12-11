@@ -5,9 +5,9 @@
 - [ ] **FEAT-008** · P2 · mid · Phase 5 scale and ecosystem: distribution, SDKs, GitOps, Kubernetes
   - Done when: the five ecosystem deliverables in the plan doc exist, validated against the conformance vectors where applicable; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-008-phase-5-scale-and-ecosystem.md
-  - [/] **FEAT-008.1** · high · Bundle mirror for another region: a relay that serves the bundle endpoint from an upstream Studio (FR-3.7)
+  - [x] **FEAT-008.1** · high · Bundle mirror for another region: a relay that serves the bundle endpoint from an upstream Studio (FR-3.7)
     - Done when: a Verdict that syncs from a mirror gets the same signed bundle as one that syncs from Studio, learns of a change without waiting for its poll, keeps getting the last bundle while the upstream is unreachable, and the mirror cannot change what a runtime accepts; `bash .todo/check.sh`
-  - [ ] **FEAT-008.2** · high · SDK conformance harness, and the Go and Python SDKs (FR-6.6)
+  - [/] **FEAT-008.2** · high · SDK conformance harness, and the Go and Python SDKs (FR-6.6)
     - Done when: a harness runs the policy conformance vectors through an SDK against a running Verdict, the Go and Python SDKs pass it, and each has a documented decide call that never reads an error as an allow; `bash .todo/check.sh`
   - [ ] **FEAT-008.3** · mid · TypeScript and Java SDKs (FR-6.6)
     - Done when: both pass the SDK conformance harness and are documented like the first two; `bash .todo/check.sh`
