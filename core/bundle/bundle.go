@@ -256,8 +256,12 @@ func Load(raw []byte, engines engine.Resolver, opts LoadOptions) (*Loaded, error
 		}
 		files[hdr.Name] = data
 	}
-	// Drain the gzip stream so its checksum is verified.
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	// Drain the gzip stream so its checksum is verified. What follows the
+	// archive counts against the same limit: unpacking is never unbounded.
+	if _, err := io.Copy(io.Discard, limited); err != nil {
+		if errors.Is(err, errTooLarge) {
+			return nil, fmt.Errorf("bundle: larger than the limit of %d bytes", opts.MaxBytes)
+		}
 		return nil, fmt.Errorf("bundle: corrupt archive: %w", err)
 	}
 

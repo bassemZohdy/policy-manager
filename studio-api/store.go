@@ -78,8 +78,9 @@ type Store interface {
 	// themselves. It is not Registry content: it is overwritten with every
 	// report, forgotten when old, and written outside Update so that many
 	// polling runtimes never wait for, or delay, a publish.
-	// ReportRuntime keeps the latest status of an instance. A new instance
-	// is not added once MaxRuntimes are known.
+	// ReportRuntime keeps the latest status of an instance. Once
+	// MaxRuntimes are known, a new instance takes the place of the one
+	// that reported longest ago.
 	ReportRuntime(ctx context.Context, r RuntimeStatus) error
 	Runtimes(ctx context.Context) ([]RuntimeStatus, error) // sorted by id
 	ForgetRuntimes(ctx context.Context, before time.Time) error
@@ -100,7 +101,9 @@ type RuntimeStatus struct {
 }
 
 // MaxRuntimes bounds the fleet records, so that whoever holds the bundle
-// key cannot fill the store with invented instances.
+// key cannot fill the store with invented instances. A full fleet drops
+// its oldest record for a new instance: invented instances cannot keep the
+// real ones out, because a real one reports again at its next poll.
 const MaxRuntimes = 2000
 
 // Tx is the set of primitive operations on the Registry. Versions and
@@ -161,9 +164,16 @@ func (m *MemoryStore) ReportRuntime(_ context.Context, r RuntimeStatus) error {
 	if m.fleet == nil {
 		m.fleet = map[string]RuntimeStatus{}
 	}
-	if _, known := m.fleet[r.ID]; known || len(m.fleet) < MaxRuntimes {
-		m.fleet[r.ID] = r
+	if _, known := m.fleet[r.ID]; !known && len(m.fleet) >= MaxRuntimes {
+		oldest := ""
+		for id, x := range m.fleet {
+			if oldest == "" || x.LastSeen.Before(m.fleet[oldest].LastSeen) || (x.LastSeen.Equal(m.fleet[oldest].LastSeen) && id < oldest) {
+				oldest = id
+			}
+		}
+		delete(m.fleet, oldest)
 	}
+	m.fleet[r.ID] = r
 	return nil
 }
 

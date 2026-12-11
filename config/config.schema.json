@@ -691,6 +691,12 @@
                       "description": "Time between keep-alive comments on an idle notification stream. Keep it below the idle timeout of every proxy in between and below verdict.sync.push.idleTimeout.",
                       "$ref": "#/$defs/duration",
                       "default": "15s"
+                    },
+                    "maxStreams": {
+                      "description": "Largest number of notification streams open at once, over all environments. One more is refused with OVERLOADED (HTTP 503) and that Verdict keeps polling, so the limit delays updates and never loses one. Set it above the number of Verdict instances.",
+                      "type": "integer",
+                      "minimum": 1,
+                      "default": 1000
                     }
                   }
                 }

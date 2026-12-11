@@ -28,7 +28,8 @@
             "FORBIDDEN",
             "CONFLICT",
             "INVALID_POLICY",
-            "TESTS_FAILED"
+            "TESTS_FAILED",
+            "OVERLOADED"
           ]
         },
         "message": { "type": "string" },

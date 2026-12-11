@@ -28,6 +28,7 @@ const (
 	CodeTestsFailed  = "TESTS_FAILED"
 	CodeDisabled     = "ENDPOINT_DISABLED"
 	CodeMethod       = "METHOD_NOT_ALLOWED"
+	CodeOverloaded   = "OVERLOADED"
 	CodeInternal     = "INTERNAL"
 	maxPolicyIDChars = 63
 )
@@ -37,9 +38,21 @@ type Error struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
 	Details map[string]any `json:"details,omitempty"`
+	// cause is what went wrong inside Studio. It is logged and shown to
+	// the process that called the service, and never sent to a client:
+	// a database error names hosts, tables and statements.
+	cause error
 }
 
-func (e *Error) Error() string { return e.Code + ": " + e.Message }
+func (e *Error) Error() string {
+	if e.cause != nil {
+		return e.Code + ": " + e.Message + ": " + e.cause.Error()
+	}
+	return e.Code + ": " + e.Message
+}
+
+// Unwrap is the internal cause, when there is one.
+func (e *Error) Unwrap() error { return e.cause }
 
 func errf(code, format string, a ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
@@ -168,7 +181,7 @@ func internal(err error) *Error {
 	if errors.As(err, &e) {
 		return e
 	}
-	return &Error{Code: CodeInternal, Message: "internal error: " + err.Error()}
+	return &Error{Code: CodeInternal, Message: "internal error; the Studio log has the detail", cause: err}
 }
 
 // decodeDocument checks that raw is a JSON object within the size limit.

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testKey = "0123456789abcdef0123"
@@ -318,5 +319,18 @@ template:
 	os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte(strings.Replace(routing, "id: routing", "id: broken", 1)+"  extra: true\n"), 0o600)
 	if _, err := LoadProfiles(dir); err == nil || !strings.Contains(err.Error(), "broken.yaml") {
 		t.Fatalf("a profile whose template is not a valid policy must be refused, got %v", err)
+	}
+}
+
+// NFR-4: with the defaults, a Verdict that only polls asks for the bundle
+// often enough that a new one is active within 30 s, with the time one poll
+// may take included.
+func TestDefaultPollingMeetsThePropagationTarget(t *testing.T) {
+	cfg, err := Load(Verdict, Source{Env: []string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if worst := cfg.Duration("sync.interval") + cfg.Duration("sync.timeout"); worst <= 0 || worst > 30*time.Second {
+		t.Errorf("default sync.interval + sync.timeout = %s, NFR-4 allows 30s", worst)
 	}
 }

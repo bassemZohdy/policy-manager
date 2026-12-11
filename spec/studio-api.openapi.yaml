@@ -1110,6 +1110,15 @@ paths:
           content:
             application/json:
               schema: { $ref: 'error.schema.json' }
+        '503':
+          description: As many streams are open as `studio.distribution.push.sse.maxStreams` allows (`OVERLOADED`). The caller keeps polling and may try again after `Retry-After` seconds.
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds to wait before opening a stream again. }
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+              examples:
+                full: { value: { error: { code: OVERLOADED, message: '1000 notification streams are open, which is the limit (studio.distribution.push.sse.maxStreams); keep polling' } } }
   /v1/runtimes:
     get:
       tags: [operations]

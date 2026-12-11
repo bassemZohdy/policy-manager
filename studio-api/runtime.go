@@ -133,9 +133,10 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	}
 	if cfg.Bool("distribution.push.sse.enabled") {
 		r.push = NewNotifier(r.svc, cfg.Duration("distribution.push.sse.keepAlive"))
+		r.push.Max = int(cfg.Int("distribution.push.sse.maxStreams"))
 	}
 	r.handler = Handler(r.svc, HandlerOptions{
-		Signer: signer, Push: r.push,
+		Signer: signer, Push: r.push, Log: r.log, LocalOnly: token == "" && oidc == nil && localTCP(cfg.String("interfaces.listen")),
 		API: cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
 		Token: token, OIDC: oidc, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
 	})
@@ -223,4 +224,12 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 		}
 	}
 	return err
+}
+
+// localTCP reports a listen address that is a loopback TCP address.
+func localTCP(listen string) bool {
+	if _, socket := config.SocketPath(listen); socket {
+		return false
+	}
+	return loopbackHost(listen)
 }

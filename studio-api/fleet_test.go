@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/bassemZohdy/policy-manager/spec"
 )
 
 const bundleKey = "bundle-key-0123456789abcdef"
@@ -47,19 +49,27 @@ func TestFleetStoreContract(t *testing.T) {
 		if got, _ := s.Runtimes(ctx); len(got) != 1 || got[0].ID != "b" {
 			t.Errorf("after forgetting: %+v", got)
 		}
-		// The number of instances is bounded; known ones still report.
+		// The number of instances is bounded. A full fleet gives up its
+		// oldest record, so invented instances cannot keep a real one out.
 		for i := 0; i < MaxRuntimes+5; i++ {
-			if err := s.ReportRuntime(ctx, RuntimeStatus{ID: fmt.Sprintf("n%05d", i), Environment: "dev", LastSeen: t0.Add(3 * time.Minute)}); err != nil {
+			if err := s.ReportRuntime(ctx, RuntimeStatus{ID: fmt.Sprintf("n%05d", i), Environment: "dev", LastSeen: t0.Add(3*time.Minute + time.Duration(i)*time.Millisecond)}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if got, _ := s.Runtimes(ctx); len(got) != MaxRuntimes {
+		got, _ = s.Runtimes(ctx)
+		if len(got) != MaxRuntimes {
 			t.Errorf("%d instances are kept, the bound is %d", len(got), MaxRuntimes)
 		}
-		s.ReportRuntime(ctx, RuntimeStatus{ID: "b", Environment: "prod", Bundle: hashA, LastSeen: t0.Add(4 * time.Minute)})
-		got, _ = s.Runtimes(ctx)
-		if got[0].ID != "b" || got[0].Bundle != hashA {
-			t.Errorf("a known instance reports also when the fleet is full: %+v", got[0])
+		if got[0].ID != "n00005" {
+			t.Errorf("the oldest records go first: the first one kept is %s", got[0].ID)
+		}
+		s.ReportRuntime(ctx, RuntimeStatus{ID: "n00010", Environment: "prod", Bundle: hashA, LastSeen: t0.Add(4 * time.Minute)})
+		if got, _ = s.Runtimes(ctx); len(got) != MaxRuntimes || got[5].ID != "n00010" || got[5].Bundle != hashA {
+			t.Errorf("a known instance reports in place when the fleet is full: %d records, %+v", len(got), got[5])
+		}
+		s.ReportRuntime(ctx, RuntimeStatus{ID: "b", Environment: "prod", Bundle: hashA, LastSeen: t0.Add(5 * time.Minute)})
+		if got, _ = s.Runtimes(ctx); len(got) != MaxRuntimes || got[0].ID != "b" || got[1].ID != "n00006" {
+			t.Errorf("a new instance is taken in when the fleet is full: %d records, first %s then %s", len(got), got[0].ID, got[1].ID)
 		}
 		s.ForgetRuntimes(ctx, t0.Add(time.Hour))
 	})
@@ -361,6 +371,42 @@ func TestBundleNotificationStream(t *testing.T) {
 			t.Error("the stream is still open after shutdown")
 		}
 	})
+}
+
+// A limit on open streams: one more is refused, and a closed stream frees
+// its place. Without it, anyone who may open a stream could hold as many
+// connections and goroutines as they like.
+func TestNotificationStreamLimit(t *testing.T) {
+	rt, _ := startStudio(t, NewMemoryStore(), "PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED=true", "PM_STUDIO_DISTRIBUTION_PUSH_SSE_MAX_STREAMS=2")
+	first, _, _ := openStream(t, rt, "", "")
+	if _, s, _ := openStream(t, rt, "", ""); s != 200 {
+		t.Fatalf("the second stream: %d", s)
+	}
+	req, _ := http.NewRequest("GET", "http://"+rt.Addr()+"/v1/bundles/events", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	var m map[string]any
+	json.Unmarshal(body, &m)
+	if resp.StatusCode != 503 || code(m) != "OVERLOADED" || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("the third stream: %d %s", resp.StatusCode, body)
+	}
+	conforms(t, "stream refusal", spec.ErrorSchema, body)
+	first.resp.Body.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if s, status, _ := openStream(t, rt, "", ""); status == 200 {
+			_ = s
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("closing a stream must free its place")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func TestBundleNotificationIsOffByDefault(t *testing.T) {

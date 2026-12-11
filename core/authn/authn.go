@@ -118,6 +118,7 @@ type Verifier struct {
 	jwksURL   string
 	lastFetch time.Time
 	lastErr   error
+	inflight  chan struct{} // closed when the download in progress ends
 }
 
 // ErrKeysUnavailable wraps a failure to get the issuer's keys, as opposed
@@ -225,36 +226,60 @@ var errUnknownKey = errors.New("unknown key")
 // key finds the public key for a key id. An unknown id triggers one
 // download of the key set, at most every MinRefresh: that is how a key
 // rotation at the issuer is picked up.
+//
+// The download runs without the lock, so a slow issuer delays only the
+// tokens whose key is not known yet: anyone can send a token with an
+// invented key id, and that must not hold up the callers with a good one.
 func (v *Verifier) key(ctx context.Context, kid, alg string) (any, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if k := v.pick(kid, alg); k != nil {
-		return k, nil
-	}
-	if v.static {
-		return nil, errUnknownKey
-	}
-	now := v.cfg.Now()
-	if !v.lastFetch.IsZero() && now.Sub(v.lastFetch) < v.cfg.MinRefresh {
-		if v.keys == nil && v.lastErr != nil {
-			return nil, fmt.Errorf("%w: %v", ErrKeysUnavailable, v.lastErr)
+	for {
+		v.mu.Lock()
+		if k := v.pick(kid, alg); k != nil {
+			v.mu.Unlock()
+			return k, nil
 		}
-		return nil, errUnknownKey
-	}
-	v.lastFetch = now
-	keys, err := v.fetch(ctx)
-	v.lastErr = err
-	if err != nil {
-		if v.keys == nil {
-			return nil, fmt.Errorf("%w: %v", ErrKeysUnavailable, err)
+		if v.static {
+			v.mu.Unlock()
+			return nil, errUnknownKey
 		}
-		return nil, errUnknownKey // keep serving with the keys already known
+		if wait := v.inflight; wait != nil {
+			v.mu.Unlock()
+			select {
+			case <-wait:
+				continue // look again with what the download brought
+			case <-ctx.Done():
+				return nil, fmt.Errorf("%w: %v", ErrKeysUnavailable, ctx.Err())
+			}
+		}
+		now := v.cfg.Now()
+		if !v.lastFetch.IsZero() && now.Sub(v.lastFetch) < v.cfg.MinRefresh {
+			defer v.mu.Unlock()
+			if v.keys == nil && v.lastErr != nil {
+				return nil, fmt.Errorf("%w: %v", ErrKeysUnavailable, v.lastErr)
+			}
+			return nil, errUnknownKey
+		}
+		v.lastFetch = now
+		done := make(chan struct{})
+		v.inflight = done
+		v.mu.Unlock()
+
+		keys, err := v.fetch(ctx) // only one download runs at a time
+		v.mu.Lock()
+		v.inflight = nil
+		close(done)
+		v.lastErr = err
+		if err == nil {
+			v.keys = keys
+		}
+		known := v.keys != nil
+		v.mu.Unlock()
+		if err != nil {
+			if !known {
+				return nil, fmt.Errorf("%w: %v", ErrKeysUnavailable, err)
+			}
+			return nil, errUnknownKey // keep serving with the keys already known
+		}
 	}
-	v.keys = keys
-	if k := v.pick(kid, alg); k != nil {
-		return k, nil
-	}
-	return nil, errUnknownKey
 }
 
 // pick returns the key with this id. A token without a key id is matched

@@ -156,6 +156,7 @@ type Notifier struct {
 	svc       *Service
 	KeepAlive time.Duration // between keep-alive comments on an idle stream
 	Check     time.Duration // between two looks at the store
+	Max       int           // open streams allowed at once; 0 is no limit
 
 	mu     sync.Mutex
 	last   map[string]string
@@ -193,9 +194,20 @@ func (n *Notifier) Announce(environment, hash string) {
 	}
 }
 
-func (n *Notifier) subscribe(environment string) (<-chan string, func()) {
+// subscribe opens a stream. ok is false when Max streams are open already.
+func (n *Notifier) subscribe(environment string) (events <-chan string, cancel func(), ok bool) {
 	ch := make(chan string, 1)
 	n.mu.Lock()
+	if n.Max > 0 {
+		open := 0
+		for _, s := range n.subs {
+			open += len(s)
+		}
+		if open >= n.Max {
+			n.mu.Unlock()
+			return nil, nil, false
+		}
+	}
 	if n.subs[environment] == nil {
 		n.subs[environment] = map[chan string]struct{}{}
 	}
@@ -205,7 +217,7 @@ func (n *Notifier) subscribe(environment string) (<-chan string, func()) {
 		n.mu.Lock()
 		delete(n.subs[environment], ch)
 		n.mu.Unlock()
-	}
+	}, true
 }
 
 // Streams is the number of open notification streams.

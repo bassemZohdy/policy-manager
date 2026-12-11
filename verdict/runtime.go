@@ -255,7 +255,10 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		if tc != nil {
 			l = tls.NewListener(l, tc)
 		}
-		srv := &http.Server{Handler: r.decideHandler(auth), ReadHeaderTimeout: 5 * time.Second, ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelDebug)}
+		// A connection is never held open for nothing: a request has to
+		// arrive, be answered and be followed by another within bounds.
+		budget := r.cfg.Duration("interfaces.http.requestTimeout")
+		srv := &http.Server{Handler: r.decideHandler(auth), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 5*time.Second + budget, WriteTimeout: 10*time.Second + budget, IdleTimeout: idleTimeout, ErrorLog: slog.NewLogLogger(r.log.Handler(), slog.LevelDebug)}
 		r.httpSrvs = append(r.httpSrvs, srv)
 		start = append(start, pending{InterfaceHTTP, func() error { return srv.Serve(l) }})
 	}
@@ -282,7 +285,7 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
-		srv := &http.Server{Handler: r.managementHandler(), ReadHeaderTimeout: 5 * time.Second}
+		srv := &http.Server{Handler: r.managementHandler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: idleTimeout}
 		r.httpSrvs = append(r.httpSrvs, srv)
 		start = append(start, pending{InterfaceManagement, func() error { return srv.Serve(l) }})
 	}
@@ -418,3 +421,6 @@ func withTimeout[T any](ctx context.Context, d time.Duration, fn func() T) (T, b
 	var zero T
 	return zero, false
 }
+
+// idleTimeout closes a kept-alive HTTP connection that carries no request.
+const idleTimeout = 2 * time.Minute

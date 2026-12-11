@@ -8,7 +8,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
+	"mime"
+	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"strconv"
 	"strings"
@@ -52,6 +56,42 @@ type HandlerOptions struct {
 	Push             *Notifier    // nil: the notification stream is switched off
 	MaxRequestBytes  int64
 	UIFiles          fs.FS // the built UI; nil serves a notice instead
+	Log              *slog.Logger
+	// LocalOnly: the management API answers only requests addressed to a
+	// loopback name. Set when nobody is authenticated and Studio listens
+	// on loopback: a web page the user visits can otherwise point a name
+	// of its own at 127.0.0.1 and use the API from the browser.
+	LocalOnly bool
+}
+
+// crossSite reports a state-changing request that a browser sent on behalf
+// of another site. A browser always says where such a request comes from.
+func crossSite(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return false
+	}
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || !strings.EqualFold(u.Host, r.Host)
+}
+
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -104,6 +144,13 @@ func bearerOK(header, secret string) bool {
 // is accepted when optional.
 func decodeBody(w http.ResponseWriter, r *http.Request, max int64, optional bool, v any) *Error {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if err == nil && len(bytes.TrimSpace(body)) > 0 {
+		// A page of another site can send a body without asking the
+		// browser's permission only as a form or as plain text.
+		if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/json" {
+			return errf(CodeMalformed, "the request body must be sent with Content-Type: application/json")
+		}
+	}
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -148,7 +195,12 @@ func (d draftInput) check() *Error {
 // (spec/studio-api.openapi.yaml).
 func Handler(s *Service, o HandlerOptions) http.Handler {
 	mux := http.NewServeMux()
-	fail := func(w http.ResponseWriter, e *Error) { writeError(w, e) }
+	fail := func(w http.ResponseWriter, e *Error) {
+		if e.cause != nil && o.Log != nil {
+			o.Log.Error("internal error", "error", e.cause.Error())
+		}
+		writeError(w, e)
+	}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
@@ -221,7 +273,12 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		}
 		// Subscribe first, then read the current hash: a publish in
 		// between is delivered twice and never missed.
-		events, cancel := o.Push.subscribe(environment)
+		events, cancel, ok := o.Push.subscribe(environment)
+		if !ok {
+			w.Header().Set("Retry-After", "30")
+			fail(w, errf(CodeOverloaded, "%d notification streams are open, which is the limit (studio.distribution.push.sse.maxStreams); keep polling", o.Push.Max))
+			return
+		}
 		defer cancel()
 		current := ""
 		if err := s.Store.View(r.Context(), func(tx Tx) (err error) { current, err = tx.BundleHash(environment); return err }); err != nil {
@@ -297,6 +354,14 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if !o.API {
 				fail(w, errf(CodeDisabled, "the management API is disabled"))
+				return
+			}
+			if o.LocalOnly && !loopbackHost(r.Host) {
+				fail(w, errf(CodeForbidden, "without authentication, Studio answers only requests addressed to localhost; this one was addressed to '%s'. Set studio.auth.mode to reach Studio under another name", r.Host))
+				return
+			}
+			if crossSite(r) {
+				fail(w, errf(CodeForbidden, "the request comes from another site"))
 				return
 			}
 			if !public {

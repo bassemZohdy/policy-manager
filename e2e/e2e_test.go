@@ -39,6 +39,9 @@ func call(t *testing.T, method, url, bearer string, body any) (int, map[string]a
 		rd = bytes.NewReader(j)
 	}
 	req, _ := http.NewRequest(method, url, rd)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	if bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}

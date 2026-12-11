@@ -7,11 +7,13 @@ import (
 	"errors"
 	"google.golang.org/grpc/peer"
 	"strings"
+	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -89,6 +91,10 @@ func (r *Runtime) newGRPCServer(tc *tls.Config, auth *authenticator) *grpc.Serve
 	opts := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(int(r.cfg.Int(prefix + ".maxRequestBytes"))),
 		grpc.UnaryInterceptor(unary),
+		// An idle connection is closed, and one connection cannot open
+		// streams without bound; a client reconnects on its next call.
+		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionIdle: 15 * time.Minute}),
+		grpc.MaxConcurrentStreams(1000),
 	}
 	if tc != nil {
 		opts = append(opts, grpc.Creds(credentials.NewTLS(tc)))
