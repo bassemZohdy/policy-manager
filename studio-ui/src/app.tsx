@@ -497,6 +497,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
   const stored = draft.revision > 0;
   const issues = validation?.issues ?? [];
   const errors = issues.filter(i => i.severity === 'error').length;
+  const warnings = issues.filter(i => i.severity === 'warning');
   const act = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setError(''); setNotice('');
     try { await fn(); } catch (e) {
@@ -510,6 +511,8 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
     return d;
   };
   const publish = () => act('publish', async () => {
+    // What the analysis found is put in front of the publisher once more.
+    if (warnings.length > 0 && !confirm(`Publish with ${warnings.length === 1 ? 'this warning' : `these ${warnings.length} warnings`}?\n\n${warnings.slice(0, 5).map(w => `• ${w.message}`).join('\n')}${warnings.length > 5 ? `\n… and ${warnings.length - 5} more` : ''}`)) return;
     const d = dirty || !stored ? await save() : draft;
     const v = await api.publish(id, d.revision);
     await load(); setHistory(h => h + 1); props.changed();
@@ -549,7 +552,7 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
         {error && <p class="field-error" role="alert">{error}</p>}
       </div>
       <p class={errors ? 'validity bad' : 'validity good'} role="status">
-        {validation === null ? 'Checking…' : errors ? `${errors} ${errors === 1 ? 'error' : 'errors'} to fix before publishing` : (issues.length ? 'Valid, with warnings' : 'Valid')}
+        {validation === null ? 'Checking…' : errors ? `${errors} ${errors === 1 ? 'error' : 'errors'} to fix before publishing` : (warnings.length ? `Valid, with ${warnings.length} ${warnings.length === 1 ? 'warning' : 'warnings'} to review before publishing` : 'Valid')}
       </p>
       <div class="tabs" role="tablist" aria-label="Policy views">
         {TABS.map(t => (
@@ -559,6 +562,13 @@ function Editor(props: { id: string; go: (to: string) => void; changed: () => vo
       <div id="tabpanel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
         {tab === 'form' && (
           <>
+            {errors === 0 && warnings.length > 0 && (
+              <section class="card review">
+                <h3>To review before publishing</h3>
+                <p class="section-note">The policy is valid. These findings point at rules that may not do what was meant; each is also shown at the rule it is about.</p>
+                <IssueList issues={warnings} />
+              </section>
+            )}
             {issues.filter(i => !/^\/(inputSchema|outcomeType|body|default|onIndeterminate)(\/|$)/.test(i.path)).length > 0 && (
               <section class="card"><h3>To fix</h3><IssueList issues={issues.filter(i => !/^\/(inputSchema|outcomeType|body|default|onIndeterminate)(\/|$)/.test(i.path))} /></section>
             )}

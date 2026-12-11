@@ -165,3 +165,23 @@ table.fleet th[scope="row"] { font-weight: 400; }
 table.fleet td, table.fleet th { vertical-align: top; }
 .sub { display: block; color: var(--muted); font-size: .85em; overflow-wrap: anywhere; }
 .sub.field-error { color: var(--bad); }
+
+/* condition builder and decision table */
+.field .label { display: block; font-weight: 600; font-size: .9em; margin-bottom: .2rem; }
+.terms { list-style: none; margin: 0 0 .5rem; padding: 0; display: grid; gap: .4rem; }
+.term { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-bottom: .5rem; }
+.term select, .term input { width: auto; min-width: 8rem; flex: 1 1 8rem; max-width: 18rem; }
+.term-error { flex-basis: 100%; margin: 0; font-size: .87em; }
+.rule.has-warning { border-color: var(--warn); }
+.card.review { border-color: var(--warn); }
+table.decision-table { min-width: 100%; width: auto; }
+table.decision-table th, table.decision-table td { vertical-align: top; }
+table.decision-table input, table.decision-table select { min-width: 7rem; }
+table.decision-table thead th { min-width: 9rem; }
+table.decision-table th[scope="row"] { font-weight: 400; }
+table.decision-table tr.has-error > * { background: var(--bad-bg); }
+table.decision-table tr.has-warning > * { background: var(--warn-bg); }
+table.decision-table tr.row-issues td { border-bottom: 1px solid var(--border); }
+.cell { display: grid; gap: .3rem; }
+.row-actions { white-space: nowrap; }
+.row-actions button { padding-inline: .35rem; }

@@ -25,10 +25,10 @@
     - Links: Depends: FEAT-005.5
   - [x] **FEAT-005.9** · mid · Distribution and operations: SSE bundle notification with polling fallback, fleet view, Unix domain sockets (FR-3.4, FR-8.13, FR-2.12, FR-8.12)
     - Done when: a publish is active within 5 s with push and within the poll interval when push is cut, measured in a test; `bash .todo/check.sh`
-  - [/] **FEAT-005.10** · mid · Authoring quality in the UI: static analysis warnings, visual rule builder, table editor (FR-2.10, FR-2.9)
+  - [x] **FEAT-005.10** · mid · Authoring quality in the UI: static analysis warnings, visual rule builder, table editor (FR-2.10, FR-2.9)
     - Done when: an unreachable rule and an overlap are reported before publish, and a table can be edited without writing an expression; `bash .todo/check.sh`
     - Links: Depends: FEAT-005.3
-  - [ ] **FEAT-005.11** · mid · Security review of the control plane and bundle path; NFR-3, NFR-4, NFR-5 and NFR-7 verified in tests
+  - [/] **FEAT-005.11** · mid · Security review of the control plane and bundle path; NFR-3, NFR-4, NFR-5 and NFR-7 verified in tests
     - Done when: the review is written with every finding fixed or tracked, and each of the four requirements names the test that verifies it; `bash .todo/check.sh`
     - Links: Depends: FEAT-005.6, FEAT-005.7, FEAT-005.9
 - [ ] **FEAT-006** · P2 · mid · Phase 3 governance and lifecycle: rollout, review, decision data and namespaces

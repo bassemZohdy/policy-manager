@@ -52,6 +52,29 @@ these. Core reports each with a stable code. The files under
 `onChildIndeterminate: skip` is valid and produces the warning
 `SKIP_CHILD_INDETERMINATE` (ADR-011).
 
+### Analysis warnings
+
+A valid document can still hold rules that do not do what was meant. Studio
+reports these as warnings before publish (FR-2.10); they never block a
+publish and Verdict does not compute them.
+
+| Code | Finding | Path |
+|---|---|---|
+| `RULE_NEVER_MATCHES` | The conditions of a rule or row contradict each other, so no input matches it. | the `when` of the rule, or the row |
+| `UNREACHABLE_RULE` | Where order decides (combinator `first-match` or `priority`, hit policy `first` or `priority`), every input that matches the rule also matches one that is tried before it. | the later rule or row |
+| `OVERLAP` | With hit policy `unique`, two rows can match the same input and give the same outcome. Such a request is INDETERMINATE. | the later row |
+| `CONFLICT` | The same, with different outcomes. | the later row |
+| `GAP` | With `default: none`, some input matches no row of the table. | `/body/rows` |
+
+The analysis is sound but not complete: it reads conditions that are
+comparisons of an input field with a constant (`==`, `!=`, `<`, `<=`, `>`,
+`>=`, `in`) joined by `&&`, over fields whose type or `enum` the input
+schema declares, and says nothing about anything else. Every finding names
+an example input where one exists, and that example is checked by
+evaluating the rules on it, so a finding is never a guess. A policy with
+more than 20,000 combinations of field ranges is not analysed for gaps, and
+at most 50 findings are reported.
+
 The schema itself enforces that `fail-closed` needs a decision enum with
 `closed`, that `fail-open` needs one with `open`, and that `deny-overrides`
 needs one with `closed`.

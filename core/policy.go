@@ -113,6 +113,8 @@ type onIndeterminate struct {
 }
 
 type node struct {
+	path        string   // where the node is in the document, for example /body/rules/0
+	sources     []string // the condition texts: when, or the cells of a table row
 	id          string
 	set         bool
 	combinator  string
@@ -336,7 +338,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 	}
 	var build func(path string, raw map[string]any, depth int) *node
 	build = func(path string, raw map[string]any, depth int) *node {
-		n := &node{}
+		n := &node{path: path}
 		n.id, _ = raw["id"].(string)
 		if n.id != "" {
 			if prev, dup := ids[n.id]; dup {
@@ -363,7 +365,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			for i, r := range raw["rows"].([]any) {
 				rpath := fmt.Sprintf("%s/rows/%d", path, i)
 				rraw := r.(map[string]any)
-				row := &node{isRow: true}
+				row := &node{isRow: true, path: rpath}
 				row.id, _ = rraw["id"].(string)
 				if prev, dup := ids[row.id]; dup {
 					fail("DUPLICATE_RULE_ID", rpath+"/id", "rule id %s is already used at %s", row.id, prev)
@@ -390,6 +392,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				for _, col := range columns {
 					if src, ok := when[col].(string); ok {
 						row.cells = append(row.cells, compileAt(rpath+"/when/"+col, src, engine.Condition))
+						row.sources = append(row.sources, src)
 					}
 				}
 				leaf(row, rpath, rraw["then"].(map[string]any), n.hitPolicy != "collect")
@@ -435,6 +438,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		}
 		p.ruleCount++
 		n.when = compileAt(path+"/when", raw["when"].(string), engine.Condition)
+		n.sources = []string{raw["when"].(string)}
 		leaf(n, path, raw["then"].(map[string]any), true)
 		return n
 	}

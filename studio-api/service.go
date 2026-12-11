@@ -199,6 +199,11 @@ func (s *Service) compile(doc map[string]any) (*core.Policy, Validation) {
 	if issues == nil {
 		issues = core.Issues{}
 	}
+	if p != nil {
+		// Structural mistakes that are not errors (FR-2.10): reported
+		// with every validation, so the author sees them before publishing.
+		issues = append(issues, p.Analyze()...)
+	}
 	return p, Validation{Valid: !issues.HasErrors(), Issues: issues}
 }
 

@@ -47,6 +47,7 @@ try {
   page.on('pageerror', e => problems.push(`page error: ${e.message}`));
   page.on('console', m => { if (m.type() === 'error' && !m.text().includes('401') && !m.text().includes('422')) problems.push(`console: ${m.text()}`); });
   page.on('dialog', d => d.accept());
+  const rawDocument = async () => { await page.getByRole('tab', { name: 'Raw JSON' }).click(); return page.getByLabel('Document (JSON)').inputValue(); };
   const shot = async name => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true }); };
 
   // Sign in: a wrong token is refused, the right one opens Studio.
@@ -80,6 +81,9 @@ try {
   await page.getByLabel('tool is required').check();
 
   // Live validation: a broken condition is reported next to its rule.
+  // A new rule opens in the condition builder; the expression is one click away.
+  await page.getByLabel('With no conditions, this rule').waitFor();
+  await page.getByRole('button', { name: 'Write as an expression' }).click();
   const cond = page.getByLabel('When (condition)');
   await cond.fill('input.tool == ');
   await page.getByRole('status').filter({ hasText: /error/ }).waitFor();
@@ -87,6 +91,11 @@ try {
   assert.ok(await page.getByRole('button', { name: /publish/i }).isDisabled(), 'publishing is blocked while there are errors');
   await shot('2-live-validation');
   await cond.fill('input.tool == "send_email" && input.recipientDomain != "example.org"');
+  // The same condition, shown by the builder.
+  await page.getByRole('button', { name: 'Use the builder' }).click();
+  assert.equal(await page.getByLabel('Condition 1: field').inputValue(), 'tool');
+  assert.equal(await page.getByLabel('Condition 2: comparison').inputValue(), '!=');
+  assert.equal(await page.getByLabel('Condition 2: value').inputValue(), 'example.org');
   await page.getByLabel('Rule id').fill('block-external-email');
   await page.getByLabel('Reason', { exact: true }).fill('External email is not allowed');
   await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
@@ -165,6 +174,7 @@ try {
 
   // A change that breaks the saved case is not published.
   await page.getByRole('tab', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Write as an expression' }).click();
   await page.getByLabel('When (condition)').fill('false');
   await page.getByRole('button', { name: 'Save and publish' }).click();
   await page.getByText(/Not published, and nothing changed: 1 of 1 saved test case failed: external email is denied/).waitFor();
@@ -183,6 +193,74 @@ try {
   await page.getByText(/Published version 3\./).waitFor();
   const v3 = await (await fetch(`${base}/v1/policies/email-guardrail/versions/3`, { headers: { Authorization: `Bearer ${token}` } })).json();
   assert.equal(v3.document.body.rules[0].then.reason, 'External email is not allowed', 'version 3 has the content of version 1');
+
+  // Authoring without writing an expression (FR-2.9, FR-2.10): the builder
+  // makes the conditions, and analysis reports what is wrong before publish.
+  await page.getByRole('link', { name: /Policy Manager/ }).click();
+  await page.getByRole('button', { name: 'New policy' }).first().click();
+  await page.getByRole('radio', { name: /Guardrail/ }).check();
+  await page.getByLabel('Policy id').fill('tool-access');
+  await page.getByRole('button', { name: 'Create draft' }).click();
+  await page.getByRole('heading', { name: 'tool-access', level: 1 }).waitFor();
+  await page.getByRole('button', { name: 'Add field' }).click();
+  await page.getByLabel('Name of field 1').fill('tool');
+  await page.getByLabel('Name of field 1').blur();
+  await page.getByRole('button', { name: 'Add condition' }).click();
+  await page.getByLabel('Condition 1: value').fill('delete_all');
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  const second = page.locator('fieldset.rule').nth(1);
+  await second.getByRole('button', { name: 'Add condition' }).click();
+  await second.getByLabel('Condition 1: value').fill('delete_all');
+  // Under deny-overrides both rules are read, so nothing is wrong yet; when
+  // the first match decides, the second rule can never be reached.
+  await page.getByRole('status').filter({ hasText: /^Valid$/ }).waitFor();
+  await page.getByLabel('When several rules match').selectOption('first-match');
+  await page.getByRole('status').filter({ hasText: 'Valid, with 1 warning to review before publishing' }).waitFor();
+  await page.getByRole('heading', { name: 'To review before publishing' }).waitFor();
+  await page.locator('fieldset.rule.has-warning .issues li').filter({ hasText: /never/i }).first().waitFor();
+  await shot('8-unreachable-rule');
+  let check = await (await fetch(`${base}/v1/validate`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ document: JSON.parse(await rawDocument()) }) })).json();
+  assert.deepEqual(check.issues.map(i => i.code), ['UNREACHABLE_RULE']);
+  assert.equal(JSON.parse(await rawDocument()).body.rules[1].when, 'input.tool == "delete_all"');
+
+  // The same policy as a decision table, edited cell by cell.
+  await page.getByRole('tab', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Use a decision table instead' }).click();
+  await page.getByRole('heading', { name: 'Decision table' }).waitFor();
+  await page.getByLabel('Row 1, tool: comparison').selectOption('==');
+  await page.getByLabel('Row 1, tool: value').fill('search');
+  await page.getByLabel('Row 1: outcome').selectOption('ALLOW');
+  await page.getByRole('button', { name: 'Add row' }).click();
+  await page.getByLabel('Row 2, tool: comparison').selectOption('in');
+  await page.getByLabel('Row 2, tool: value').fill('search, send_email');
+  await page.getByLabel('Row 2: outcome').selectOption('ALLOW');
+  await page.getByRole('status').filter({ hasText: 'Valid, with 1 warning to review before publishing' }).waitFor();
+  await page.locator('tr.has-warning').waitFor();
+  await shot('9-table-overlap');
+  check = await (await fetch(`${base}/v1/validate`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ document: JSON.parse(await rawDocument()) }) })).json();
+  assert.deepEqual(check.issues.map(i => i.code), ['OVERLAP']);
+  // Publishing with a warning asks first.
+  await page.getByRole('tab', { name: 'Edit' }).click();
+  const asked = [];
+  const note = d => asked.push(d.message());
+  page.on('dialog', note);
+  await page.getByRole('button', { name: 'Save and publish' }).click();
+  await page.getByText(/Published version 1\./).waitFor();
+  page.off('dialog', note);
+  assert.match(asked.join('\n'), /^Publish with this warning\?/);
+  // Fixing the row clears the warning; nothing was typed as an expression.
+  await page.getByLabel('Row 2, tool: comparison').selectOption('==');
+  await page.getByLabel('Row 2, tool: value').fill('send_email');
+  await page.getByLabel('Row 2: outcome').selectOption('DENY');
+  await page.getByLabel('Row 2: reason').fill('Email is not allowed from this agent');
+  await page.getByRole('status').filter({ hasText: /^Valid$/ }).waitFor();
+  await page.getByRole('button', { name: 'Save and publish' }).click();
+  await page.getByText(/Published version 2\./).waitFor();
+  const table = await (await fetch(`${base}/v1/policies/tool-access/versions/2`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.equal(table.document.body.kind, 'table');
+  assert.deepEqual(table.document.body.rows.map(r => r.when), [{ tool: 'input.tool == "search"' }, { tool: 'input.tool == "send_email"' }]);
+  const decided = await (await fetch(`${base}/v1/test-run`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ document: table.document, input: { tool: 'send_email' } }) })).json();
+  assert.equal(decided.output.outcome, 'DENY');
 
   // The fleet view (FR-2.12): empty at first, then a real Verdict that
   // listens for notifications, and an instance that reports a problem.
@@ -210,9 +288,10 @@ try {
   // Back to the policies.
   await page.getByRole('link', { name: /Policy Manager/ }).click();
   await page.getByRole('link', { name: /email-guardrail/ }).waitFor();
+  await page.getByRole('link', { name: /tool-access/ }).waitFor();
 
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, and the fleet view showed the runtimes');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, and the fleet view showed the runtimes');
 } catch (e) {
   failed = true;
   console.error(e);

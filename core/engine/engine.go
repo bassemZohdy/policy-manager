@@ -120,3 +120,33 @@ func (s Single) EngineFor(language string) (Engine, bool) {
 
 // Languages implements Resolver.
 func (s Single) Languages() []string { return []string{s.Engine.Capabilities().Language} }
+
+// Comparison is one comparison of an input field with constants.
+type Comparison struct {
+	// Field is the input path, for example input.user.tier.
+	Field string
+	// Op is ==, !=, <, <=, >, >= or in.
+	Op string
+	// Values holds the constants: one, or the list for in. A constant is a
+	// string, a bool, an int64 or a float64.
+	Values []any
+}
+
+// Simple is a condition of the form c1 && c2 && ..., where every c is a
+// Comparison. A condition with no terms is always true; Never marks one
+// that is the constant false.
+type Simple struct {
+	Never bool
+	Terms []Comparison
+}
+
+// Describer is optional. An engine that implements it lets Core reason
+// about conditions without evaluating them: which rules can never fire,
+// which overlap, and what no rule covers (FR-2.10). It also lets an editor
+// show such a condition as fields and values instead of text (FR-2.9).
+type Describer interface {
+	// Describe returns the condition in Simple form. ok is false when the
+	// condition has any other form, or does not parse; nothing is then
+	// known about it.
+	Describe(source string) (simple Simple, ok bool)
+}

@@ -77,7 +77,16 @@ Snapshot: 2026-12-11.
   notification, under the 2 s poll interval with the stream cut. To know:
   the Compose quickstart does not switch notification on; there is no limit
   on open notification streams; the fleet view is as old as each runtime's
-  last request.
+  last request. FEAT-005.10, authoring quality: `(*core.Policy).Analyze`
+  reports rules that never match, unreachable rules, and overlaps, conflicts
+  and gaps of tables as warnings (codes in `spec/policy.md`), and Studio
+  adds them to every validation; the UI lists them before publish and asks
+  before publishing with one. A rule's condition is built from controls when
+  it is comparisons joined by `&&`, and a decision table is edited cell by
+  cell (`studio-ui/src/builder.tsx`). To know: the analysis only reads such
+  comparisons over fields with a declared type, so silence is not proof; a
+  condition with `||` stays an expression in the UI; nested rule sets are
+  edited in the raw view.
 
 ## Not verified
 
@@ -167,8 +176,7 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.10 (authoring quality in the UI: static analysis warnings before
-publish, a visual rule builder, a table editor) is the next task. Then
-FEAT-005.11, the security review; candidates noted so far for it: no limit
+FEAT-005.11, the security review, is the next and last task of Phase 2;
+candidates noted so far for it: no limit
 on open notification streams, one bundle key for all environments, and
 fleet reports that any holder of the bundle key can write.

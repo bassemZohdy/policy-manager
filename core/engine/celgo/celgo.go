@@ -289,3 +289,146 @@ func typeName(v ref.Val) string {
 	}
 	return reflect.TypeOf(v).String()
 }
+
+// Describe implements engine.Describer for the conditions that are a
+// conjunction of comparisons between an input field and constants:
+//
+//	input.tier == "gold" && input.amount >= 1000.0 && input.region in ["eu", "uk"]
+//
+// A bare boolean field (input.active) and its negation count as a
+// comparison with true and false.
+func (e *Engine) Describe(source string) (engine.Simple, bool) {
+	ast, issues := e.env.Parse(source)
+	if issues != nil && issues.Err() != nil {
+		return engine.Simple{}, false
+	}
+	var out engine.Simple
+	if !describe(ast.NativeRep().Expr(), &out) {
+		return engine.Simple{}, false
+	}
+	if out.Never {
+		out.Terms = nil
+	}
+	return out, true
+}
+
+var comparisonOps = map[string]string{"_==_": "==", "_!=_": "!=", "_<_": "<", "_<=_": "<=", "_>_": ">", "_>=_": ">="}
+var flipped = map[string]string{"==": "==", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
+
+func describe(e celast.Expr, out *engine.Simple) bool {
+	if v, ok := constant(e); ok {
+		b, isBool := v.(bool)
+		if !isBool {
+			return false
+		}
+		out.Never = out.Never || !b
+		return true
+	}
+	if f, ok := inputField(e); ok {
+		out.Terms = append(out.Terms, engine.Comparison{Field: f, Op: "==", Values: []any{true}})
+		return true
+	}
+	if e.Kind() != celast.CallKind {
+		return false
+	}
+	call := e.AsCall()
+	args := call.Args()
+	switch fn := call.FunctionName(); {
+	case fn == "_&&_":
+		for _, a := range args {
+			if !describe(a, out) {
+				return false
+			}
+		}
+		return true
+	case fn == "!_" && len(args) == 1:
+		f, ok := inputField(args[0])
+		if ok {
+			out.Terms = append(out.Terms, engine.Comparison{Field: f, Op: "==", Values: []any{false}})
+		}
+		return ok
+	case fn == "@in" && len(args) == 2:
+		f, ok := inputField(args[0])
+		if !ok || args[1].Kind() != celast.ListKind {
+			return false
+		}
+		values := []any{}
+		for _, el := range args[1].AsList().Elements() {
+			v, ok := constant(el)
+			if !ok {
+				return false
+			}
+			values = append(values, v)
+		}
+		out.Terms = append(out.Terms, engine.Comparison{Field: f, Op: "in", Values: values})
+		return true
+	case comparisonOps[fn] != "" && len(args) == 2:
+		op := comparisonOps[fn]
+		if f, ok := inputField(args[0]); ok {
+			if v, ok := constant(args[1]); ok {
+				out.Terms = append(out.Terms, engine.Comparison{Field: f, Op: op, Values: []any{v}})
+				return true
+			}
+		}
+		if f, ok := inputField(args[1]); ok {
+			if v, ok := constant(args[0]); ok {
+				out.Terms = append(out.Terms, engine.Comparison{Field: f, Op: flipped[op], Values: []any{v}})
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// inputField recognizes a select chain rooted at input, with at least one
+// field: input.user.tier.
+func inputField(e celast.Expr) (string, bool) {
+	if e.Kind() != celast.SelectKind || e.AsSelect().IsTestOnly() {
+		return "", false
+	}
+	op := e.AsSelect().Operand()
+	if op.Kind() == celast.IdentKind && op.AsIdent() == "input" {
+		return "input." + e.AsSelect().FieldName(), true
+	}
+	if p, ok := inputField(op); ok {
+		return p + "." + e.AsSelect().FieldName(), true
+	}
+	return "", false
+}
+
+// constant recognizes a string, boolean or numeric literal, with an
+// optional minus sign.
+func constant(e celast.Expr) (any, bool) {
+	if e.Kind() == celast.CallKind && e.AsCall().FunctionName() == "-_" && len(e.AsCall().Args()) == 1 {
+		switch v, _ := constant(e.AsCall().Args()[0]); n := v.(type) {
+		case int64:
+			return -n, true
+		case float64:
+			return -n, true
+		}
+		return nil, false
+	}
+	if e.Kind() != celast.LiteralKind {
+		return nil, false
+	}
+	switch v := e.AsLiteral().(type) {
+	case types.String:
+		return string(v), true
+	case types.Bool:
+		return bool(v), true
+	case types.Int:
+		return int64(v), true
+	case types.Uint:
+		if uint64(v) > math.MaxInt64 {
+			return nil, false
+		}
+		return int64(v), true
+	case types.Double:
+		f := float64(v)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return nil, false
+		}
+		return f, true
+	}
+	return nil, false
+}

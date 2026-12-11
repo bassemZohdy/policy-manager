@@ -88,6 +88,17 @@ source) would arrive as a new interface version, not as a hidden global.
 The input paths an expression reads, for example `input.user.role`, when
 the engine reports `fieldDependencies`.
 
+### `describe(compiled)` (optional)
+
+An engine may report the structure of a condition so that Core can analyse
+policies (the analysis warnings of `policy.md`). The answer is either
+"not simple" or a list of comparisons that are all required: an input path,
+an operator among `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, and constant
+values; or the fact that the condition is the constant `false`. An engine
+must answer "not simple" whenever the condition is anything else. An engine
+without this operation gets no analysis, which is never an error. The
+conformance gate does not cover it; Core checks every finding by evaluating.
+
 ## Value model
 
 Values cross the interface as plain data only: null, boolean, 64-bit

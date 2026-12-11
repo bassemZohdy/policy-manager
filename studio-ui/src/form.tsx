@@ -3,6 +3,7 @@
 import { useState } from 'preact/hooks';
 import type { Doc, Issue } from './api';
 import { Field, IssueList, JsonField, OutcomeField, SelectField, TextField, issuesUnder } from './fields';
+import { ConditionBuilder, TableEditor, firstOutcome, newTable } from './builder';
 
 type Update = (change: (doc: Doc) => void) => void;
 
@@ -152,14 +153,14 @@ function OutcomeType({ doc, update, issues }: { doc: Doc; update: Update; issues
   );
 }
 
-function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc | undefined; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
+function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc | undefined; inputSchema: unknown; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
   const { rule, index, count } = props;
   const then: Doc = isObject(rule.then) ? rule.then : {};
   const computed = 'outcomeExpr' in then;
   const editThen = (fn: (t: Doc) => void) => props.change(r => { if (!isObject(r.then)) r.then = {}; fn(r.then); });
   const title = `Rule ${index + 1}${rule.id ? `: ${rule.id}` : ''}`;
   return (
-    <fieldset class={props.issues.some(i => i.severity === 'error') ? 'rule has-error' : 'rule'}>
+    <fieldset class={props.issues.some(i => i.severity === 'error') ? 'rule has-error' : props.issues.length ? 'rule has-warning' : 'rule'}>
       <legend>{title}</legend>
       <div class="grid">
         <TextField label="Rule id" code value={rule.id ?? ''} hint="Shown in the trace of every decision." onChange={v => props.change(r => { r.id = v; })} />
@@ -171,8 +172,7 @@ function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc
             hint="A whole number. Higher is tried first; rules with the same priority keep their order."
             onChange={v => props.change(r => { const n = Number(v); if (v.trim() !== '' && Number.isInteger(n)) r.priority = n; else delete r.priority; })} />
         )}
-        <TextField label="When (condition)" wide code multiline value={rule.when ?? ''} placeholder='input.tool == "send_email"'
-          hint="A CEL expression over input that is true when the rule applies." onChange={v => props.change(r => { r.when = v; })} />
+        <ConditionBuilder label="When (condition)" value={rule.when ?? ''} schema={props.inputSchema} onChange={v => props.change(r => { r.when = v; })} />
         {computed
           ? <TextField label="Outcome expression" wide code multiline value={then.outcomeExpr ?? ''} placeholder="input.amount * 0.001" onChange={v => editThen(t => { t.outcomeExpr = v; })} />
           : <OutcomeField label="Outcome" outcomeType={props.outcomeType} value={then.outcome} onChange={v => editThen(t => { t.outcome = v; })} />}
@@ -195,8 +195,17 @@ function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc
 function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issue[] }) {
   const body: Doc = isObject(doc.body) ? doc.body : {};
   if (body.kind === 'table') {
-    return <Section title="Decision table" issues={issues}><p class="empty">This policy is a decision table with hit policy <code>{String(body.hitPolicy ?? '')}</code> and {Array.isArray(body.rows) ? body.rows.length : 0} rows. Edit it in the raw view.</p></Section>;
+    const toRules = () => {
+      if (!confirm('Replace the decision table with a list of rules? The rows are removed from the draft.')) return;
+      update(d => { d.body = { kind: 'ruleSet', combinator: 'first-match', rules: [{ id: 'rule-1', when: 'false', then: { outcome: firstOutcome(d) } }] }; });
+    };
+    return <TableEditor doc={doc} update={update} issues={issues} toRules={toRules} />;
   }
+  const table = newTable(doc);
+  const toTable = () => {
+    if (!table || !confirm('Replace the rules with a decision table? The rules are removed from the draft.')) return;
+    update(d => { d.body = table; });
+  };
   const single = body.kind !== 'ruleSet';
   const rules: Doc[] = single ? (Object.keys(body).length ? [body] : []) : (Array.isArray(body.rules) ? body.rules : []);
   if (!single && rules.some(r => r?.kind === 'ruleSet')) {
@@ -258,12 +267,15 @@ function Rules({ doc, update, issues }: { doc: Doc; update: Update; issues: Issu
       )}
       {rules.length === 0 && <p class="empty">No rules yet.</p>}
       {rules.map((r, i) => (
-        <Rule key={i} rule={isObject(r) ? r : {}} index={i} count={rules.length} outcomeType={doc.outcomeType} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
+        <Rule key={i} rule={isObject(r) ? r : {}} index={i} count={rules.length} outcomeType={doc.outcomeType} inputSchema={doc.inputSchema} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
           change={fn => changeRule(i, fn)}
           move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
           remove={() => update(d => { d.body.rules.splice(i, 1); })} />
       ))}
-      <div class="row"><button type="button" onClick={add}>Add rule</button></div>
+      <div class="row">
+        <button type="button" onClick={add}>Add rule</button>
+        <button type="button" class="quiet" disabled={!table} title={table ? '' : 'Add an input field first: the columns of a table are input fields'} onClick={toTable}>Use a decision table instead</button>
+      </div>
     </Section>
   );
 }

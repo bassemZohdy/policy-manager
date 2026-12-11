@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry, bundle notification over SSE, the fleet view, Unix socket listeners and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry, bundle notification over SSE, the fleet view, Unix socket listeners, static analysis warnings, the visual condition builder and decision table editor, and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -280,8 +280,8 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-2.6 | Minimal local authentication, clearly marked as non-production. | 1 |
 | FR-2.7 | Saved test cases with expected outputs, all run before publish. A draft that fails one is not published. | 2 |
 | FR-2.8 | Version diff and rollback. A rollback is a new version with the content of an earlier one, published through the same checks. | 2 |
-| FR-2.9 | Visual rule builder and decision table editor. | 2 |
-| FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts. | 2 |
+| FR-2.9 | Visual rule builder and decision table editor. Conditions that compare a field with a value are built from controls; anything else stays an expression. | 2 |
+| FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts (codes and limits in [spec/policy.md](spec/policy.md)). | 2 |
 | FR-2.11 | Environments (for example dev, staging, prod) and promotion between them ([ADR-020](docs/adr/020-environments-and-promotion.md)). | 2 |
 | FR-2.12 | Fleet view: runtime instances, active bundle, last sync, health ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). | 2 |
 | FR-2.13 | Audit log of every change: who, what, when. Entries are written with the change and cannot be edited or removed. | 2 |
