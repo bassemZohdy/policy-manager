@@ -340,7 +340,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-6.5 | Adapters: Envoy ext_authz and an agent-gateway guardrail webhook. Each is a mapping on the decision service behind its own flag; an advisory policy never blocks through an adapter ([spec/ext-authz.md](spec/ext-authz.md), [spec/guardrail-webhook.md](spec/guardrail-webhook.md), ADR-034). | 4 |
 | FR-6.6 | SDKs for common languages. Thin clients of the HTTP decision interface for Go, Python, TypeScript and Java, with one rule (only a decision is a decision) and one harness that runs the conformance vectors through each ([sdk/README.md](sdk/README.md), ADR-037). | 5 |
 | FR-6.7 | GitOps: policies as code synchronised from Git. `pm sync DIRECTORY` validates and tests every policy file of a checkout, shows what differs from Studio, and publishes what differs through Studio's API, with the commit as the note; run again, it changes nothing ([docs/gitops.md](docs/gitops.md), ADR-038). | 5 |
-| FR-6.8 | Kubernetes CRD and operator. | 5 |
+| FR-6.8 | Kubernetes CRD and operator. A `Policy` custom resource and an operator that asks Studio to publish what each object says, through Studio's API and gates, and writes the result to the object's status ([docs/kubernetes.md](docs/kubernetes.md), ADR-039). | 5 |
 | FR-6.9 | Condition engines implement a documented engine interface: compile once, evaluate thread-safely and without side effects, return errors as values, report capabilities. | 1 |
 | FR-6.10 | Conformance gate: an implementation is registered for a language version only if it passes that language's conformance vectors (policy vectors and language vectors). | 1 |
 | FR-6.11 | A policy declares its condition language and version. Verdict refuses a bundle that needs an unsupported language, keeps the bundle it has, and reports the reason. | 1 |
@@ -520,6 +520,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D32 | Bundle mirror | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a relay that asks Studio for every bundle request while it can, so that rollouts and the fleet view work through it, and answers from what it kept while it cannot; it holds no signing key ([ADR-036](docs/adr/036-bundle-mirror.md)). |
 | D33 | Client SDKs | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: hand-written thin HTTP clients without dependencies, in which a failure is always an error and never a decision, all tested by one harness against a running Verdict ([ADR-037](docs/adr/037-client-sdks.md)). |
 | D34 | GitOps | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Git is brought into Studio by a command that the pipeline runs and that uses the same API and gates as a person; Studio does not read Git, and nothing is retired because a file is gone ([ADR-038](docs/adr/038-gitops-sync.md)). |
+| D35 | Kubernetes operator | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a `Policy` custom resource whose operator is a client of Studio's API and of nothing else; it holds no state and is not in the decision path, and it calls the Kubernetes API directly instead of through client-go ([ADR-039](docs/adr/039-kubernetes-operator.md)). |
 
 Where each decision is recorded:
 
@@ -556,6 +557,7 @@ Where each decision is recorded:
 | D32 | ADR-036 |
 | D33 | ADR-037 |
 | D34 | ADR-038 |
+| D35 | ADR-039 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

@@ -61,5 +61,6 @@ Accepting a record means changing its status and date in the same commit that ca
 | [036](036-bundle-mirror.md) | A bundle mirror passes requests through and serves what it kept when the upstream is away | Proposed (implemented 2026-12-11) | D32 | FEAT-008.1 |
 | [037](037-client-sdks.md) | Client SDKs are thin HTTP clients, held to one rule by a shared harness | Proposed (implemented 2026-12-11) | D33 | FEAT-008.2 |
 | [038](038-gitops-sync.md) | Git is synchronised into Studio by a command the pipeline runs | Proposed (implemented 2026-12-11) | D34 | FEAT-008.4 |
+| [039](039-kubernetes-operator.md) | A Kubernetes operator that is a client of Studio | Proposed (implemented 2026-12-11) | D35 | FEAT-008.5 |
 
 D8 (authoring layer per purpose) and D9 (outcome-type registry) have no record yet. They matter later and are revisited when their phase starts.

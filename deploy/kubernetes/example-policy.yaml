@@ -1,0 +1,33 @@
+# A policy as a cluster object.  kubectl apply -f deploy/kubernetes/example-policy.yaml
+# Then:  kubectl -n policies get policies
+apiVersion: policymanager.bassemzohdy.github.io/v1alpha1
+kind: Policy
+metadata:
+  name: maintenance-window
+  namespace: policies
+spec:
+  document:
+    id: maintenance-window
+    scope: { kind: deployment }
+    inputSchema:
+      type: object
+      required: [hourUtc]
+      properties:
+        hourUtc: { type: integer, minimum: 0, maximum: 23 }
+    language: cel@1
+    outcomeType: { kind: enum, values: [HOLD] }
+    body:
+      kind: rule
+      id: night-freeze
+      when: input.hourUtc >= 22 || input.hourUtc < 5
+      then: { outcome: HOLD, reason: Change freeze between 22:00 and 05:00 UTC }
+    default: none
+    onIndeterminate: { outcome: HOLD, reason: "Cannot tell the time, holding" }
+    mode: enforce
+  tests:
+    - name: night is frozen
+      input: { hourUtc: 23 }
+      expect: { status: FIRED, outcome: HOLD, rule: night-freeze }
+    - name: day is open
+      input: { hourUtc: 12 }
+      expect: { status: NOT_APPLICABLE }

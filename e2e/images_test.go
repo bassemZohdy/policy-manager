@@ -17,6 +17,7 @@ func TestDockerfilesCopyWhatTheBinariesImport(t *testing.T) {
 		"../verdict/Dockerfile":     "./verdict/cmd/verdict",
 		"../studio-api/Dockerfile":  "./studio-api/cmd/studio",
 		"../mirror/Dockerfile":      "./mirror/cmd/mirror",
+		"../operator/Dockerfile":    "./operator/cmd/operator",
 		"../deploy/demo/Dockerfile": "./deploy/demo/cmd/pmdemo",
 	} {
 		text, err := os.ReadFile(dockerfile)

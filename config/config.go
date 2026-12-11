@@ -42,9 +42,11 @@ const (
 	Verdict = "verdict"
 	Studio  = "studio"
 	Mirror  = "mirror"
+	// Operator is the Kubernetes operator (FR-6.8).
+	Operator = "operator"
 )
 
-var components = []string{Verdict, Studio, Mirror}
+var components = []string{Verdict, Studio, Mirror, Operator}
 
 func isComponent(key string) bool { return slices.Contains(components, key) }
 
@@ -273,11 +275,11 @@ func Load(component string, src Source) (*Config, error) {
 		}
 		top, ok := doc.(map[string]any)
 		if !ok && doc != nil {
-			return nil, fmt.Errorf("configuration: %s must be a mapping with the keys verdict, studio and mirror", file)
+			return nil, fmt.Errorf("configuration: %s must be a mapping with the keys verdict, studio, mirror and operator", file)
 		}
 		for key := range top {
 			if !isComponent(key) {
-				fail("%s: unknown top-level key %q (expected verdict, studio or mirror)", file, key)
+				fail("%s: unknown top-level key %q (expected verdict, studio, mirror or operator)", file, key)
 			}
 		}
 		// The other component's section is not used here, but a file is
@@ -666,6 +668,17 @@ func (c *Config) Warnings() []string {
 	switch c.component {
 	case Studio:
 		issuers = []string{"auth.oidc"}
+	case Operator:
+		issuers = nil
+		if u := c.String("studio.url"); strings.HasPrefix(u, "http://") && !loopbackURL(u) {
+			out = append(out, "studio.url is a plain HTTP address: the token and the policies travel unencrypted; use https")
+		}
+		if c.String("studio.token") == "" {
+			out = append(out, "studio.token is empty: Studio accepts the operator only if it runs without authentication")
+		}
+		if c.String("kubernetes.namespace") == "" {
+			out = append(out, "kubernetes.namespace is empty: Policy objects of every namespace are brought into Studio, so whoever may create one anywhere in the cluster can ask Studio to publish")
+		}
 	case Mirror:
 		issuers = nil
 		if u := c.String("upstream.url"); strings.HasPrefix(u, "http://") && !loopbackURL(u) {
@@ -826,6 +839,17 @@ func (c *Config) crossChecks() []string {
 		}
 		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") && !c.Bool("interfaces.http.endpoints.batch") {
 			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide and .batch are false and verdict.interfaces.grpc is off")
+		}
+	case Operator:
+		listen("interfaces.listen")
+		if c.String("studio.url") == "" {
+			problems = append(problems, "operator.studio.url is required: the operator has nowhere to bring policies to")
+		}
+		if c.Duration("resync") < time.Second {
+			problems = append(problems, "operator.resync must be at least 1s")
+		}
+		if c.Duration("studio.timeout") < 100*time.Millisecond {
+			problems = append(problems, "operator.studio.timeout must be at least 100ms")
 		}
 	case Mirror:
 		listen("interfaces.listen")

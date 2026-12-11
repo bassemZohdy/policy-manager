@@ -435,3 +435,15 @@ already has it. A publish answered with 202 is a review, not a version:
 `pm publish` used to print it as version 0. The comment of a publish is
 now written to its audit entry (`details.comment`) when no review is
 needed.
+
+FEAT-008.5 is done (ADR-039, D35, Proposed): `operator/` is a fourth
+configured component (`config.Operator`, `PM_OPERATOR_*`) with its own
+binary and Dockerfile; the CRD and the deployment are in
+`deploy/kubernetes/`, the guide is `docs/kubernetes.md`. It calls the
+Kubernetes REST API directly (`operator/kube.go`), not through
+client-go. `operator/kubetest_test.go` is a stand-in API server for the
+ordinary tests. `TestAgainstKubernetes` runs against a real
+kube-apiserver and etcd when `PM_TEST_KUBE_APISERVER` and
+`PM_TEST_ETCD` name them (CI job `kubernetes`; etcd is built from
+`operator/testdata/etcd`, a module of its own). The operator has never
+run as a pod.

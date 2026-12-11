@@ -1113,6 +1113,87 @@
           "$ref": "#/$defs/log"
         }
       }
+    },
+    "operator": {
+      "description": "The Kubernetes operator (FR-6.8, ADR-039): it brings Policy objects of a cluster into Studio through Studio's API and writes the result to their status. It evaluates nothing and publishes nothing by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "studio": {
+          "description": "The Studio the operator publishes to.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "description": "Base URL of Studio's management API, for example https://studio.example.com:8080. Required.",
+              "type": "string",
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "token": {
+              "description": "Token sent to Studio as a bearer token. The identity behind it needs to write and to publish (the roles author and publisher); where Studio requires review, what the operator sends waits for a reviewer like anything else.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "timeout": {
+              "description": "Timeout of one request to Studio.",
+              "$ref": "#/$defs/duration",
+              "default": "10s"
+            }
+          }
+        },
+        "kubernetes": {
+          "description": "The API server the operator watches.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "apiServer": {
+              "description": "Base URL of the Kubernetes API server. Empty: the address every pod is given (KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT).",
+              "type": "string",
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "tokenFile": {
+              "description": "File with the service account token. It is read again for every request, because the cluster replaces it. Empty sends no token.",
+              "type": "string",
+              "default": "/var/run/secrets/kubernetes.io/serviceaccount/token"
+            },
+            "caFile": {
+              "description": "File with the certificate authority of the API server. Empty: the certificate authorities of the system.",
+              "type": "string",
+              "default": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+            },
+            "namespace": {
+              "description": "The Kubernetes namespace whose Policy objects are brought into Studio. Empty: every namespace, which needs a ClusterRole. Whoever may create a Policy object in a watched namespace can ask Studio to publish with the operator's identity, so watch only namespaces whose writers you would give that right.",
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+              "maxLength": 63,
+              "default": ""
+            }
+          }
+        },
+        "resync": {
+          "description": "Time between two passes over every Policy object. A pass notices what no event announces: a review that was approved, a policy that was changed in Studio, a Studio that was away.",
+          "$ref": "#/$defs/duration",
+          "default": "5m"
+        },
+        "interfaces": {
+          "description": "The listener for health checks.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "listen": {
+              "description": "Address of /healthz and /readyz. They carry no data and need no key.",
+              "$ref": "#/$defs/listen",
+              "default": "127.0.0.1:8084"
+            }
+          }
+        },
+        "log": {
+          "$ref": "#/$defs/log"
+        }
+      }
     }
   },
   "$defs": {

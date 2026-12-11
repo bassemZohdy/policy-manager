@@ -2,7 +2,7 @@
 
 <!-- Generated from config/config.schema.json by `go run ./config/cmd/configdoc`. Do not edit. -->
 
-Every operational setting of Verdict, Studio and the bundle mirror (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
+Every operational setting of Verdict, Studio, the bundle mirror and the Kubernetes operator (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
 decision: settings that can (defaults, failure modes, combinators, outcome types, the condition language) live in
 the policy and travel in the bundle.
 
@@ -12,7 +12,7 @@ From lowest to highest. A higher source replaces a lower one, option by option.
 
 1. Built-in defaults, listed below.
 2. A config file in YAML or JSON, named by `--config <path>` or `PM_CONFIG_FILE`. Its top-level keys are `verdict`,
-   `studio` and `mirror`; each component reads its own section.
+   `studio`, `mirror` and `operator`; each component reads its own section.
 3. Environment variables.
 4. Command-line flags, `--<option path>=<value>`, for example `--verdict.sync.interval=30s`.
 
@@ -191,6 +191,22 @@ Durations are a number and a unit: `ms`, `s`, `m` or `h`. Listen addresses are `
 | `mirror.upstream.timeout` | `PM_MIRROR_UPSTREAM_TIMEOUT` | duration | `5s` | no | Timeout of one request to the upstream. When it passes, the mirror answers from what it has. |
 | `mirror.upstream.trustedKeys` | `PM_MIRROR_UPSTREAM_TRUSTED_KEYS` | string | empty | no | Public keys whose bundle signatures the mirror accepts (ADR-018), in the form of verdict.sync.trustedKeys. When the list is not empty, the mirror keeps and serves only bundles with a valid signature. Empty: the mirror does not check, and the runtimes do. Either way a runtime checks for itself. |
 | `mirror.upstream.url` | `PM_MIRROR_UPSTREAM_URL` | string | empty | no | Base URL of the upstream, for example https://studio.example.com:8081. The mirror calls /v1/bundles/latest, /v1/bundles/events and /v1/decisions under it. Required. |
+
+## Operator
+
+| Option | Environment variable | Type | Default | Secret | Description |
+|---|---|---|---|---|---|
+| `operator.interfaces.listen` | `PM_OPERATOR_INTERFACES_LISTEN` | string | `127.0.0.1:8084` | no | Address of /healthz and /readyz. They carry no data and need no key. |
+| `operator.kubernetes.apiServer` | `PM_OPERATOR_KUBERNETES_API_SERVER` | string | empty | no | Base URL of the Kubernetes API server. Empty: the address every pod is given (KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT). |
+| `operator.kubernetes.caFile` | `PM_OPERATOR_KUBERNETES_CA_FILE` | string | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | no | File with the certificate authority of the API server. Empty: the certificate authorities of the system. |
+| `operator.kubernetes.namespace` | `PM_OPERATOR_KUBERNETES_NAMESPACE` | string | empty | no | The Kubernetes namespace whose Policy objects are brought into Studio. Empty: every namespace, which needs a ClusterRole. Whoever may create a Policy object in a watched namespace can ask Studio to publish with the operator's identity, so watch only namespaces whose writers you would give that right. |
+| `operator.kubernetes.tokenFile` | `PM_OPERATOR_KUBERNETES_TOKEN_FILE` | string | `/var/run/secrets/kubernetes.io/serviceaccount/token` | no | File with the service account token. It is read again for every request, because the cluster replaces it. Empty sends no token. |
+| `operator.log.format` | `PM_OPERATOR_LOG_FORMAT` | `json`, `text` | `json` | no | Log line format. |
+| `operator.log.level` | `PM_OPERATOR_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `info` | no | Lowest level that is logged. Changes in a running process: send it SIGHUP or change the config file, and the configuration is read again (FR-7.9). Every other option keeps the value the process started with until a restart, and a reload logs each one that differs. |
+| `operator.resync` | `PM_OPERATOR_RESYNC` | duration | `5m` | no | Time between two passes over every Policy object. A pass notices what no event announces: a review that was approved, a policy that was changed in Studio, a Studio that was away. |
+| `operator.studio.timeout` | `PM_OPERATOR_STUDIO_TIMEOUT` | duration | `10s` | no | Timeout of one request to Studio. |
+| `operator.studio.token` | `PM_OPERATOR_STUDIO_TOKEN` | string | empty | yes | Token sent to Studio as a bearer token. The identity behind it needs to write and to publish (the roles author and publisher); where Studio requires review, what the operator sends waits for a reviewer like anything else. |
+| `operator.studio.url` | `PM_OPERATOR_STUDIO_URL` | string | empty | no | Base URL of Studio's management API, for example https://studio.example.com:8080. Required. |
 
 ## Purpose profiles
 

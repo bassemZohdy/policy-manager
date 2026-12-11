@@ -71,6 +71,31 @@ jobs:
       - name: Leaves answered by OPA
         run: PM_TEST_OPA="$RUNNER_TEMP/bin/opa" go test -count=1 -v -run TestAgainstOPA ./evaluators/
 
+  # The operator and the manifests of deploy/kubernetes against Kubernetes
+  # itself: a real kube-apiserver with etcd, and nothing else of a cluster.
+  # The test is skipped where the binaries are not named, so it runs here.
+  kubernetes:
+    runs-on: ubuntu-latest
+    env:
+      KUBERNETES_VERSION: v1.37.4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - name: Download kube-apiserver and check it against its published checksum
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          base="https://dl.k8s.io/release/$KUBERNETES_VERSION/bin/linux/amd64"
+          curl -fsSL -o "$RUNNER_TEMP/bin/kube-apiserver" "$base/kube-apiserver"
+          echo "$(curl -fsSL "$base/kube-apiserver.sha256")  $RUNNER_TEMP/bin/kube-apiserver" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/kube-apiserver"
+      - name: Build etcd
+        run: go build -o "$RUNNER_TEMP/bin/etcd" .
+        working-directory: operator/testdata/etcd
+      - name: The operator against the API server
+        run: PM_TEST_KUBE_APISERVER="$RUNNER_TEMP/bin/kube-apiserver" PM_TEST_ETCD="$RUNNER_TEMP/bin/etcd" go test -count=1 -v -run TestAgainstKubernetes ./operator/
+
   # The Studio UI: types, a build that matches the committed dist, and a
   # browser test that authors, tests and publishes a policy using only the UI.
   ui:

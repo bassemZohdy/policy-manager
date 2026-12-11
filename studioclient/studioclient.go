@@ -32,6 +32,9 @@ type Error struct {
 	Status  int    `json:"-"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Details are what Studio adds to the message: for an invalid policy
+	// its findings, which Call also appends to Message.
+	Details map[string]any `json:"details,omitempty"`
 }
 
 func (e *Error) Error() string {
@@ -106,6 +109,7 @@ func (c *Client) Call(method, path string, body, out any) (int, error) {
 			env.Error = Error{Code: "UNKNOWN", Message: strings.TrimSpace(string(raw))}
 		}
 		env.Error.Status = resp.StatusCode
+		env.Error.Message += findings(env.Error.Details)
 		return resp.StatusCode, &env.Error
 	}
 	if out != nil && len(raw) > 0 {
@@ -114,6 +118,32 @@ func (c *Client) Call(method, path string, body, out any) (int, error) {
 		}
 	}
 	return resp.StatusCode, nil
+}
+
+// findings renders the errors Studio found in a policy, so that the
+// message says what is wrong and not only how much.
+func findings(details map[string]any) string {
+	issues, _ := details["issues"].([]any)
+	var out []string
+	for _, i := range issues {
+		issue, _ := i.(map[string]any)
+		if issue["severity"] != "error" {
+			continue
+		}
+		text := fmt.Sprint(issue["code"], ": ", issue["message"])
+		if path, _ := issue["path"].(string); path != "" {
+			text = path + " " + text
+		}
+		if len(out) == 5 {
+			out = append(out, "...")
+			break
+		}
+		out = append(out, text)
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(out, "; ")
 }
 
 // State is a policy document compared with what Studio has for its id.

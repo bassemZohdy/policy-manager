@@ -18,7 +18,7 @@ func Reference() (string, error) {
 
 <!-- Generated from config/config.schema.json by ` + "`go run ./config/cmd/configdoc`" + `. Do not edit. -->
 
-Every operational setting of Verdict, Studio and the bundle mirror (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
+Every operational setting of Verdict, Studio, the bundle mirror and the Kubernetes operator (ADR-007, FR-7.1 to FR-7.6). Nothing on this page can change a
 decision: settings that can (defaults, failure modes, combinators, outcome types, the condition language) live in
 the policy and travel in the bundle.
 
@@ -28,7 +28,7 @@ From lowest to highest. A higher source replaces a lower one, option by option.
 
 1. Built-in defaults, listed below.
 2. A config file in YAML or JSON, named by ` + "`--config <path>`" + ` or ` + "`PM_CONFIG_FILE`" + `. Its top-level keys are ` + "`verdict`" + `,
-   ` + "`studio`" + ` and ` + "`mirror`" + `; each component reads its own section.
+   ` + "`studio`" + `, ` + "`mirror`" + ` and ` + "`operator`" + `; each component reads its own section.
 3. Environment variables.
 4. Command-line flags, ` + "`--<option path>=<value>`" + `, for example ` + "`--verdict.sync.interval=30s`" + `.
 
@@ -52,7 +52,7 @@ interfaces cannot share a listen address. The effective configuration is logged 
 
 Durations are a number and a unit: ` + "`ms`, `s`, `m` or `h`" + `. Listen addresses are ` + "`host:port`" + `.
 `)
-	for _, comp := range []struct{ name, title string }{{Verdict, "Verdict"}, {Studio, "Studio"}, {Mirror, "Mirror"}} {
+	for _, comp := range []struct{ name, title string }{{Verdict, "Verdict"}, {Studio, "Studio"}, {Mirror, "Mirror"}, {Operator, "Operator"}} {
 		fmt.Fprintf(&b, "\n## %s\n\n", comp.title)
 		b.WriteString("| Option | Environment variable | Type | Default | Secret | Description |\n|---|---|---|---|---|---|\n")
 		for _, o := range opts {

@@ -1,0 +1,4 @@
+# Invalid: the operator has no Studio to bring policies to.
+operator:
+  kubernetes:
+    namespace: policies
