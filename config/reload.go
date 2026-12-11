@@ -35,6 +35,17 @@ type reloadState struct {
 	levelOnce sync.Once
 	level     *slog.LevelVar
 	reloading sync.Mutex
+	// loadedStamp identifies the config file as it was when it was read.
+	loadedStamp string
+}
+
+// fileStamp changes when the file does; "" when it cannot be looked at.
+func fileStamp(file string) string {
+	info, err := os.Stat(file)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprint(info.ModTime().UnixNano(), " ", info.Size())
 }
 
 // Reload reads the configuration again from src and applies what can
@@ -100,19 +111,13 @@ func levelName(l slog.Level) string {
 // sees the environment and the arguments of the process as they are.
 func (c *Config) ReloadLoop(ctx context.Context, signals <-chan os.Signal, interval time.Duration, src func() Source, log *slog.Logger) {
 	var tick <-chan time.Time
-	stamp := func() string {
-		info, err := os.Stat(c.file)
-		if err != nil {
-			return ""
-		}
-		return fmt.Sprint(info.ModTime().UnixNano(), " ", info.Size())
-	}
+	stamp := func() string { return fileStamp(c.file) }
 	last := ""
 	if c.file != "" && interval > 0 {
 		t := time.NewTicker(interval)
 		defer t.Stop()
 		tick = t.C
-		last = stamp()
+		last = c.loadedStamp
 	}
 	for {
 		select {

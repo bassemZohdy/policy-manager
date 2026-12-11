@@ -214,7 +214,7 @@
     "node": {
       "description": "A rule node (ADR-010). kind defaults to rule. The schema admits nested rule sets; the validator accepts one level only (ADR-013). A reference to another policy is a node too (FR-1.10).",
       "type": "object",
-      "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }, { "$ref": "#/$defs/reference" }]
+      "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }, { "$ref": "#/$defs/reference" }, { "$ref": "#/$defs/evaluatorLeaf" }]
     },
     "reference": {
       "description": "A reference to another policy (FR-1.10, ADR-028). The other policy is evaluated with the same input, and its result is the result of this node. It resolves to the version of that policy that answers in the same bundle. Both policies must have the same outcome type, and the references between policies must not form a cycle.",
@@ -229,6 +229,31 @@
         "use": {
           "description": "What the node takes from the other policy. Required, because the two differ whenever the other policy has a default. rules: the result of its rules, NOT_APPLICABLE when none fired and INDETERMINATE when they could not be evaluated; its default and onIndeterminate are not applied, those of this policy are. answer: what it would answer a caller, with its default and its onIndeterminate applied; an answer that is INDETERMINATE or ESCALATE is INDETERMINATE here.",
           "enum": ["rules", "answer"]
+        },
+        "priority": { "$ref": "#/$defs/priority" }
+      }
+    },
+    "evaluatorLeaf": {
+      "description": "An evaluator leaf (FR-1.11, ADR-030): a node answered outside the policy's own rules, by an external engine, a classifier or an agent. The evaluator gets the input of the decision and answers as a rule does, with an outcome or that it does not apply. An evaluator that fails, does not answer within the timeout or is not asked because its circuit is open makes the node INDETERMINATE, and the rule set around it handles that as for any child.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "evaluator", "type", "timeout"],
+      "properties": {
+        "kind": { "const": "evaluator" },
+        "id": { "$ref": "#/$defs/nodeId" },
+        "description": { "type": "string" },
+        "evaluator": { "description": "The name of the evaluator. Where it runs and how it is reached is configuration of the runtime; a runtime that has no evaluator of this name refuses the bundle.", "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63 },
+        "type": { "description": "What kind of evaluator it is. An agent is not deterministic: a policy with an agent leaf runs in shadow or advisory mode (FR-6.4).", "enum": ["engine", "classifier", "agent"] },
+        "timeout": { "description": "How long the decision waits for the evaluator, for example 200ms or 2s, at most 30s. Part of the policy, because a timeout changes the decision (FR-4.10).", "type": "string", "pattern": "^[0-9]+(ms|s)$" },
+        "params": { "description": "Passed to the evaluator with every call. What it means is the evaluator's.", "type": "object" },
+        "breaker": {
+          "description": "The circuit breaker of this leaf (FR-4.10). After this many failures in a row the evaluator is not asked for the cooldown, and the node is INDETERMINATE at once; then one call is tried. Defaults: 5 failures, 10s.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "failures": { "type": "integer", "minimum": 1, "maximum": 1000 },
+            "cooldown": { "type": "string", "pattern": "^[0-9]+(ms|s)$" }
+          }
         },
         "priority": { "$ref": "#/$defs/priority" }
       }

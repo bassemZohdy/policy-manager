@@ -39,6 +39,7 @@ these. Core reports each with a stable code. The files under
 | `UNSUPPORTED_ON_INDETERMINATE` | `onIndeterminate` is one of the values above. |
 | `OUTCOME_TYPE_NOT_FOUND` | An outcome type given by name alone is one that is registered. |
 | `REFERENCE_NOT_FOUND`, `REFERENCE_INVALID`, `REFERENCE_CYCLE`, `REFERENCE_TOO_DEEP`, `REFERENCE_OUTCOME_TYPE`, `REFERENCE_MODE`, `REFERENCE_AS_BODY` | The rules for a reference to another policy; see [References](#references). |
+| `EVALUATOR_NOT_FOUND`, `EVALUATOR_TYPE`, `EVALUATOR_TIMEOUT`, `EVALUATOR_AS_BODY`, `AGENT_MODE` | The rules for an evaluator leaf; see [Evaluator leaves](#evaluator-leaves). |
 | `NESTING_NOT_SUPPORTED` | Phase 1 accepts one rule, or one rule set over leaf rules (ADR-013). The schema already admits deeper trees. |
 | `DUPLICATE_RULE_ID` | Node ids are unique within a policy. |
 | `INVALID_OUTCOME_TYPE` | `closed` and `open` are members of `values` and differ. `outcomeType.schema` is a valid JSON Schema. |
@@ -345,6 +346,73 @@ of the other policy count toward the rule limit of the referring one.
 In the trace the node carries `policy`, `version`, `defaultApplied`,
 `onIndeterminateApplied` and, in `evaluated`, the trace of the other
 policy's rules.
+
+## Evaluator leaves
+
+A child of a rule set can ask an evaluator outside the policy (FR-1.11,
+FR-4.10, ADR-030): an external decision engine, a classifier or an agent.
+
+```yaml
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - { id: block-shell, when: 'input.tool == "shell"', then: { outcome: DENY } }
+    - kind: evaluator
+      id: risk-check
+      evaluator: risk-engine      # the name the runtime knows it by
+      type: engine                # engine | classifier | agent
+      timeout: 200ms              # required; at most 30s
+      params: { package: tools/risk }
+      breaker: { failures: 5, cooldown: 10s }
+```
+
+The evaluator gets the input of the decision and the leaf's `params`, and
+answers what a rule answers: an outcome with an optional reason and
+obligations (`F`), or that it does not apply (`N`). The result takes the
+place of a rule's result in the combinator, so a leaf is only asked when
+the combinator gets to it: under `first-match`, not when a rule before it
+fired.
+
+The policy says which evaluator, of which type, and how long to wait.
+Where the evaluator runs and how it is reached is configuration of the
+runtime. This keeps the line of ADR-007: what can change a decision is in
+the policy, and the timeout and the circuit breaker can.
+
+A leaf that does not answer is `I` at the node, with one of these causes.
+The rule set's `onChildIndeterminate` and the policy's `onIndeterminate` then
+apply as they do for a rule that fails:
+
+| Cause | When | Standard reason |
+|---|---|---|
+| `EVALUATOR_ERROR` | The evaluator returned an error, or an answer that is not a result. | An evaluator failed |
+| `EVALUATOR_TIMEOUT` | No answer within `timeout`. The decision does not wait longer, also when the evaluator ignores the deadline. | An evaluator did not answer in time |
+| `EVALUATOR_UNAVAILABLE` | The circuit is open, or the runtime has no evaluator bound to the leaf. | An evaluator is not available |
+| `INVALID_OUTCOME` | The outcome it returned is not of the policy's outcome type. | as for a rule |
+
+Circuit breaker: after `failures` failed calls in a row (default 5) the
+leaf is not called for `cooldown` (default 10s) and is `I` at once. After
+the cooldown one call is let through; if it answers, the leaf is called
+again as before, otherwise the cooldown starts again. The state is kept
+per leaf and per loaded bundle, in the memory of the runtime.
+
+Rules, each with its code:
+
+| Code | Rule |
+|---|---|
+| `EVALUATOR_NOT_FOUND` | The runtime has an evaluator of that name. Verdict checks this when it loads a bundle and refuses a bundle that fails it, keeping the one in use. |
+| `EVALUATOR_TYPE` | The evaluator the runtime has is of the type the leaf states. |
+| `EVALUATOR_TIMEOUT` | `timeout` and `breaker.cooldown` are durations such as `200ms` or `2s`; `timeout` is at most 30s. |
+| `EVALUATOR_AS_BODY` | A leaf is a child of a rule set, not the whole body, so that the policy says what happens when the evaluator does not decide. |
+| `AGENT_MODE` | A policy with a leaf of type `agent` runs in mode `shadow` or `advisory` (FR-6.4). |
+
+A runtime without a list of evaluators, which is how Studio validates and
+test-runs by default, checks a leaf for its form only; evaluated there, the
+leaf is `I` with `EVALUATOR_UNAVAILABLE`.
+
+In the trace the node carries `evaluator` and `evaluatorType`. A decision
+with a leaf is as reproducible as the evaluator is: the trace says that
+one was asked, and replaying such a decision asks it again.
 
 ## Modes
 

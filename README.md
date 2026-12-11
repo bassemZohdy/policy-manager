@@ -265,7 +265,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). More than one matching row under `unique` is `INDETERMINATE`, never a silent pick ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-1.9 | Shared outcome-type registry so callers know what to expect. A policy names a shared type; a published version carries the definition it was published with (ADR-028). | 3 |
 | FR-1.10 | Policy composition by reference, validated as acyclic. A rule set can ask another policy and says whether it takes the result of its rules or its answer (ADR-028). | 3 |
-| FR-1.11 | Evaluator leaves: external engine, classifier, agent. | 4 |
+| FR-1.11 | Evaluator leaves: external engine, classifier, agent. A rule set can ask an evaluator the runtime knows by name; the trace says which one answered, and a runtime without it refuses the bundle (ADR-030). | 4 |
 | FR-1.12 | The default is a required, explicit field: an outcome, or `none` to return NOT_APPLICABLE. A false condition never implies allow or deny. Security policies set DENY. The output records whether the default was applied. | 1 |
 
 ### 5.2 Studio (control panel)
@@ -315,7 +315,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.7 | gRPC decision interface, specified in FR-8.11. | 1 |
 | FR-4.8 | `escalate` handling for INDETERMINATE: `onIndeterminate: escalate` answers with the status `ESCALATE` and no outcome (ADR-028). | 3 |
 | FR-4.9 | Modes `shadow` and `advisory`. A shadow result is logged and never returned; the version that enforces keeps answering. An advisory result is returned and marked as not binding (ADR-023). | 3 |
-| FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. | 4 |
+| FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. Both are part of the policy; a leaf that does not answer is INDETERMINATE (ADR-030). | 4 |
 | FR-4.11 | Embeddable in-process library mode. | 4 |
 
 ### 5.5 Decision log and audit
@@ -511,6 +511,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D23 | Gradual rollout and rollback | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: in environments listed in `studio.distribution.rollout.initialShare` a change first reaches a share of the runtimes, chosen by instance id; the share is raised in one step, and an environment is rolled back in one step to the versions from before, in a new bundle every runtime accepts ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). |
 | D24 | Shared outcome types, references and escalate | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: outcome types are registered in Studio and pinned into a version at publish; a rule set can ask another policy, with a required choice between the result of its rules and its answer, resolved to the answering version in the same bundle and refused when cyclic; `onIndeterminate: escalate` answers with the new status `ESCALATE` ([ADR-028](docs/adr/028-shared-outcome-types-references-and-escalate.md)). |
 | D25 | AuthZEN adapter | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict answers AuthZEN access evaluation requests with the policy the configuration maps them to; the decision is true for the open decision of the policy's outcome type or the value true, and false for everything else ([ADR-029](docs/adr/029-authzen-adapter.md)). |
+| D26 | Evaluator leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a leaf is a child of a rule set that names an evaluator, its type and a required timeout; failure, timeout and an open circuit are INDETERMINATE; the timeout and the circuit breaker are part of the policy, where the evaluator runs is configuration ([ADR-030](docs/adr/030-evaluator-leaves.md)). |
 
 Where each decision is recorded:
 
@@ -538,6 +539,7 @@ Where each decision is recorded:
 | D23 | ADR-027 |
 | D9, D24 | ADR-028 |
 | D25 | ADR-029 |
+| D26 | ADR-030 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

@@ -1,0 +1,25 @@
+# INVALID (semantic, EVALUATOR_TIMEOUT): a leaf waits at most 30s.
+id: evaluator-slow
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - kind: evaluator
+      id: risk-check
+      evaluator: risk-engine
+      type: engine
+      timeout: 120s
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

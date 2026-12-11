@@ -28,11 +28,21 @@ const (
 	CauseExpressionError = "EXPRESSION_ERROR"
 	CauseInvalidOutcome  = "INVALID_OUTCOME"
 	CauseAmbiguousMatch  = "AMBIGUOUS_MATCH"
+	// An evaluator leaf (FR-1.11, FR-4.10) failed, did not answer within
+	// its timeout, or is not called: its circuit is open or the place
+	// that evaluates has no such evaluator.
+	CauseEvaluatorError       = "EVALUATOR_ERROR"
+	CauseEvaluatorTimeout     = "EVALUATOR_TIMEOUT"
+	CauseEvaluatorUnavailable = "EVALUATOR_UNAVAILABLE"
 
 	ReasonInvalidInput    = "Input does not match the input schema"
 	ReasonExpressionError = "A rule could not be evaluated"
 	ReasonInvalidOutcome  = "A rule produced an outcome that does not match the outcome type"
 	ReasonAmbiguousMatch  = "More than one row of a unique decision table matched"
+
+	ReasonEvaluatorError       = "An evaluator failed"
+	ReasonEvaluatorTimeout     = "An evaluator did not answer in time"
+	ReasonEvaluatorUnavailable = "An evaluator is not available"
 )
 
 func standardReason(cause string) string {
@@ -43,6 +53,12 @@ func standardReason(cause string) string {
 		return ReasonInvalidOutcome
 	case CauseAmbiguousMatch:
 		return ReasonAmbiguousMatch
+	case CauseEvaluatorError:
+		return ReasonEvaluatorError
+	case CauseEvaluatorTimeout:
+		return ReasonEvaluatorTimeout
+	case CauseEvaluatorUnavailable:
+		return ReasonEvaluatorUnavailable
 	}
 	return ReasonExpressionError
 }
@@ -92,6 +108,11 @@ type TraceNode struct {
 	DefaultApplied         bool        `json:"defaultApplied,omitempty"`
 	OnIndeterminateApplied bool        `json:"onIndeterminateApplied,omitempty"`
 	Evaluated              []TraceNode `json:"evaluated,omitempty"`
+
+	// For an evaluator leaf (FR-1.11): the evaluator that was asked, and
+	// its type. Present whether or not it answered.
+	Evaluator     string `json:"evaluator,omitempty"`
+	EvaluatorType string `json:"evaluatorType,omitempty"`
 }
 
 // PlainJSON converts a value to the plain JSON value model (maps, slices,

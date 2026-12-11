@@ -219,6 +219,9 @@ func nodesToProto(nodes []core.TraceNode) []*pb.TraceNode {
 			node.DefaultApplied, node.OnIndeterminateApplied = n.DefaultApplied, n.OnIndeterminateApplied
 			node.Evaluated = nodesToProto(n.Evaluated)
 		}
+		if n.Evaluator != "" { // an evaluator leaf
+			node.Evaluator, node.EvaluatorType = &n.Evaluator, &n.EvaluatorType
+		}
 		out = append(out, node)
 	}
 	return out
@@ -233,6 +236,9 @@ func nodesFromProto(nodes []*pb.TraceNode) []any {
 		}
 		if n.Error != nil {
 			node["error"] = n.GetError()
+		}
+		if n.Evaluator != nil {
+			node["evaluator"], node["evaluatorType"] = n.GetEvaluator(), n.GetEvaluatorType()
 		}
 		if n.Policy != nil {
 			node["policy"], node["version"] = n.GetPolicy(), float64(n.GetVersion())

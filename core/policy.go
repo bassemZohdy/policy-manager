@@ -8,10 +8,13 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/spec"
 )
 
@@ -68,7 +71,25 @@ type Options struct {
 	// (FR-1.10). nil: a policy that refers to another cannot be compiled.
 	// A Linker provides it, and refuses cycles.
 	Resolve func(id string) (*Policy, error)
+	// Evaluators are the evaluators that leaves can be answered by
+	// (FR-1.11). When set, a policy that names an evaluator which is not
+	// among them, or is of another type, is not compiled: this is how a
+	// runtime refuses a bundle it cannot serve. nil: leaves are checked
+	// for form only and are INDETERMINATE when evaluated, as in a place
+	// that authors policies and does not run evaluators.
+	Evaluators evaluator.Resolver
 }
+
+// MaxEvaluatorTimeout is the longest timeout a leaf may ask for.
+const MaxEvaluatorTimeout = 30 * time.Second
+
+// Defaults of the circuit breaker of a leaf (FR-4.10). They are part of
+// the policy model, not of deployment configuration, because an open
+// circuit changes what a decision is.
+const (
+	DefaultBreakerFailures = 5
+	DefaultBreakerCooldown = 10 * time.Second
+)
 
 // MaxReferenceDepth is how long a chain of references may be: a policy
 // that refers to a policy that refers to a policy is a chain of two.
@@ -95,6 +116,7 @@ type Policy struct {
 	ruleCount   int
 	redaction   *Redaction
 	refs        []*Policy // the policies it refers to, in document order
+	leaves      []Leaf    // its evaluator leaves, in document order
 	depth       int       // the longest chain of references below it
 }
 
@@ -139,6 +161,33 @@ type onIndeterminate struct {
 	fixedOutcome
 }
 
+// leafEval is an evaluator leaf (FR-1.11): a node answered by an evaluator
+// outside the policy's own rules, within a timeout, behind a circuit
+// breaker (FR-4.10).
+type leafEval struct {
+	name     string
+	typ      string
+	timeout  time.Duration
+	params   map[string]any
+	ev       evaluator.Evaluator // nil: there is none where this policy was compiled
+	failures int                 // consecutive failures that open the circuit
+	cooldown time.Duration       // how long it stays open
+
+	mu        sync.Mutex
+	failed    int
+	openUntil time.Time
+}
+
+// Leaf describes an evaluator leaf of a policy.
+type Leaf struct {
+	Node      string `json:"node"`
+	Evaluator string `json:"evaluator"`
+	Type      string `json:"type"`
+}
+
+// Leaves are the evaluator leaves of the policy, in document order.
+func (p *Policy) Leaves() []Leaf { return p.leaves }
+
 type node struct {
 	path        string   // where the node is in the document, for example /body/rules/0
 	sources     []string // the condition texts: when, or the cells of a table row
@@ -153,8 +202,9 @@ type node struct {
 	isRow       bool
 	unchecked   bool // the outcome is checked by the parent, not here
 	priority    int64
-	ref         *Policy // a reference: the policy that is evaluated in its place
-	refAnswer   bool    // the reference takes the other policy's answer, not only the result of its rules
+	ref         *Policy   // a reference: the policy that is evaluated in its place
+	leaf        *leafEval // an evaluator leaf: who is asked in its place
+	refAnswer   bool      // the reference takes the other policy's answer, not only the result of its rules
 	when        engine.Compiled
 	outcome     any
 	outcomeExpr engine.Compiled
@@ -460,6 +510,60 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			p.refs = append(p.refs, ref)
 			p.depth = max(p.depth, ref.depth+1)
 			p.ruleCount += ref.ruleCount
+			return n
+		}
+		if raw["kind"] == "evaluator" {
+			p.ruleCount++
+			l := &leafEval{failures: DefaultBreakerFailures, cooldown: DefaultBreakerCooldown}
+			l.name, _ = raw["evaluator"].(string)
+			l.typ, _ = raw["type"].(string)
+			if params, ok := raw["params"].(map[string]any); ok {
+				l.params = toPlain(params).(map[string]any)
+			}
+			if depth == 0 {
+				fail("EVALUATOR_AS_BODY", path, "an evaluator leaf is a child of a rule set, so that the policy says what happens when the evaluator does not decide")
+			}
+			duration := func(key string, v any, max time.Duration) time.Duration {
+				text, _ := v.(string)
+				d, err := time.ParseDuration(text)
+				if err != nil || d <= 0 || (max > 0 && d > max) {
+					limit := ""
+					if max > 0 {
+						limit = fmt.Sprintf(", at most %s", max)
+					}
+					fail("EVALUATOR_TIMEOUT", path+"/"+key, "%s is not a duration above zero%s", text, limit)
+				}
+				return d
+			}
+			l.timeout = duration("timeout", raw["timeout"], MaxEvaluatorTimeout)
+			if b, ok := raw["breaker"].(map[string]any); ok {
+				if v, ok := b["failures"]; ok {
+					f, _ := v.(json.Number).Int64()
+					l.failures = int(f)
+				}
+				if v, ok := b["cooldown"]; ok {
+					l.cooldown = duration("breaker/cooldown", v, 0)
+				}
+			}
+			// An agent judges, and is not deterministic: its answer is
+			// logged or given as advice until a person has reviewed the
+			// step to enforce (FR-6.4).
+			if l.typ == evaluator.TypeAgent && p.Mode == ModeEnforce {
+				fail("AGENT_MODE", "/mode", "a policy with an agent leaf (%s) runs in shadow or advisory mode", n.id)
+			}
+			if opts.Evaluators != nil {
+				ev, ok := opts.Evaluators.Evaluator(l.name)
+				switch {
+				case !ok:
+					fail("EVALUATOR_NOT_FOUND", path+"/evaluator", "there is no evaluator named %s here", l.name)
+				case ev.Capabilities().Type != l.typ:
+					fail("EVALUATOR_TYPE", path+"/type", "evaluator %s is of type %s, not %s", l.name, ev.Capabilities().Type, l.typ)
+				default:
+					l.ev = ev
+				}
+			}
+			n.leaf = l
+			p.leaves = append(p.leaves, Leaf{Node: n.id, Evaluator: l.name, Type: l.typ})
 			return n
 		}
 		if raw["kind"] == "table" {

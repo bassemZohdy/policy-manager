@@ -256,6 +256,7 @@ func Load(component string, src Source) (*Config, error) {
 	// 2. config file
 	cfg.file = file
 	if file != "" {
+		cfg.loadedStamp = fileStamp(file) // before reading, so a change while starting is seen by ReloadLoop
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			return nil, fmt.Errorf("configuration: cannot read config file: %w", err)

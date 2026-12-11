@@ -1,0 +1,41 @@
+# A guardrail whose rules are followed by an evaluator leaf (FR-1.11, ADR-030): an
+# external engine is asked only when no rule before it decided. Where the evaluator
+# "risk-engine" runs is configuration of the runtime, not of the policy.
+id: tool-guardrail-with-engine
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+  required: [tool]
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: block-shell
+      when: input.tool == "shell"
+      then:
+        outcome: DENY
+        reason: Shell access is not allowed
+    - kind: evaluator
+      id: risk-check
+      evaluator: risk-engine
+      type: engine
+      timeout: 200ms
+      params:
+        package: tools/risk
+      breaker:
+        failures: 3
+        cooldown: 30s
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

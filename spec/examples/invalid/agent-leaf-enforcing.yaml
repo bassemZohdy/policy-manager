@@ -1,0 +1,29 @@
+# INVALID (semantic, AGENT_MODE): a policy with an agent leaf runs in shadow or advisory mode (FR-6.4).
+id: agent-enforcing
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: block-shell
+      when: input.tool == "shell"
+      then:
+        outcome: DENY
+    - kind: evaluator
+      id: judge
+      evaluator: review-agent
+      type: agent
+      timeout: 5s
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

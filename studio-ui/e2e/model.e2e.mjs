@@ -131,6 +131,27 @@ try {
   await page.getByRole('link', { name: /Policy Manager/ }).click();
   await page.getByRole('link', { name: /shell-block/ }).click();
   await page.getByRole('heading', { name: 'shell-block', level: 1 }).waitFor();
+
+  // A rule can ask an evaluator outside the policy (FR-1.11). Studio has
+  // none here, so a test run says that it is not available, and names it.
+  await page.getByRole('button', { name: 'Ask an evaluator' }).click();
+  await page.getByLabel('Evaluator', { exact: true }).fill('risk-engine');
+  await page.getByLabel('Wait at most').fill('2 minutes');
+  await page.locator('.rule .issues li.error').first().waitFor();
+  await page.getByLabel('Wait at most').fill('300ms');
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await page.getByRole('tab', { name: 'Raw JSON' }).click();
+  const leaf = JSON.parse(await page.getByLabel('Document (JSON)').inputValue()).body.rules.at(-1);
+  assert.deepEqual(leaf, { kind: 'evaluator', id: 'rule-2', evaluator: 'risk-engine', type: 'engine', timeout: '300ms' });
+  await page.getByRole('tab', { name: 'Test' }).click();
+  await page.getByLabel('Input').fill('{"tool": "search"}');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByText('asked the engine risk-engine').waitFor();
+  await page.locator('.output p').filter({ hasText: 'EVALUATOR_UNAVAILABLE' }).waitFor();
+  await shot('19-evaluator-leaf');
+  await page.getByRole('tab', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Remove Rule 2: rule-2' }).click();
+
   await page.getByRole('button', { name: 'Ask another policy' }).click();
   await page.getByLabel('Policy to ask').selectOption('tool-guardrail');
   await page.getByRole('status').filter({ hasText: /error/ }).waitFor();

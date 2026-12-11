@@ -16,6 +16,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core/authn"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/sign"
 )
@@ -25,9 +26,13 @@ import (
 type Options struct {
 	Store   Store           // default: registry.store
 	Engines engine.Resolver // default: the built-in registry
-	UIFiles fs.FS           // default: interfaces.ui.dir, else none
-	Log     io.Writer       // default: stderr
-	Now     func() time.Time
+	// Evaluators answer evaluator leaves when a policy is tried in Studio
+	// (FR-1.11). Default: none; a leaf is then INDETERMINATE in a test run,
+	// and policies are checked for form only.
+	Evaluators evaluator.Resolver
+	UIFiles    fs.FS     // default: interfaces.ui.dir, else none
+	Log        io.Writer // default: stderr
+	Now        func() time.Time
 }
 
 // Runtime is one Studio instance.
@@ -125,7 +130,7 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		return nil, fmt.Errorf("distribution.rollout.initialShare: %w", err)
 	}
 	r.svc = &Service{
-		Store: store, Engines: engines, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
+		Store: store, Engines: engines, Evaluators: opts.Evaluators, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
 		RolloutShares:    shares,
 		DecisionsEnabled: cfg.Bool("decisions.enabled"), DecisionRetention: cfg.Duration("decisions.retention"),
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,

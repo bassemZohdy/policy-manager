@@ -15,6 +15,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 )
 
 // Error codes of spec/error-model.yaml used by Studio.
@@ -104,6 +105,7 @@ type (
 type Service struct {
 	Store        Store
 	Engines      engine.Resolver
+	Evaluators   evaluator.Resolver // nil: evaluator leaves are not answered here
 	Profiles     []config.Profile
 	Environments []string // in promotion order; empty means one, "default"
 	Namespaces   []Namespace

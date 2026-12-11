@@ -115,7 +115,7 @@ func newStudio(t *testing.T, store Store, env ...string) (*Runtime, client) {
 	}
 	clock := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
-	rt, err := New(context.Background(), cfg, Options{Store: store, Log: io.Discard, UIFiles: fstest.MapFS{
+	rt, err := New(context.Background(), cfg, Options{Store: store, Log: io.Discard, Evaluators: conformance.Evaluators(), UIFiles: fstest.MapFS{
 		"index.html":    {Data: []byte("<!doctype html><title>Studio</title>")},
 		"assets/app.js": {Data: []byte("console.log('studio')")},
 	}, Now: func() time.Time {
@@ -255,7 +255,7 @@ func TestAuthoringLoop(t *testing.T) {
 			t.Fatalf("bundle: %d %v", s, h)
 		}
 		reg, _ := registry.Default()
-		loaded, err := bundle.Load(bundleRaw, reg, bundle.LoadOptions{})
+		loaded, err := bundle.Load(bundleRaw, reg, bundle.LoadOptions{Compile: core.Options{Evaluators: conformance.Evaluators()}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -312,7 +312,7 @@ func TestAuthoringLoop(t *testing.T) {
 		if s != 200 || bundle.Hash(bundleRaw) != hash3 {
 			t.Errorf("a new bundle must be served to a caller holding the old one: %d", s)
 		}
-		loaded, _ = bundle.Load(bundleRaw, reg, bundle.LoadOptions{})
+		loaded, _ = bundle.Load(bundleRaw, reg, bundle.LoadOptions{Compile: core.Options{Evaluators: conformance.Evaluators()}})
 		if p, _ := loaded.Policy("records-access", 2); p == nil || loaded.Count() != 2 {
 			t.Errorf("the bundle holds the latest version of every policy; it has %d", loaded.Count())
 		}

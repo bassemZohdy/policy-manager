@@ -19,6 +19,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/service"
 	"github.com/bassemZohdy/policy-manager/spec"
 )
@@ -112,8 +113,8 @@ func (r Renderer) Policy(neutral map[string]any) map[string]any {
 	doc["language"] = r.Language
 	var walk func(n map[string]any)
 	walk = func(n map[string]any) {
-		if n["kind"] == "policy" {
-			return // a reference has no expression of its own
+		if n["kind"] == "policy" || n["kind"] == "evaluator" {
+			return // a reference or an evaluator leaf has no expression of its own
 		}
 		if rules, ok := n["rules"].([]any); ok {
 			for _, c := range rules {
@@ -382,6 +383,17 @@ func NewServiceTarget(engines engine.Resolver) *ServiceTarget {
 }
 
 // Load implements Target.
+// Evaluators are the evaluators the vectors with evaluator leaves name
+// (FR-1.11): one scripted evaluator of each type. Every target that runs
+// those vectors registers them; what each answers is in the leaf's params.
+func Evaluators() *evaluator.Registry {
+	return evaluator.NewRegistry(
+		evaluator.Scripted{Name: "scripted-engine", Type: evaluator.TypeEngine},
+		evaluator.Scripted{Name: "scripted-classifier", Type: evaluator.TypeClassifier},
+		evaluator.Scripted{Name: "scripted-agent", Type: evaluator.TypeAgent},
+	)
+}
+
 func (t *ServiceTarget) Load(policies []map[string]any, noBundle bool) error {
 	if noBundle {
 		t.Service.Swap(nil)
@@ -391,7 +403,7 @@ func (t *ServiceTarget) Load(policies []map[string]any, noBundle bool) error {
 	if err != nil {
 		return err
 	}
-	loaded, err := bundle.Load(raw, t.Engines, bundle.LoadOptions{})
+	loaded, err := bundle.Load(raw, t.Engines, bundle.LoadOptions{Compile: core.Options{Evaluators: Evaluators()}})
 	if err != nil {
 		return err
 	}

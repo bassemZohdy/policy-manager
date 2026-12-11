@@ -22,6 +22,9 @@ var requiredCoverage = []string{
 	"fr-4.8/escalate", "fr-4.8/not-on-default",
 	"fr-1.10/fired", "fr-1.10/not-applicable", "fr-1.10/indeterminate", "fr-1.10/default", "fr-1.10/on-indeterminate", "fr-1.10/escalate", "fr-1.10/chain", "fr-1.10/sum", "fr-1.10/answering-version", "fr-1.10/rules",
 	"fr-1.9/named",
+	// FEAT-007.1: evaluator leaves.
+	"fr-1.11/fired", "fr-1.11/not-applicable", "fr-1.11/not-asked", "fr-1.11/trace", "fr-1.11/invalid-outcome", "fr-1.11/combinator", "fr-1.11/agent",
+	"fr-4.10/error", "fr-4.10/timeout", "fr-4.10/skip",
 }
 
 func TestPolicyVectors(t *testing.T) {

@@ -50,7 +50,7 @@ func start(t *testing.T, env ...string) (*Runtime, *MemorySource, *MemorySink) {
 		t.Fatal(err)
 	}
 	src, sink := &MemorySource{}, &MemorySink{}
-	rt, err := New(cfg, Options{Source: src, Decisions: sink, Log: io.Discard})
+	rt, err := New(cfg, Options{Source: src, Decisions: sink, Log: io.Discard, Evaluators: conformance.Evaluators()})
 	if err != nil {
 		t.Fatal(err)
 	}

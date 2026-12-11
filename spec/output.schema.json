@@ -113,7 +113,7 @@
           "additionalProperties": false,
           "required": ["cause"],
           "properties": {
-            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME", "AMBIGUOUS_MATCH"] },
+            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME", "AMBIGUOUS_MATCH", "EVALUATOR_ERROR", "EVALUATOR_TIMEOUT", "EVALUATOR_UNAVAILABLE"] },
             "rule": { "description": "The rule, row, rule set or table that was INDETERMINATE, when it has an id. Absent for INVALID_INPUT.", "type": "string" },
             "message": { "description": "Informational detail, not covered by conformance.", "type": "string" }
           }
@@ -145,9 +145,11 @@
           "description": "On a reference: the nodes that were evaluated in the other policy, in evaluation order.",
           "type": "array",
           "items": { "$ref": "#/$defs/traceNode" }
-        }
+        },
+        "evaluator": { "description": "On an evaluator leaf (FR-1.11): the name of the evaluator that was asked, whether or not it answered.", "type": "string" },
+        "evaluatorType": { "description": "On an evaluator leaf: its type.", "enum": ["engine", "classifier", "agent"] }
       },
-      "dependentRequired": { "version": ["policy"], "defaultApplied": ["policy"], "onIndeterminateApplied": ["policy"], "evaluated": ["policy"] }
+      "dependentRequired": { "version": ["policy"], "defaultApplied": ["policy"], "onIndeterminateApplied": ["policy"], "evaluated": ["policy"], "evaluator": ["evaluatorType"], "evaluatorType": ["evaluator"] }
     }
   }
 }

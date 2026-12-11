@@ -25,6 +25,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/service"
 	"github.com/bassemZohdy/policy-manager/core/sign"
@@ -40,11 +41,14 @@ const (
 // Options are the ports of the runtime (ADR-015). Zero values select the
 // real adapters named by the configuration.
 type Options struct {
-	Engines   engine.Resolver // default: the built-in registry with the configured implementations
-	Source    BundleSource    // default: HTTP pull from sync.url
-	Decisions DecisionSink    // default: decisionLog.sink
-	Log       io.Writer       // default: stderr
-	Now       func() time.Time
+	Engines engine.Resolver // default: the built-in registry with the configured implementations
+	// Evaluators answer the evaluator leaves of policies (FR-1.11).
+	// Default: none, and a bundle with a leaf is refused.
+	Evaluators evaluator.Resolver
+	Source     BundleSource // default: HTTP pull from sync.url
+	Decisions  DecisionSink // default: decisionLog.sink
+	Log        io.Writer    // default: stderr
+	Now        func() time.Time
 }
 
 // Runtime is one Verdict instance.
@@ -89,6 +93,13 @@ type Runtime struct {
 
 // New builds a runtime from a validated configuration. It binds nothing.
 func New(cfg *config.Config, opts Options) (*Runtime, error) {
+	// A runtime always knows which evaluators it has, so that a bundle
+	// with a leaf it cannot answer is refused when it arrives and not
+	// found out one decision at a time.
+	evaluators := opts.Evaluators
+	if evaluators == nil {
+		evaluators = evaluator.NewRegistry()
+	}
 	r := &Runtime{
 		cfg: cfg, svc: service.New(), metrics: newMetrics(), now: opts.Now,
 		listeners: map[string]net.Listener{}, serveErr: make(chan error, 4), syncDone: make(chan struct{}),
@@ -96,7 +107,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		syncInterval: cfg.Duration("sync.interval"), syncTimeout: cfg.Duration("sync.timeout"),
 		loadOptions: bundle.LoadOptions{
 			MaxBytes: cfg.Int("limits.maxBundleBytes"),
-			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy"))},
+			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Evaluators: evaluators},
 		},
 	}
 	if r.now == nil {

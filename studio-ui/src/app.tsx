@@ -247,7 +247,7 @@ function sampleInput(schema: Doc | undefined): Record<string, unknown> {
 function traceRows(nodes: TraceNode[], depth: number): ComponentChildren[] {
   return nodes.flatMap((n, i) => [
     <tr key={`${depth}-${i}`}>
-      <td style={depth ? { paddingLeft: `${depth * 1.5 + 0.5}rem` } : undefined}><code>{n.rule}</code>{n.policy && <span class="sub">asked {n.policy}{n.version ? ` v${n.version}` : ''}</span>}</td>
+      <td style={depth ? { paddingLeft: `${depth * 1.5 + 0.5}rem` } : undefined}><code>{n.rule}</code>{n.policy && <span class="sub">asked {n.policy}{n.version ? ` v${n.version}` : ''}</span>}{n.evaluator && <span class="sub">asked the {n.evaluatorType} {n.evaluator}</span>}</td>
       <td><span class={`status ${n.status.toLowerCase()}`}>{n.status}</span>{n.skipped ? ' (skipped)' : ''}</td>
       <td>{[n.error, n.defaultApplied ? `default of ${n.policy} applied` : '', n.onIndeterminateApplied ? `failure setting of ${n.policy} applied` : ''].filter(Boolean).join('; ')}</td>
     </tr>,

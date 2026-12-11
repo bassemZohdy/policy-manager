@@ -113,6 +113,13 @@ is an error.
 One registry holds condition engines and, from Phase 4, evaluator leaves
 (ADR-015 decision 1).
 
+Evaluator leaves have their own contract, `core/evaluator` (ADR-030): an
+evaluator reports its name, type and whether it is deterministic, and
+answers a request with a result or an error. It is not a condition
+engine and passes no conformance gate of its own: what Core does with
+its answers, errors and silence is covered by the policy vectors in
+`conformance/policy/evaluators.yaml`, which use scripted evaluators.
+
 - Registration is at compile time: engines are linked into the binary.
   Loading plug-ins at runtime is out of scope.
 - An engine is registered for its language only after it passes the

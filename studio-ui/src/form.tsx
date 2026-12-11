@@ -227,6 +227,48 @@ function Rule(props: { rule: Doc; index: number; count: number; outcomeType: Doc
   );
 }
 
+// A place in the rules where an evaluator outside the policy is asked: an
+// external engine, a classifier or an agent.
+function Evaluator(props: { node: Doc; index: number; count: number; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
+  const { node, index, count } = props;
+  const title = `Rule ${index + 1}${node.id ? `: ${node.id}` : ''}`;
+  const type: string = typeof node.type === 'string' ? node.type : '';
+  const extra = [isObject(node.params) ? 'parameters' : '', isObject(node.breaker) ? 'its own circuit breaker' : ''].filter(Boolean);
+  return (
+    <fieldset class={props.issues.some(i => i.severity === 'error') ? 'rule has-error' : props.issues.length ? 'rule has-warning' : 'rule'}>
+      <legend>{title} <span class="chip">evaluator</span></legend>
+      <div class="grid">
+        <TextField label="Rule id" code value={node.id ?? ''} hint="Shown in the trace of every decision." onChange={v => props.change(r => { r.id = v; })} />
+        <TextField label="Evaluator" code value={typeof node.evaluator === 'string' ? node.evaluator : ''}
+          hint="The name the runtime knows it by. A runtime that does not have it refuses the policy."
+          onChange={v => props.change(r => { r.evaluator = v; })} />
+        <SelectField label="Type" value={type}
+          hint="An agent is never the only thing that decides: the policy must run in shadow or advisory mode."
+          options={[...(['engine', 'classifier', 'agent'].includes(type) ? [] : [{ value: '', label: 'Choose' }]),
+            { value: 'engine', label: 'External decision engine' },
+            { value: 'classifier', label: 'Classifier' },
+            { value: 'agent', label: 'Agent' }]}
+          onChange={v => props.change(r => { if (v) r.type = v; else delete r.type; })} />
+        <TextField label="Wait at most" code value={typeof node.timeout === 'string' ? node.timeout : ''} placeholder="200ms"
+          hint="For example 200ms or 2s, at most 30s. No answer in that time makes this rule indeterminate."
+          onChange={v => props.change(r => { r.timeout = v.trim(); })} />
+        {props.prioritized && (
+          <TextField label="Priority" code value={node.priority === undefined ? '' : String(node.priority)} placeholder="0"
+            hint="A whole number. Higher is tried first; rules with the same priority keep their order."
+            onChange={v => props.change(r => { const n = Number(v); if (v.trim() !== '' && Number.isInteger(n)) r.priority = n; else delete r.priority; })} />
+        )}
+      </div>
+      {extra.length > 0 && <p class="section-note">This rule also has {extra.join(' and ')}, which are edited in the raw view.</p>}
+      <IssueList issues={props.issues} />
+      <div class="row">
+        <button type="button" class="quiet" disabled={index === 0} aria-label={`Move ${title} up`} onClick={() => props.move(-1)}>Move up</button>
+        <button type="button" class="quiet" disabled={index === count - 1} aria-label={`Move ${title} down`} onClick={() => props.move(1)}>Move down</button>
+        <button type="button" class="quiet danger" disabled={count === 1} aria-label={`Remove ${title}`} onClick={props.remove}>Remove rule</button>
+      </div>
+    </fieldset>
+  );
+}
+
 // A place in the rules where another policy is asked, with the same input.
 function Reference(props: { node: Doc; index: number; count: number; policies: string[]; issues: Issue[]; prioritized?: boolean; change: (fn: (r: Doc) => void) => void; move: (by: number) => void; remove: () => void }) {
   const { node, index, count } = props;
@@ -309,6 +351,14 @@ function Rules({ doc, update, issues, policies }: { doc: Doc; update: Update; is
     while (ids.has(`rule-${n}`)) n++;
     d.body.rules.push({ kind: 'policy', id: `rule-${n}`, policy: others[0] ?? '', use: 'rules' });
   });
+  const addEvaluator = () => update(d => {
+    if (d.body?.kind !== 'ruleSet') {
+      const { kind: _kind, ...rule } = isObject(d.body) ? d.body : {};
+      d.body = { kind: 'ruleSet', combinator: 'first-match', rules: Object.keys(rule).length ? [rule] : [] };
+    }
+    const n = d.body.rules.length + 1;
+    d.body.rules.push({ kind: 'evaluator', id: `rule-${n}`, evaluator: '', type: 'engine', timeout: '200ms' });
+  });
   const isEnum = doc.outcomeType?.kind === 'enum';
   const schemaType = doc.outcomeType?.kind === 'value' ? doc.outcomeType.schema?.type : undefined;
   const isNumber = schemaType === 'number' || schemaType === 'integer';
@@ -350,6 +400,11 @@ function Rules({ doc, update, issues, policies }: { doc: Doc; update: Update; is
           change={fn => changeRule(i, fn)}
           move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
           remove={() => update(d => { d.body.rules.splice(i, 1); })} />
+      ) : isObject(r) && r.kind === 'evaluator' ? (
+        <Evaluator key={i} node={r} index={i} count={rules.length} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
+          change={fn => changeRule(i, fn)}
+          move={by => update(d => { const a = d.body.rules; const [x] = a.splice(i, 1); a.splice(i + by, 0, x); })}
+          remove={() => update(d => { d.body.rules.splice(i, 1); })} />
       ) : (
         <Rule key={i} rule={isObject(r) ? r : {}} index={i} count={rules.length} outcomeType={doc.outcomeType} inputSchema={doc.inputSchema} issues={own(i)} prioritized={!single && body.combinator === 'priority'}
           change={fn => changeRule(i, fn)}
@@ -359,6 +414,7 @@ function Rules({ doc, update, issues, policies }: { doc: Doc; update: Update; is
       <div class="row">
         <button type="button" onClick={add}>Add rule</button>
         <button type="button" class="quiet" disabled={others.length === 0} title={others.length ? '' : 'There is no other policy to ask'} onClick={addReference}>Ask another policy</button>
+        <button type="button" class="quiet" onClick={addEvaluator}>Ask an evaluator</button>
         <button type="button" class="quiet" disabled={!table} title={table ? '' : 'Add an input field first: the columns of a table are input fields'} onClick={toTable}>Use a decision table instead</button>
       </div>
     </Section>

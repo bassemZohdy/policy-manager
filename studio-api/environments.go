@@ -211,7 +211,7 @@ func (s *Service) buildBundle(tx Tx, environment string, active map[string]int, 
 		return nil, "", err
 	}
 	// What is published must be what Verdict will accept.
-	if _, err := bundle.Load(raw, s.Engines, bundle.LoadOptions{Compile: core.Options{MaxRules: s.MaxRules}}); err != nil {
+	if _, err := bundle.Load(raw, s.Engines, bundle.LoadOptions{Compile: core.Options{MaxRules: s.MaxRules, Evaluators: s.Evaluators}}); err != nil {
 		// Each version was valid when it was published, so what is wrong
 		// is between policies: a reference to a policy that is not active
 		// here, a cycle, or outcome types that no longer match. That is a

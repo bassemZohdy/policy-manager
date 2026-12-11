@@ -228,7 +228,7 @@ func (s *Service) DeleteOutcomeType(ctx context.Context, name string) *Error {
 // resolved to the version of the other policy that answers there. That is
 // where a publish makes a version active.
 func (s *Service) compileTx(tx Tx, doc map[string]any) (*core.Policy, Validation) {
-	opts := core.Options{MaxRules: s.MaxRules, OutcomeTypes: map[string]map[string]any{}}
+	opts := core.Options{MaxRules: s.MaxRules, OutcomeTypes: map[string]map[string]any{}, Evaluators: s.Evaluators}
 	types, err := s.outcomeTypes(tx)
 	if err != nil {
 		return nil, Validation{Issues: core.Issues{{Severity: "error", Code: "INTERNAL", Message: "the shared outcome types could not be read"}}}

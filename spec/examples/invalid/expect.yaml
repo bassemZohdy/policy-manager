@@ -145,3 +145,15 @@ cases:
 - file: table-without-columns.yaml
   layer: schema
   reason: a table needs at least one column
+- file: agent-leaf-enforcing.yaml
+  layer: semantic
+  reason: a policy with an agent leaf does not run in mode enforce (FR-6.4)
+- file: evaluator-as-body.yaml
+  layer: schema
+  reason: an evaluator leaf is a child of a rule set, not the body
+- file: evaluator-without-timeout.yaml
+  layer: schema
+  reason: an evaluator leaf states its timeout (FR-4.10)
+- file: evaluator-timeout-too-long.yaml
+  layer: semantic
+  reason: an evaluator leaf waits at most 30s

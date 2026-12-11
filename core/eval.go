@@ -1,11 +1,15 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -49,11 +53,18 @@ func (p *Policy) ConvertInput(input map[string]any) error {
 // input holds decoded JSON: map[string]any with json.Number, float64 or Go
 // integers for numbers.
 func (p *Policy) Evaluate(input map[string]any) Output {
+	return p.EvaluateContext(context.Background(), input)
+}
+
+// EvaluateContext is Evaluate for a policy with evaluator leaves: a leaf
+// is not waited for after ctx ends. A policy without leaves does not look
+// at ctx.
+func (p *Policy) EvaluateContext(ctx context.Context, input map[string]any) Output {
 	out := Output{
 		Obligations: []map[string]any{},
 		Trace:       Trace{Policy: p.ID, Version: p.Version, Bundle: DraftBundle, Mode: p.Mode, Evaluated: []TraceNode{}},
 	}
-	res := p.evaluateRules(input, &out.Trace.Evaluated)
+	res := p.evaluateRules(ctx, input, &out.Trace.Evaluated)
 
 	switch res.status {
 	case Fired:
@@ -89,7 +100,7 @@ func (p *Policy) Evaluate(input map[string]any) Output {
 
 // evaluateRules validates the input and evaluates the rules of the
 // policy: the result before the default and onIndeterminate are applied.
-func (p *Policy) evaluateRules(input map[string]any, trace *[]TraceNode) result {
+func (p *Policy) evaluateRules(ctx context.Context, input map[string]any, trace *[]TraceNode) result {
 	if input == nil {
 		input = map[string]any{}
 	}
@@ -101,12 +112,13 @@ func (p *Policy) evaluateRules(input map[string]any, trace *[]TraceNode) result 
 	if err != nil {
 		return result{status: Indeterminate, cause: CauseInvalidInput, message: err.Error()}
 	}
-	return p.eval(p.root, evalInput{raw: input, prepared: prepared}, trace, true)
+	return p.eval(p.root, evalInput{ctx: ctx, raw: input, prepared: prepared}, trace, true)
 }
 
 // evalInput is the input of one decision: as the caller sent it, for the
 // policies this one refers to, and as this policy's engine prepared it.
 type evalInput struct {
+	ctx      context.Context
 	raw      map[string]any
 	prepared any
 }
@@ -137,7 +149,7 @@ func evalReference(n *node, in evalInput, trace *[]TraceNode) result {
 		return result{status: Indeterminate, cause: cause, rule: n.id, message: text}
 	}
 	if n.refAnswer {
-		out := ref.Evaluate(in.raw)
+		out := ref.EvaluateContext(in.ctx, in.raw)
 		tn.DefaultApplied, tn.OnIndeterminateApplied, tn.Evaluated = out.Trace.DefaultApplied, out.Trace.OnIndeterminateApplied, out.Trace.Evaluated
 		switch out.Status {
 		case Fired:
@@ -155,7 +167,7 @@ func evalReference(n *node, in evalInput, trace *[]TraceNode) result {
 		}
 	} else {
 		var evaluated []TraceNode
-		res = ref.evaluateRules(in.raw, &evaluated)
+		res = ref.evaluateRules(in.ctx, in.raw, &evaluated)
 		tn.Evaluated = evaluated
 		if res.status == Indeterminate {
 			res = inner(res.cause, res.rule, res.message)
@@ -169,11 +181,117 @@ func evalReference(n *node, in evalInput, trace *[]TraceNode) result {
 	return res
 }
 
+// evalLeaf asks the evaluator of a leaf (FR-1.11). Whatever goes wrong is
+// INDETERMINATE at the node, with a cause that says what: the evaluator
+// failed, did not answer within the leaf's timeout, or was not asked
+// because its circuit is open or there is none here (FR-4.10). The rule
+// set around the leaf then does what it does with any child that could
+// not be evaluated.
+func (p *Policy) evalLeaf(n *node, in evalInput, trace *[]TraceNode) result {
+	l := n.leaf
+	res := p.askLeaf(n, in)
+	tn := TraceNode{Rule: n.id, Status: res.status, Error: res.message, Evaluator: l.name, EvaluatorType: l.typ}
+	*trace = append(*trace, tn)
+	return res
+}
+
+func (p *Policy) askLeaf(n *node, in evalInput) result {
+	l := n.leaf
+	ind := func(cause, format string, a ...any) result {
+		return result{status: Indeterminate, cause: cause, rule: n.id, message: fmt.Sprintf(format, a...)}
+	}
+	if l.ev == nil {
+		return ind(CauseEvaluatorUnavailable, "evaluator %s is not available here", l.name)
+	}
+	if !l.allow(time.Now()) {
+		return ind(CauseEvaluatorUnavailable, "evaluator %s failed %d times in a row and is not asked again for %s", l.name, l.failures, l.cooldown)
+	}
+	parent := in.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, l.timeout)
+	defer cancel()
+	type answer struct {
+		res evaluator.Result
+		err error
+	}
+	// The evaluator is not trusted to return when the deadline ends, so
+	// the decision does not wait for it.
+	done := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				done <- answer{err: fmt.Errorf("the evaluator panicked: %v", r)}
+			}
+		}()
+		res, err := l.ev.Evaluate(ctx, evaluator.Request{Policy: p.ID, Version: p.Version, Node: n.id, Input: in.raw, Params: l.params})
+		done <- answer{res, err}
+	}()
+	var a answer
+	select {
+	case a = <-done:
+	case <-ctx.Done():
+		a.err = ctx.Err()
+	}
+	if a.err != nil {
+		l.record(false, time.Now())
+		if errors.Is(a.err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded {
+			return ind(CauseEvaluatorTimeout, "evaluator %s did not answer within %s", l.name, l.timeout)
+		}
+		return ind(CauseEvaluatorError, "evaluator %s: %v", l.name, a.err)
+	}
+	l.record(true, time.Now())
+	switch a.res.Status {
+	case evaluator.NotApplicable:
+		return result{status: NotApplicable}
+	case evaluator.Fired:
+		outcome := toPlain(a.res.Outcome)
+		if msg := p.outcome.check(outcome); msg != "" {
+			return ind(CauseInvalidOutcome, "evaluator %s: %s", l.name, msg)
+		}
+		return result{status: Fired, outcome: outcome, reason: a.res.Reason, obligations: a.res.Obligations}
+	}
+	return ind(CauseEvaluatorError, "evaluator %s answered with the status %q, which is not FIRED or NOT_APPLICABLE", l.name, a.res.Status)
+}
+
+// allow says whether the leaf's evaluator may be asked now. While the
+// circuit is open it is not; when the cooldown is over one call is let
+// through, and its result closes the circuit or opens it again.
+func (l *leafEval) allow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.failed < l.failures {
+		return true
+	}
+	if now.Before(l.openUntil) {
+		return false
+	}
+	l.openUntil = now.Add(l.cooldown) // the trial; others wait for its result
+	return true
+}
+
+func (l *leafEval) record(ok bool, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ok {
+		l.failed = 0
+		return
+	}
+	l.failed++
+	if l.failed >= l.failures {
+		l.openUntil = now.Add(l.cooldown)
+	}
+}
+
 // eval evaluates a node and appends the evaluated rules to trace. Only the
 // root node's direct children are traced flat in Phase 1 (ADR-013).
 func (p *Policy) eval(n *node, in evalInput, trace *[]TraceNode, root bool) result {
 	if n.ref != nil {
 		return evalReference(n, in, trace)
+	}
+	if n.leaf != nil {
+		return p.evalLeaf(n, in, trace)
 	}
 	if !n.set {
 		res := p.evalRule(n, in)

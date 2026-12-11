@@ -301,8 +301,12 @@ type TraceNode struct {
 	DefaultApplied         bool         `protobuf:"varint,7,opt,name=default_applied,json=defaultApplied,proto3" json:"default_applied,omitempty"`
 	OnIndeterminateApplied bool         `protobuf:"varint,8,opt,name=on_indeterminate_applied,json=onIndeterminateApplied,proto3" json:"on_indeterminate_applied,omitempty"`
 	Evaluated              []*TraceNode `protobuf:"bytes,9,rep,name=evaluated,proto3" json:"evaluated,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Set on an evaluator leaf: the evaluator that was asked and its type
+	// (engine, classifier or agent).
+	Evaluator     *string `protobuf:"bytes,10,opt,name=evaluator,proto3,oneof" json:"evaluator,omitempty"`
+	EvaluatorType *string `protobuf:"bytes,11,opt,name=evaluator_type,json=evaluatorType,proto3,oneof" json:"evaluator_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *TraceNode) Reset() {
@@ -396,6 +400,20 @@ func (x *TraceNode) GetEvaluated() []*TraceNode {
 		return x.Evaluated
 	}
 	return nil
+}
+
+func (x *TraceNode) GetEvaluator() string {
+	if x != nil && x.Evaluator != nil {
+		return *x.Evaluator
+	}
+	return ""
+}
+
+func (x *TraceNode) GetEvaluatorType() string {
+	if x != nil && x.EvaluatorType != nil {
+		return *x.EvaluatorType
+	}
+	return ""
 }
 
 type Indeterminate struct {
@@ -710,7 +728,7 @@ const file_decision_api_proto_rawDesc = "" +
 	"\x0fdefault_applied\x18\x05 \x01(\bR\x0edefaultApplied\x128\n" +
 	"\x18on_indeterminate_applied\x18\x06 \x01(\bR\x16onIndeterminateApplied\x12B\n" +
 	"\tevaluated\x18\a \x03(\v2$.policymanager.decision.v1.TraceNodeR\tevaluated\x12N\n" +
-	"\rindeterminate\x18\b \x01(\v2(.policymanager.decision.v1.IndeterminateR\rindeterminate\"\xf0\x02\n" +
+	"\rindeterminate\x18\b \x01(\v2(.policymanager.decision.v1.IndeterminateR\rindeterminate\"\xe0\x03\n" +
 	"\tTraceNode\x12\x12\n" +
 	"\x04rule\x18\x01 \x01(\tR\x04rule\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x18\n" +
@@ -720,11 +738,17 @@ const file_decision_api_proto_rawDesc = "" +
 	"\aversion\x18\x06 \x01(\x03H\x02R\aversion\x88\x01\x01\x12'\n" +
 	"\x0fdefault_applied\x18\a \x01(\bR\x0edefaultApplied\x128\n" +
 	"\x18on_indeterminate_applied\x18\b \x01(\bR\x16onIndeterminateApplied\x12B\n" +
-	"\tevaluated\x18\t \x03(\v2$.policymanager.decision.v1.TraceNodeR\tevaluatedB\b\n" +
+	"\tevaluated\x18\t \x03(\v2$.policymanager.decision.v1.TraceNodeR\tevaluated\x12!\n" +
+	"\tevaluator\x18\n" +
+	" \x01(\tH\x03R\tevaluator\x88\x01\x01\x12*\n" +
+	"\x0eevaluator_type\x18\v \x01(\tH\x04R\revaluatorType\x88\x01\x01B\b\n" +
 	"\x06_errorB\t\n" +
 	"\a_policyB\n" +
 	"\n" +
-	"\b_version\"r\n" +
+	"\b_versionB\f\n" +
+	"\n" +
+	"_evaluatorB\x11\n" +
+	"\x0f_evaluator_type\"r\n" +
 	"\rIndeterminate\x12\x14\n" +
 	"\x05cause\x18\x01 \x01(\tR\x05cause\x12\x17\n" +
 	"\x04rule\x18\x02 \x01(\tH\x00R\x04rule\x88\x01\x01\x12\x1d\n" +

@@ -1,0 +1,24 @@
+# INVALID (schema): an evaluator leaf states its timeout (FR-4.10).
+id: evaluator-no-timeout
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - kind: evaluator
+      id: risk-check
+      evaluator: risk-engine
+      type: engine
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

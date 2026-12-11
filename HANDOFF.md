@@ -320,5 +320,25 @@ runtime and two production runtimes, and checks the audit log entry by
 entry. An approval performs the change, so the audit log has the change
 first and the approval right after it.
 
-Next in the backlog: FEAT-007 (Phase 4), to be decomposed from
-`docs/plans/FEAT-007-phase-4-pluggable-evaluators.md`.
+FEAT-007 (Phase 4) is decomposed into FEAT-007.1 to FEAT-007.7 in
+`TODO.md`.
+
+FEAT-007.1 is done (ADR-030, D26, Proposed): a rule set can hold an
+evaluator leaf (`kind: evaluator`, with `evaluator`, `type`, a required
+`timeout`, optional `params` and `breaker`). The contract is
+`core/evaluator` (Evaluator, Resolver, Registry, and Scripted for tests).
+Core calls a leaf in `askLeaf` (`core/eval.go`) with the timeout and the
+circuit breaker; failure, timeout and an open circuit are INDETERMINATE
+with the causes `EVALUATOR_ERROR`, `EVALUATOR_TIMEOUT` and
+`EVALUATOR_UNAVAILABLE`. `core.Options.Evaluators` decides how strict
+compile is: Verdict always passes a registry (empty unless
+`verdict.Options.Evaluators` is set), so a bundle naming an evaluator it
+does not have is refused; Studio passes none by default, checks the form
+only, and a test run there gets `EVALUATOR_UNAVAILABLE`. Nothing yet
+builds evaluators from configuration: that is FEAT-007.2. The vectors
+are `spec/conformance/policy/evaluators.yaml`, answered by the scripted
+evaluators of `conformance.Evaluators()`. Open: stubbed leaf answers for
+Studio test runs and saved test cases, and replay of decisions with a
+leaf (see ADR-030, open points).
+
+Next in the backlog: FEAT-007.2 (external engine leaves over HTTP).
