@@ -4,9 +4,12 @@ Snapshot: 2026-12-11.
 
 ## Status
 
-- **Phases 0 to 4 are complete** and recorded in `CHANGELOG.md`
-  (TASK-001 to TASK-003, TASK-009, FEAT-004 to FEAT-007).
-  **Phase 5 (FEAT-008) is next** in `TODO.md`.
+- **Phases 0 to 5 are complete** and recorded in `CHANGELOG.md`
+  (TASK-001 to TASK-003, TASK-009, FEAT-004 to FEAT-008).
+  `TODO.md` is empty: the roadmap of the README is built. What is open
+  is the owner's: ADR-017 to ADR-040 are Proposed, and
+  `docs/ecosystem.md` lists what was never verified (container images,
+  the CI workflow, the operator as a pod, the mirror across regions).
 - What exists: the evaluation core and bundles (`core/`), Verdict with HTTP
   and gRPC (`verdict/`), Studio with its Registry and API (`studio-api/`), the
   web UI (`studio-ui/`, built into the Studio binary), the Compose quickstart
@@ -460,3 +463,7 @@ table `pm_overrides`, removed with the decisions by `PurgeDecisions`).
 The UI has an Analytics tab on a policy and an override form on a
 decision. Records of runtimes before this change have no `decidedBy`
 and are attributed only when one rule fired.
+
+FEAT-008.7 is done and closes Phase 5: `docs/ecosystem.md` says how the
+mirror, the SDKs, GitOps, the operator and the analytics fit together,
+what was verified and what was not.

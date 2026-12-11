@@ -26,6 +26,8 @@ Decomposed 2026-12-11 into FEAT-008.1 to FEAT-008.7 in `TODO.md`:
 6. Feedback analytics from stored decisions, and a record of human overrides.
 7. A guide that puts the five together.
 
+Done 2026-12-11. The guide that puts the five together is `docs/ecosystem.md`.
+
 SDKs are clients of Verdict's HTTP decision interface. The in-process library (ADR-035) stays Go only. The operator and GitOps publish through Studio's API, so every gate of Studio applies to them.
 
 ## Out of scope
@@ -34,7 +36,7 @@ New governance or evaluator capabilities (Phases 3 and 4).
 
 ## Decisions
 
-None recorded yet.
+ADR-036 (mirror), ADR-037 (SDKs), ADR-038 (GitOps), ADR-039 (operator) and ADR-040 (analytics), all Proposed.
 
 ## Open questions
 
