@@ -71,3 +71,30 @@ jobs:
           npm install --no-save playwright@1.49.1
           npx playwright install --with-deps chromium
           npm run e2e
+
+  # The quickstart exactly as a new user runs it: build the images, start the
+  # stack, and expect every demo request to get its decision.
+  quickstart:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Start the stack
+        run: docker compose up -d --build
+      - name: Demo requests
+        run: docker compose run --rm demo try
+      - name: Images run as a non-root user
+        run: |
+          for s in studio verdict; do
+            user=$(docker inspect --format '{{.Config.User}}' "$(docker compose ps -q $s)")
+            echo "$s runs as $user"
+            case "$user" in ""|0|0:*|root|root:*) echo "$s runs as root"; exit 1;; esac
+          done
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose down -v

@@ -1,0 +1,42 @@
+# The demo requests: what `pmdemo try` sends to Verdict and what it expects
+# back. `expect` lists the fields of the decision that must match.
+- name: Guardrail blocks an email to an outside domain
+  policy: agent-tool-guardrail
+  input: { tool: send_email, recipientDomain: external.com }
+  expect: { status: FIRED, outcome: DENY, reason: External email is not allowed }
+- name: Guardrail asks for approval on a large transfer
+  policy: agent-tool-guardrail
+  input: { tool: transfer, amount: 5000 }
+  expect: { status: FIRED, outcome: MODIFY }
+- name: Guardrail allows what no rule mentions (default ALLOW)
+  policy: agent-tool-guardrail
+  input: { tool: search }
+  expect: { status: FIRED, outcome: ALLOW }
+- name: Guardrail fails closed on an input it cannot read
+  policy: agent-tool-guardrail
+  input: { tool: 42 }
+  expect: { outcome: DENY, reason: Input does not match the input schema }
+- name: Security rule lets the owner read
+  policy: records-access
+  input: { action: read, user: dana, resource: { owner: dana } }
+  expect: { status: FIRED, outcome: ALLOW }
+- name: Security rule lets an auditor read
+  policy: records-access
+  input: { action: read, user: sam, roles: [auditor], resource: { owner: dana } }
+  expect: { status: FIRED, outcome: ALLOW }
+- name: Security rule denies everything else (default DENY)
+  policy: records-access
+  input: { action: delete, user: sam, resource: { owner: dana } }
+  expect: { status: FIRED, outcome: DENY, reason: No rule allows this access }
+- name: Business rule charges the flat fee
+  policy: transfer-fee
+  input: { amount: 200, tier: standard }
+  expect: { status: FIRED, outcome: 2.5 }
+- name: Business rule computes 0.1 % on a large transfer
+  policy: transfer-fee
+  input: { amount: 20000, tier: standard }
+  expect: { status: FIRED, outcome: 20 }
+- name: Business rule is free for premium
+  policy: transfer-fee
+  input: { amount: 20000, tier: premium }
+  expect: { status: FIRED, outcome: 0 }

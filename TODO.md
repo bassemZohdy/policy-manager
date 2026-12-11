@@ -22,11 +22,10 @@
   - [x] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
     - Done when: a policy can be created from scratch using only the UI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.4
-  - [/] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes
+  - [x] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes
     - Done when: all three policies run on the same engine with no code change; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.4
-    - State: next: decompose
-  - [ ] **FEAT-004.7** · mid · Validation: e2e test in CI, resilience tests, benchmark harness with baseline, conformance in both components, default-posture e2e
+  - [/] **FEAT-004.7** · mid · Validation: e2e test in CI, resilience tests, benchmark harness with baseline, conformance in both components, default-posture e2e
     - Done when: stop-Studio-Verdict-keeps-answering and bad-bundle-rejected cases are automated; benchmark compares HTTP and gRPC and the targets in README section 5.10, recording profiles if p99 targets are missed; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.6
     - State: next: decompose

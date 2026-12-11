@@ -1,0 +1,32 @@
+# Demo policy 2 of 3: a security rule. Nothing is allowed unless a rule says
+# so: the default is DENY, and a failure also denies.
+id: records-access
+description: Who may read a record
+scope: { kind: data-access }
+inputSchema:
+  type: object
+  required: [action, user, resource]
+  properties:
+    action: { type: string, enum: [read, write, delete] }
+    user: { type: string }
+    roles: { type: array, items: { type: string } }
+    resource:
+      type: object
+      required: [owner]
+      properties:
+        owner: { type: string }
+language: cel@1
+outcomeType: { kind: enum, values: [ALLOW, DENY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: owner-can-read
+      when: input.action == "read" && input.user == input.resource.owner
+      then: { outcome: ALLOW }
+    - id: auditor-can-read
+      when: input.action == "read" && has(input.roles) && "auditor" in input.roles
+      then: { outcome: ALLOW, reason: Auditors may read every record }
+default: { outcome: DENY, reason: No rule allows this access }
+onIndeterminate: fail-closed
+mode: enforce

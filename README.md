@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: Phase 0 specifications are written and the evaluation core runs them; Verdict, Studio and the UI are not built yet.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: Phase 1 in progress. Verdict, Studio and its web UI run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). Benchmarks and the Phase 1 validation pass are still open.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -525,12 +525,13 @@ Per D1 (ADR-008); created by TASK-002.1.
 ```
 /spec          policy JSON Schema, output contract, decision API, engine interface, conformance vectors
 /core          evaluation core shared by Studio and Verdict: engines, registry, bundles, decision service, conformance runner
-/verdict       decision runtime (not built yet)
-/studio-api    control-plane backend (not built yet)
-/studio-ui     web interface (not built yet)
+/verdict       decision runtime: HTTP and gRPC interfaces, bundle sync, metrics, decision log
+/studio-api    control-plane backend: management API, Registry, bundle endpoint; serves the built UI
+/studio-ui     web interface sources (built into studio-api/ui/dist)
+/e2e           Studio and Verdict tested together
 /bench         benchmark harness and baseline results
 /config        configuration schema and loader, example files and built-in purpose profiles
-/deploy        Docker Compose, later Helm and manifests
+/deploy        Docker Compose quickstart and the demo policies; later Helm and manifests
 /docs/adr      decision records
 /docs          configuration reference (generated from the configuration schema)
 ```
