@@ -410,3 +410,12 @@ request to its upstream and answers from memory (and `cache.dir`) when
 the upstream fails; `docs/mirror.md` is the guide. `e2e/images_test.go`
 checks that each Dockerfile copies every package its binary imports: the
 Verdict and Studio images had missed `evaluators/` since FEAT-007.2.
+
+FEAT-008.2 is done (ADR-037, D33, Proposed): `sdk/` holds the SDKs and
+their conformance harness. `sdk/harness_test.go` (package `sdk` of the
+main module) starts a Verdict and runs the policy vectors through each
+SDK's driver program; `sdk/README.md` has the driver protocol. `sdk/go`
+is a module of its own, so `go test ./...` at the root does not reach
+it: `sdk/check.sh` (called by `.todo/check.sh`) runs each SDK's own
+tests. `PM_SDK_REQUIRE` turns a missing toolchain from a skip into a
+failure.

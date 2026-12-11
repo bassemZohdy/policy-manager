@@ -338,7 +338,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-6.3 | Classifier leaf for content guardrails. A classifier leaf sends one text of the input, gets a score per label, and the thresholds in the policy decide; the scores are in the trace (ADR-032). | 4 |
 | FR-6.4 | Agent leaf, shadow or advisory only. Promotion to enforce is reviewed. Deterministic leaves run first so the agent is called only when they have not already decided. An agent leaf is last in a first-match rule set; a version enforces only with the record of the review that approved it, which Studio requires for such a publish even where review is otherwise off (ADR-033). | 4 |
 | FR-6.5 | Adapters: Envoy ext_authz and an agent-gateway guardrail webhook. Each is a mapping on the decision service behind its own flag; an advisory policy never blocks through an adapter ([spec/ext-authz.md](spec/ext-authz.md), [spec/guardrail-webhook.md](spec/guardrail-webhook.md), ADR-034). | 4 |
-| FR-6.6 | SDKs for common languages. | 5 |
+| FR-6.6 | SDKs for common languages. Thin clients of the HTTP decision interface for Go and Python, with one rule (only a decision is a decision) and one harness that runs the conformance vectors through each ([sdk/README.md](sdk/README.md), ADR-037). | 5 |
 | FR-6.7 | GitOps: policies as code synchronised from Git. | 5 |
 | FR-6.8 | Kubernetes CRD and operator. | 5 |
 | FR-6.9 | Condition engines implement a documented engine interface: compile once, evaluate thread-safely and without side effects, return errors as values, report capabilities. | 1 |
@@ -518,6 +518,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D30 | ext_authz and guardrail adapters | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict is an Envoy external authorization service on the gRPC listener and answers a guardrail webhook on the HTTP listener; through every adapter an advisory policy answers yes and its word is passed along as advice, which changes the AuthZEN adapter ([ADR-034](docs/adr/034-ext-authz-and-guardrail-adapters.md)). |
 | D31 | In-process library | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: package `embedded` is the decision service with Verdict's bundle checks and nothing in the background; bundle sync, the decision log and metrics belong to the host program ([ADR-035](docs/adr/035-in-process-library.md)). |
 | D32 | Bundle mirror | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a relay that asks Studio for every bundle request while it can, so that rollouts and the fleet view work through it, and answers from what it kept while it cannot; it holds no signing key ([ADR-036](docs/adr/036-bundle-mirror.md)). |
+| D33 | Client SDKs | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: hand-written thin HTTP clients without dependencies, in which a failure is always an error and never a decision, all tested by one harness against a running Verdict ([ADR-037](docs/adr/037-client-sdks.md)). |
 
 Where each decision is recorded:
 
@@ -552,6 +553,7 @@ Where each decision is recorded:
 | D30 | ADR-034 |
 | D31 | ADR-035 |
 | D32 | ADR-036 |
+| D33 | ADR-037 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.
