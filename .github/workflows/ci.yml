@@ -45,3 +45,29 @@ jobs:
           go-version-file: go.mod
       - name: Conformance suite
         run: go test -count=1 -v ./spec/ ./core/conformance/ ./core/registry/ ./verdict/
+
+  # The Studio UI: types, a build that matches the committed dist, and a
+  # browser test that authors, tests and publishes a policy using only the UI.
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio-ui
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: studio-ui/package-lock.json
+      - run: npm ci
+      - name: Type-check, build, and verify the committed dist
+        run: npm run check
+      - name: Browser test
+        run: |
+          npm install --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+          npm run e2e

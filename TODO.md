@@ -19,11 +19,10 @@
   - [x] **FEAT-004.4** · mid · Studio API: registry with immutable versions, draft CRUD, validate, test-run, publish, bundle endpoint with ETag, minimal auth, profiles endpoint
     - Done when: publishing an invalid draft is refused and unchanged bundle returns 304; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1, FEAT-004.2
-  - [/] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
+  - [x] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
     - Done when: a policy can be created from scratch using only the UI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.4
-    - State: next: decompose
-  - [ ] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes
+  - [/] **FEAT-004.6** · low · Packaging and demo: one-command compose, three demo policies including a default-deny security rule, quickstart under 10 minutes
     - Done when: all three policies run on the same engine with no code change; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.4
     - State: next: decompose
