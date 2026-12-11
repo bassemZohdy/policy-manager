@@ -40,6 +40,19 @@ type Bundle struct {
 	CreatedAt time.Time
 }
 
+// AuditEntry records one change made through Studio: who, what and when
+// (FR-2.13). Entries are written in the transaction of the change they
+// describe, so there is no change without its entry and no entry without
+// its change. They are never updated or removed.
+type AuditEntry struct {
+	Seq      int64          `json:"seq"` // assigned by the store, ascending
+	Time     time.Time      `json:"time"`
+	Actor    string         `json:"actor"`
+	Action   string         `json:"action"`
+	PolicyID string         `json:"policy"`
+	Details  map[string]any `json:"details,omitempty"`
+}
+
 // Store is the Registry repository port (ADR-012, ADR-015). The adapters
 // are PostgreSQL and memory. All access goes through a transaction, so an
 // operation such as publish is applied completely or not at all.
@@ -66,6 +79,11 @@ type Tx interface {
 	PutBundle(b Bundle) error
 	Tests(id string) (json.RawMessage, error) // the saved test cases of a policy; nil when there are none
 	PutTests(id string, doc json.RawMessage) error
+	AddAudit(e AuditEntry) error
+	// Audit returns entries newest first: of one policy, or of all when
+	// policyID is empty; only those with seq below before when it is
+	// positive; at most limit.
+	Audit(policyID string, before int64, limit int) ([]AuditEntry, error)
 	CurrentBundle() (*Bundle, error) // nil until the first publish
 }
 
@@ -84,6 +102,7 @@ type memData struct {
 	versions map[string][]Version // ascending
 	bundle   *Bundle
 	tests    map[string]json.RawMessage
+	audit    []AuditEntry // ascending
 }
 
 // NewMemoryStore returns an empty in-memory Registry.
@@ -96,6 +115,7 @@ func (d memData) clone() memData {
 	for k, v := range d.tests {
 		c.tests[k] = v
 	}
+	c.audit = append([]AuditEntry(nil), d.audit...)
 	for k, v := range d.drafts {
 		c.drafts[k] = v
 	}
@@ -230,6 +250,26 @@ func (t *memTx) PutTests(id string, doc json.RawMessage) error {
 	}
 	t.d.tests[id] = doc
 	return nil
+}
+
+func (t *memTx) AddAudit(e AuditEntry) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	e.Seq = int64(len(t.d.audit)) + 1
+	t.d.audit = append(t.d.audit, e)
+	return nil
+}
+
+func (t *memTx) Audit(policyID string, before int64, limit int) ([]AuditEntry, error) {
+	out := []AuditEntry{}
+	for i := len(t.d.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		e := t.d.audit[i]
+		if (policyID == "" || e.PolicyID == policyID) && (before <= 0 || e.Seq < before) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func (t *memTx) CurrentBundle() (*Bundle, error) { return t.d.bundle, nil }

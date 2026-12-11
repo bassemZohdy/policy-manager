@@ -24,6 +24,8 @@ export interface TestCase { name: string; input: Record<string, unknown>; expect
 export interface TestReport { passed: boolean; total: number; failed: number; results: { name: string; passed: boolean; failures?: string[]; output: Output }[] }
 export interface Change { path: string; op: 'added' | 'removed' | 'changed' | 'moved'; from?: unknown; to?: unknown }
 
+export interface AuditEntry { seq: number; time: string; actor: string; action: string; policy: string; details?: Record<string, unknown> }
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string, public details?: { issues?: Issue[] }) {
     super(message);
@@ -76,5 +78,6 @@ export const api = {
   runTests: (id: string) => call<TestReport>('POST', `/v1/policies/${id}/tests/run`),
   diff: (id: string, from: string, to: string) => call<{ changes: Change[] }>('GET', `/v1/policies/${id}/diff?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`).then(r => r.changes),
   rollback: (id: string, version: number, revision?: number) => call<Draft>('POST', `/v1/policies/${id}/rollback`, revision === undefined ? { version } : { version, revision }),
+  listAudit: (id: string) => call<{ entries: AuditEntry[] }>('GET', `/v1/audit?policy=${encodeURIComponent(id)}&limit=50`).then(r => r.entries),
   listProfiles: () => call<{ profiles: Profile[] }>('GET', '/v1/profiles').then(r => r.profiles),
 };

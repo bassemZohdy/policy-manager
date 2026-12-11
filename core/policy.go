@@ -79,6 +79,16 @@ type Policy struct {
 	def         fixedOutcome
 	onInd       onIndeterminate
 	ruleCount   int
+	redaction   *Redaction
+}
+
+// Redaction is what the policy keeps out of the decision log; nil when it
+// keeps nothing out.
+func (p *Policy) Redaction() *Redaction {
+	if p == nil {
+		return nil
+	}
+	return p.redaction
 }
 
 type outcomeType struct {
@@ -186,6 +196,10 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		p.Version = int(i)
 	}
 	p.Mode, _ = doc["mode"].(string)
+	if l, ok := doc["log"].(map[string]any); ok {
+		list, _ := l["redact"].([]any)
+		p.redaction = newRedaction(list)
+	}
 	p.Language, _ = doc["language"].(string)
 
 	// 2. Semantic rules (spec/policy.md).

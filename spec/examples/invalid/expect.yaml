@@ -121,6 +121,9 @@ cases:
 - file: priority-not-used.yaml
   layer: semantic
   reason: priority is only allowed on the children of a priority rule set
+- file: log-redact-trace.yaml
+  layer: schema
+  reason: log.redact points below /input, or at the outcome, reason or obligations of the output
 - file: table-unknown-column.yaml
   layer: semantic
   reason: a cell must sit under one of the table's columns

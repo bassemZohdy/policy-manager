@@ -37,7 +37,12 @@ Snapshot: 2026-12-11.
   to confirm: test cases are stored per policy beside it, not per version and
   not in the bundle; a rollback replaces the draft and is published as a new
   version through the same gate; `pm` reads `POLICY_STUDIO_URL` and
-  `POLICY_STUDIO_TOKEN`.
+  `POLICY_STUDIO_TOKEN`. FEAT-005.5, the audit log (`GET /v1/audit`, the
+  Activity list in the UI) and `log.redact` in the policy. To know: until
+  FEAT-005.7 brings named identities, the actor of every audit entry is
+  `api-token` (or `anonymous` without authentication), so the log says what
+  and when but cannot tell two people apart. Redaction is part of the policy
+  document, not of Verdict's configuration; that is a choice to confirm.
 
 ## Not verified
 
@@ -107,6 +112,6 @@ is at the top of `spec/decision-api.proto`.
 
 ## Where to start next
 
-FEAT-005.5 (audit log and decision-log redaction) is the next task in `TODO.md`. FEAT-005.6
+FEAT-005.6 (signed bundles) is the next task and starts with an ADR in `TODO.md`. FEAT-005.6
 (signed bundles) and FEAT-005.7 (OIDC, mTLS, JWT) each start with a decision
 the owner should see: the signing scheme needs its own ADR.

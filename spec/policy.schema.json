@@ -70,7 +70,21 @@
         }
       ]
     },
-    "mode": { "enum": ["enforce", "shadow", "advisory"] }
+    "mode": { "enum": ["enforce", "shadow", "advisory"] },
+    "log": {
+      "description": "What this policy keeps out of the decision log (FR-5.3). It never changes a decision or what the caller receives.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "redact": {
+          "description": "JSON pointers to values that are replaced by [REDACTED] before a decision record leaves Verdict: below /input, or /output/outcome, /output/reason and /output/obligations. The segment * stands for every key or element.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 100,
+          "items": { "type": "string", "pattern": "^/(input/.+|output/(outcome|reason|obligations)(/.+)?)$", "maxLength": 500 }
+        }
+      }
+    }
   },
   "allOf": [
     {

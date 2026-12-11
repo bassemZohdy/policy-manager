@@ -129,9 +129,16 @@ func (s *Service) Bundle() *bundle.Loaded { return s.current.Load() }
 // Decide answers one request. A decision of any status is a success; an
 // *Error means the request could not be answered.
 func (s *Service) Decide(req Request) (core.Output, *Error) {
+	out, _, err := s.DecideWith(req)
+	return out, err
+}
+
+// DecideWith is Decide that also returns the policy that answered, for
+// callers that need its settings, such as what it keeps out of the log.
+func (s *Service) DecideWith(req Request) (core.Output, *core.Policy, *Error) {
 	b := s.current.Load()
 	if b == nil {
-		return core.Output{}, &Error{Code: NoBundle, Message: "no bundle is loaded"}
+		return core.Output{}, nil, &Error{Code: NoBundle, Message: "no bundle is loaded"}
 	}
 	return decideIn(b, req)
 }
@@ -141,6 +148,7 @@ func (s *Service) Decide(req Request) (core.Output, *Error) {
 type BatchResult struct {
 	Request Request
 	Output  core.Output
+	Policy  *core.Policy // the policy that answered; nil with Err
 	Err     *Error
 }
 
@@ -187,23 +195,23 @@ func (s *Service) DecideBatch(items []any) []BatchResult {
 			results[i].Err = &Error{Code: NoBundle, Message: "no bundle is loaded"}
 		default:
 			results[i].Request = req
-			results[i].Output, results[i].Err = decideIn(b, req)
+			results[i].Output, results[i].Policy, results[i].Err = decideIn(b, req)
 		}
 	}
 	return results
 }
 
-func decideIn(b *bundle.Loaded, req Request) (core.Output, *Error) {
+func decideIn(b *bundle.Loaded, req Request) (core.Output, *core.Policy, *Error) {
 	p, found := b.Policy(req.Policy, req.Version)
 	if !found {
-		return core.Output{}, &Error{Code: PolicyNotFound, Message: fmt.Sprintf("policy %q is not in the loaded bundle", req.Policy)}
+		return core.Output{}, nil, &Error{Code: PolicyNotFound, Message: fmt.Sprintf("policy %q is not in the loaded bundle", req.Policy)}
 	}
 	if p == nil {
-		return core.Output{}, &Error{Code: VersionNotFound, Message: fmt.Sprintf("policy %q has no version %d in the loaded bundle", req.Policy, req.Version)}
+		return core.Output{}, nil, &Error{Code: VersionNotFound, Message: fmt.Sprintf("policy %q has no version %d in the loaded bundle", req.Policy, req.Version)}
 	}
 	out := p.Evaluate(req.Input)
 	out.Trace.Bundle = b.Hash
-	return out, nil
+	return out, p, nil
 }
 
 // DecideValue validates a decoded request and answers it. It is the entry

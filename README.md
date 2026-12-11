@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -284,7 +284,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-2.10 | Static analysis warnings: gaps, overlaps, unreachable rules, conflicts. | 2 |
 | FR-2.11 | Environments (for example dev, staging, prod) and promotion between them. | 2 |
 | FR-2.12 | Fleet view: runtime instances, active bundle, last sync, health. | 2 |
-| FR-2.13 | Audit log of every change: who, what, when. | 2 |
+| FR-2.13 | Audit log of every change: who, what, when. Entries are written with the change and cannot be edited or removed. | 2 |
 | FR-2.14 | OIDC authentication and RBAC (author, reviewer, publisher, viewer, admin). | 2 |
 | FR-2.15 | Review and approval workflow before publish or promotion. | 3 |
 | FR-2.16 | Decision log explorer with filters and a per-decision trace view. | 3 |
@@ -324,7 +324,7 @@ Each requirement has the phase in which it is planned. Phases are described in s
 |---|---|---|
 | FR-5.1 | Every decision emits a structured record: timestamp, policy, version, bundle hash, input, output, trace, latency, caller identity. Phase 1 writes JSON lines to stdout. | 1 |
 | FR-5.2 | Logging is asynchronous and never blocks a decision. A bounded buffer drops and counts overflow. | 2 |
-| FR-5.3 | Per-policy field redaction or masking in logs. | 2 |
+| FR-5.3 | Per-policy field redaction or masking in logs: `log.redact` in the policy ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-5.4 | Log shipping to a store, with retention settings. | 3 |
 | FR-5.5 | Replay: re-run historical inputs against another policy version (what-if). | 3 |
 | FR-5.6 | Feedback analytics: rules that fire often, conflict, or are overridden by humans, feeding reviewed changes. Changes are never applied automatically. | 5 |

@@ -23,6 +23,7 @@ which Studio assigns on publish. Unknown fields are rejected.
 | `default` | `none`, or `{ outcome, reason? }`. Required and explicit (ADR-006). |
 | `onIndeterminate` | `error`, `{ outcome, reason? }`, or for decision enums the aliases `fail-closed` and `fail-open`. `escalate` is reserved for Phase 3. |
 | `mode` | `enforce`. `shadow` and `advisory` are reserved for Phase 3. |
+| `log` | Optional. `redact` lists what the policy keeps out of the decision log; see "Decision log" below. |
 
 ## Semantic rules
 
@@ -247,6 +248,28 @@ outcome carries none. `trace.evaluated` lists the rules that were evaluated,
 in order, each with its status; rules that were not reached are absent.
 `trace.indeterminate.message` and `trace.evaluated[].error` hold detail
 whose text depends on the engine and is not part of the contract.
+
+## Decision log
+
+`log.redact` is a list of JSON pointers to values that must not leave the
+runtime in a decision record (FR-5.3). It belongs to the policy because the
+author knows which fields are sensitive, and it travels in the bundle, so
+every runtime that decides with the policy hides the same values.
+
+- A pointer starts with `/input/`, or is `/output/outcome`, `/output/reason`
+  or `/output/obligations`, or a path below `outcome` or `obligations`.
+  Status and trace cannot be redacted: a record always says what was
+  decided and by which rule.
+- The segment `*` stands for every key of an object and every element of a
+  list: `/input/items/*/token`.
+- The value is replaced by the string `[REDACTED]`, whatever its type. A
+  pointer to something that is not in a given record changes nothing.
+- When a policy redacts anything, the free-text detail of the trace
+  (`trace.indeterminate.message`, `trace.evaluated[].error`) is replaced too,
+  because an engine may quote input values in an error message.
+
+Redaction applies to the record handed to a decision sink, and to nothing
+else: the decision, and the output the caller receives, are never changed.
 
 ## The language `cel@1`
 

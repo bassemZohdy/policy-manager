@@ -292,8 +292,9 @@ func (r *Runtime) decide(iface, caller string, request func() (service.Request, 
 	start := time.Now()
 	req, perr := request()
 	var out core.Output
+	var policy *core.Policy
 	if perr == nil {
-		out, perr = r.svc.Decide(req)
+		out, policy, perr = r.svc.DecideWith(req)
 	}
 	took := time.Since(start)
 	r.metrics.observe("verdict_decision_duration_seconds", labels("interface", iface), took.Seconds())
@@ -302,7 +303,7 @@ func (r *Runtime) decide(iface, caller string, request func() (service.Request, 
 		return out, perr
 	}
 	r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", out.Trace.Policy, "status", out.Status))
-	r.dlog.log(iface, caller, req.Input, out, took, r.now())
+	r.dlog.log(iface, caller, req.Input, out, policy.Redaction(), took, r.now())
 	return out, nil
 }
 
@@ -329,7 +330,7 @@ func (r *Runtime) decideBatch(iface, caller string, parse func() ([]any, *servic
 			continue
 		}
 		r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", br.Output.Trace.Policy, "status", br.Output.Status))
-		r.dlog.log(iface, caller, br.Request.Input, br.Output, each, now)
+		r.dlog.log(iface, caller, br.Request.Input, br.Output, br.Policy.Redaction(), each, now)
 	}
 	return results, nil
 }

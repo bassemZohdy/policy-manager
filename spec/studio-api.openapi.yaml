@@ -524,6 +524,45 @@ paths:
                       mode: enforce
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/audit:
+    get:
+      tags: [operations]
+      operationId: listAudit
+      summary: The audit log, newest first
+      description: |
+        Every change made through this API has one entry: who, what and when
+        (FR-2.13). An entry is written in the same transaction as its change
+        and is never updated or removed. `actor` is the identity behind the
+        credentials of the request: `api-token` for the shared token, and
+        `anonymous` when the API runs without authentication.
+
+        Actions: `policy.create`, `draft.save`, `draft.discard`,
+        `policy.publish`, `policy.rollback`, `tests.replace`.
+      parameters:
+        - { name: policy, in: query, required: false, schema: { type: string }, description: Only the entries of this policy. }
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 }, description: Only entries with a lower seq. Pass the seq of the last entry to read the next page. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEntry' }
+              examples:
+                entries:
+                  value:
+                    entries:
+                      - { seq: 12, time: '2026-12-11T10:32:00Z', actor: api-token, action: policy.publish, policy: maintenance-window, details: { version: 3, revision: 4, testCases: 2, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' } }
+                      - { seq: 11, time: '2026-12-11T10:31:00Z', actor: api-token, action: draft.save, policy: maintenance-window, details: { revision: 4, valid: true } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
   /v1/validate:
     post:
       tags: [authoring]
@@ -826,6 +865,17 @@ components:
               passed: { type: boolean }
               failures: { type: array, items: { type: string }, description: One line per expected part that differs. }
               output: { $ref: 'output.schema.json' }
+    AuditEntry:
+      type: object
+      additionalProperties: false
+      required: [seq, time, actor, action, policy]
+      properties:
+        seq: { type: integer, minimum: 1, description: Ascending, in the order the changes were made. }
+        time: { type: string, format: date-time }
+        actor: { type: string }
+        action: { enum: [policy.create, draft.save, draft.discard, policy.publish, policy.rollback, tests.replace] }
+        policy: { type: string }
+        details: { type: object, description: 'What changed: the revision, the version, the bundle, the number of test cases.' }
     Diff:
       type: object
       additionalProperties: false

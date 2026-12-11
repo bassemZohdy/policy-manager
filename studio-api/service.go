@@ -93,6 +93,54 @@ type Service struct {
 	Now            func() time.Time
 }
 
+// The actions of the audit log (FR-2.13).
+const (
+	ActionCreate   = "policy.create"
+	ActionSave     = "draft.save"
+	ActionDiscard  = "draft.discard"
+	ActionPublish  = "policy.publish"
+	ActionRollback = "policy.rollback"
+	ActionTests    = "tests.replace"
+)
+
+type actorKey struct{}
+
+// WithActor names who is making the changes carried out with ctx. The
+// transport adapter sets it from the credentials of the request.
+func WithActor(ctx context.Context, actor string) context.Context {
+	return context.WithValue(ctx, actorKey{}, actor)
+}
+
+func actorOf(ctx context.Context) string {
+	if a, _ := ctx.Value(actorKey{}).(string); a != "" {
+		return a
+	}
+	return "unknown"
+}
+
+// audit records a change in the transaction that makes it.
+func (s *Service) audit(ctx context.Context, tx Tx, action, id string, details map[string]any) error {
+	return tx.AddAudit(AuditEntry{Time: s.now(), Actor: actorOf(ctx), Action: action, PolicyID: id, Details: details})
+}
+
+// ListAudit returns the audit log, newest first: of one policy, or of
+// every policy when id is empty. before continues a listing from the seq of
+// its last entry.
+func (s *Service) ListAudit(ctx context.Context, id string, before int64, limit int) ([]AuditEntry, *Error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	var out []AuditEntry
+	err := s.Store.View(ctx, func(tx Tx) (err error) {
+		out, err = tx.Audit(id, before, limit)
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
 var policyID = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
 
 func validID(id string) bool { return len(id) <= maxPolicyIDChars && policyID.MatchString(id) }
@@ -296,7 +344,10 @@ func (s *Service) CreatePolicy(ctx context.Context, raw json.RawMessage) (*Draft
 		} else if e := internal(err); e.Code != CodeNotFound {
 			return err
 		}
-		return tx.PutDraft(d)
+		if err := tx.PutDraft(d); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, ActionCreate, id, map[string]any{"revision": d.Revision, "valid": d.Valid})
 	})
 	if err != nil {
 		return nil, internal(err)
@@ -381,7 +432,14 @@ func (s *Service) SaveDraft(ctx context.Context, id string, raw json.RawMessage,
 		} else {
 			d.BasedOnVersion = latest.Version
 		}
-		return tx.PutDraft(d)
+		if err := tx.PutDraft(d); err != nil {
+			return err
+		}
+		action, details := ActionSave, map[string]any{"revision": d.Revision, "valid": d.Valid}
+		if from, ok := ctx.Value(rollbackKey{}).(int); ok {
+			action, details["fromVersion"] = ActionRollback, from
+		}
+		return s.audit(ctx, tx, action, id, details)
 	})
 	if err != nil {
 		return nil, internal(err)
@@ -399,7 +457,10 @@ func (s *Service) DeleteDraft(ctx context.Context, id string) *Error {
 		if cur == nil {
 			return errf(CodeNotFound, "policy '%s' has no draft", id)
 		}
-		return tx.DeleteDraft(id)
+		if err := tx.DeleteDraft(id); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, ActionDiscard, id, map[string]any{"revision": cur.Revision})
 	})
 	if err != nil {
 		return internal(err)
@@ -487,6 +548,9 @@ func (s *Service) Publish(ctx context.Context, id string, revision *int) (*Versi
 			return err
 		}
 		if err := tx.DeleteDraft(id); err != nil {
+			return err
+		}
+		if err := s.audit(ctx, tx, ActionPublish, id, map[string]any{"version": next, "bundle": hash, "revision": draft.Revision, "testCases": len(cases)}); err != nil {
 			return err
 		}
 		out = &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash}
@@ -581,8 +645,10 @@ func (s *Service) PutTests(ctx context.Context, id string, raw json.RawMessage) 
 			return err
 		}
 		var err error
-		out, err = testsView(id, raw)
-		return err
+		if out, err = testsView(id, raw); err != nil {
+			return err
+		}
+		return s.audit(ctx, tx, ActionTests, id, map[string]any{"testCases": len(out.Tests)})
 	})
 	if err != nil {
 		return nil, internal(err)
@@ -706,8 +772,10 @@ func (s *Service) Rollback(ctx context.Context, id string, version int, revision
 	if err != nil {
 		return nil, internal(err)
 	}
-	return s.SaveDraft(ctx, id, raw, revision)
+	return s.SaveDraft(context.WithValue(ctx, rollbackKey{}, version), id, raw, revision)
 }
+
+type rollbackKey struct{}
 
 // ListVersions returns the history of a policy, newest first.
 func (s *Service) ListVersions(ctx context.Context, id string) ([]VersionSummary, *Error) {

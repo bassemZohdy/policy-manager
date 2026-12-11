@@ -47,6 +47,21 @@ var migrations = []string{
 		document   text NOT NULL,
 		updated_at timestamptz NOT NULL DEFAULT now()
 	);`,
+	`CREATE TABLE pm_audit (
+		seq       bigserial PRIMARY KEY,
+		at        timestamptz NOT NULL,
+		actor     text NOT NULL,
+		action    text NOT NULL,
+		policy_id text NOT NULL,
+		details   text NOT NULL
+	);
+	CREATE INDEX pm_audit_policy ON pm_audit (policy_id, seq);
+	CREATE FUNCTION pm_audit_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		RAISE EXCEPTION 'audit entries are immutable';
+	END $$;
+	CREATE TRIGGER pm_audit_no_change BEFORE UPDATE OR DELETE ON pm_audit
+		FOR EACH ROW EXECUTE FUNCTION pm_audit_immutable();`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -254,6 +269,39 @@ func (t *pgTx) PutTests(id string, doc json.RawMessage) error {
 	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_tests (policy_id, document, updated_at) VALUES ($1, $2, now())
 		ON CONFLICT (policy_id) DO UPDATE SET document = EXCLUDED.document, updated_at = EXCLUDED.updated_at`, id, string(doc))
 	return err
+}
+
+func (t *pgTx) AddAudit(e AuditEntry) error {
+	details, err := json.Marshal(e.Details)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO pm_audit (at, actor, action, policy_id, details) VALUES ($1, $2, $3, $4, $5)`,
+		e.Time, e.Actor, e.Action, e.PolicyID, string(details))
+	return err
+}
+
+func (t *pgTx) Audit(policyID string, before int64, limit int) ([]AuditEntry, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT seq, at, actor, action, policy_id, details FROM pm_audit
+		WHERE ($1 = '' OR policy_id = $1) AND ($2 <= 0 OR seq < $2) ORDER BY seq DESC LIMIT $3`, policyID, before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditEntry{}
+	for rows.Next() {
+		var e AuditEntry
+		var details string
+		if err := rows.Scan(&e.Seq, &e.Time, &e.Actor, &e.Action, &e.PolicyID, &details); err != nil {
+			return nil, err
+		}
+		e.Time = e.Time.UTC()
+		if err := json.Unmarshal([]byte(details), &e.Details); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
 }
 
 func (t *pgTx) CurrentBundle() (*Bundle, error) {

@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { ApiError, api, clearToken, setToken, setUnauthenticatedHandler } from './api';
-import type { Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
+import type { AuditEntry, Change, Doc, Draft, Issue, Output, PolicySummary, Profile, TestCase, TestReport, Validation, Version, VersionSummary } from './api';
 import { IssueList, JsonField, TextField } from './fields';
 import { PolicyForm } from './form';
 
@@ -317,8 +317,25 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
   const [versions, setVersions] = useState<VersionSummary[] | null>(null);
   const [open, setOpen] = useState<Version | null>(null);
   const [changes, setChanges] = useState<{ title: string; list: Change[] } | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
   const [error, setError] = useState('');
-  useEffect(() => { setOpen(null); setChanges(null); api.listVersions(id).then(setVersions).catch(e => setError(message(e))); }, [id, refresh]);
+  useEffect(() => {
+    setOpen(null); setChanges(null);
+    api.listVersions(id).then(setVersions).catch(e => setError(message(e)));
+    api.listAudit(id).then(setAudit).catch(e => setError(message(e)));
+  }, [id, refresh, draftRevision]);
+  const did = (e: AuditEntry) => {
+    const d = e.details ?? {};
+    switch (e.action) {
+      case 'policy.create': return 'Created the policy';
+      case 'draft.save': return `Saved draft revision ${d.revision}`;
+      case 'draft.discard': return `Discarded draft revision ${d.revision}`;
+      case 'policy.publish': return `Published version ${d.version}`;
+      case 'policy.rollback': return `Restored version ${d.fromVersion} as the draft`;
+      case 'tests.replace': return `Saved ${d.testCases} test ${d.testCases === 1 ? 'case' : 'cases'}`;
+      default: return e.action;
+    }
+  };
   const latest = versions?.[0]?.version;
   // Compare a version with what is current: the draft when one is stored, else the latest version.
   const compare = (v: number) => {
@@ -367,6 +384,15 @@ function History({ id, refresh, draftRevision, restored }: { id: string; refresh
         </>
       )}
       {open && <><h4>Version {open.version}</h4><pre>{JSON.stringify(open.document, null, 2)}</pre></>}
+      <h4>Activity</h4>
+      <p class="section-note">Every change to this policy: who, what and when. Entries cannot be edited or removed.</p>
+      {audit && audit.length === 0 && <p class="empty">No changes recorded.</p>}
+      {audit && audit.length > 0 && (
+        <table class="trace">
+          <thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">What</th></tr></thead>
+          <tbody>{audit.map(e => <tr key={e.seq}><td>{when(e.time)}</td><td>{e.actor}</td><td>{did(e)}</td></tr>)}</tbody>
+        </table>
+      )}
     </section>
   );
 }

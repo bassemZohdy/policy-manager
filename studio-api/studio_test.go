@@ -38,7 +38,7 @@ func stores(t *testing.T) map[string]Store {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests"} {
+		for _, table := range []string{"pm_drafts", "pm_bundles", "pm_tests", "pm_audit"} {
 			if _, err := pg.db.Exec("TRUNCATE " + table); err != nil {
 				t.Fatal(err)
 			}
@@ -804,4 +804,108 @@ func TestSavedTestsDiffAndRollback(t *testing.T) {
 			t.Fatalf("publishing the rollback: %d %s", s, raw)
 		}
 	})
+}
+
+// Every change in the authoring loop has an audit entry with who, what and
+// when, and a refused change has none (FR-2.13).
+func TestAuditLog(t *testing.T) {
+	eachStore(t, func(t *testing.T, store Store) {
+		_, c := newStudio(t, store)
+		const p = "/v1/policies/maintenance-window"
+		doc := example(t, "single-rule-no-default.yaml")
+		must := func(what string, status int, method, path string, body any) {
+			t.Helper()
+			if s, _, _, raw := c.do(method, path, body); s != status {
+				t.Fatalf("%s: %d %s", what, s, raw)
+			}
+		}
+		must("create", 201, "POST", "/v1/policies", map[string]any{"document": doc})
+		doc["description"] = "Change freeze at night"
+		must("save", 200, "PUT", p+"/draft", map[string]any{"document": doc, "revision": 1})
+		must("tests", 200, "PUT", p+"/tests", map[string]any{"tests": []any{map[string]any{"name": "night", "input": map[string]any{"hourUtc": 23}, "expect": map[string]any{"outcome": "HOLD"}}}})
+		must("publish", 201, "POST", p+"/publish", nil)
+		// Refused changes leave no entry.
+		must("stale save", 409, "PUT", p+"/draft", map[string]any{"document": doc, "revision": 9})
+		must("bad tests", 400, "PUT", p+"/tests", map[string]any{"tests": 1})
+		must("nothing to publish", 404, "POST", p+"/publish", nil)
+		doc["body"].(map[string]any)["when"] = "false"
+		must("save a breaking change", 200, "PUT", p+"/draft", map[string]any{"document": doc})
+		must("refused publish", 422, "POST", p+"/publish", nil)
+		must("discard", 204, "DELETE", p+"/draft", nil)
+		must("another policy", 201, "POST", "/v1/policies", map[string]any{"document": map[string]any{"id": "other"}})
+		must("rollback", 200, "POST", p+"/rollback", map[string]any{"version": 1})
+		// Reads leave no entry.
+		must("read", 200, "GET", p+"/draft", nil)
+		must("run", 200, "POST", p+"/tests/run", nil)
+
+		s, m, _, raw := c.do("GET", "/v1/audit?policy=maintenance-window", nil)
+		if s != 200 {
+			t.Fatalf("audit: %d %s", s, raw)
+		}
+		schema := "studio-api.openapi.yaml#/paths/~1v1~1audit/get/responses/200/content/application~1json/schema"
+		conforms(t, "listAudit", schema, raw)
+		var got []string
+		entries := m["entries"].([]any)
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i].(map[string]any)
+			got = append(got, e["action"].(string))
+			at, err := time.Parse(time.RFC3339, e["time"].(string))
+			if e["actor"] != "api-token" || e["policy"] != "maintenance-window" || err != nil || at.Year() != 2026 {
+				t.Errorf("entry needs who, what and when: %v", e)
+			}
+		}
+		want := []string{ActionCreate, ActionSave, ActionTests, ActionPublish, ActionSave, ActionDiscard, ActionRollback}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("actions in order:\n got %v\nwant %v", got, want)
+		}
+		publish := entries[len(entries)-4].(map[string]any)["details"].(map[string]any)
+		if publish["version"] != float64(1) || publish["testCases"] != float64(1) || !strings.HasPrefix(fmt.Sprint(publish["bundle"]), "sha256:") {
+			t.Errorf("the publish entry says what was published: %v", publish)
+		}
+		if d := entries[0].(map[string]any)["details"].(map[string]any); d["fromVersion"] != float64(1) {
+			t.Errorf("the rollback entry names the version: %v", d)
+		}
+
+		// All policies, newest first, in pages.
+		_, m, _, _ = c.do("GET", "/v1/audit?limit=3", nil)
+		page := m["entries"].([]any)
+		if len(page) != 3 || page[0].(map[string]any)["action"] != ActionRollback || page[1].(map[string]any)["policy"] != "other" {
+			t.Fatalf("first page: %v", page)
+		}
+		last := page[2].(map[string]any)["seq"].(float64)
+		_, m, _, _ = c.do("GET", fmt.Sprintf("/v1/audit?limit=100&before=%d", int(last)), nil)
+		if rest := m["entries"].([]any); len(rest) != 5 || rest[0].(map[string]any)["seq"].(float64) >= last {
+			t.Errorf("next page: %v", rest)
+		}
+		for _, q := range []string{"?limit=0", "?limit=501", "?before=x", "?policy=Bad_ID"} {
+			if s, m, _, _ := c.do("GET", "/v1/audit"+q, nil); s != 400 || code(m) != "MALFORMED_REQUEST" {
+				t.Errorf("audit%s: %d %v", q, s, m)
+			}
+		}
+		// The log needs the same credentials as the rest of the API.
+		if s, _, _, _ := (client{t: t, h: c.h}).do("GET", "/v1/audit", nil); s != 401 {
+			t.Errorf("audit without credentials: %d", s)
+		}
+		// In PostgreSQL an entry cannot be changed or removed, even by a mistake in Studio.
+		if pg, ok := store.(*PostgresStore); ok {
+			for _, stmt := range []string{"UPDATE pm_audit SET actor = 'someone-else'", "DELETE FROM pm_audit"} {
+				if _, err := pg.db.Exec(stmt); err == nil || !strings.Contains(err.Error(), "immutable") {
+					t.Errorf("%s must be refused: %v", stmt, err)
+				}
+			}
+		}
+	})
+}
+
+// Without authentication the actor is recorded as anonymous, not left out.
+func TestAuditActorWithoutAuthentication(t *testing.T) {
+	_, c := newStudio(t, NewMemoryStore(), "PM_STUDIO_AUTH_MODE=none")
+	c.token = ""
+	if s, _, _, raw := c.do("POST", "/v1/policies", map[string]any{"document": map[string]any{"id": "open"}}); s != 201 {
+		t.Fatalf("create: %d %s", s, raw)
+	}
+	_, m, _, _ := c.do("GET", "/v1/audit", nil)
+	if e := m["entries"].([]any); len(e) != 1 || e[0].(map[string]any)["actor"] != "anonymous" {
+		t.Errorf("entries: %v", m)
+	}
 }

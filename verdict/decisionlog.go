@@ -20,6 +20,8 @@ type Record struct {
 	Input     map[string]any `json:"input,omitempty"`
 	Output    core.Output    `json:"output"`
 	LatencyUs int64          `json:"latencyMicros"`
+
+	redact *core.Redaction // applied by the writer before the sink sees the record
 }
 
 // DecisionSink is the port decision records leave through. The built-in
@@ -44,17 +46,21 @@ func newDecisionLog(sink DecisionSink, includeInput bool, dropped func()) *decis
 	go func() {
 		defer close(l.done)
 		for r := range l.ch {
+			// Redaction (FR-5.3) happens here, off the decision path, and
+			// before the only call that hands a record to a sink.
+			r.Input, r.Output = r.redact.Apply(r.Input, r.Output)
+			r.redact = nil
 			l.sink.Write(r)
 		}
 	}()
 	return l
 }
 
-func (l *decisionLog) log(iface, caller string, input map[string]any, out core.Output, took time.Duration, now time.Time) {
+func (l *decisionLog) log(iface, caller string, input map[string]any, out core.Output, redact *core.Redaction, took time.Duration, now time.Time) {
 	r := Record{
 		Time: now.UTC().Format(time.RFC3339Nano), Interface: iface, Caller: caller,
 		Policy: out.Trace.Policy, Version: out.Trace.Version, Bundle: out.Trace.Bundle,
-		Output: out, LatencyUs: took.Microseconds(),
+		Output: out, LatencyUs: took.Microseconds(), redact: redact,
 	}
 	if l.includeInput {
 		r.Input = input

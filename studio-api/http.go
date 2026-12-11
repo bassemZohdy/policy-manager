@@ -169,6 +169,14 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 				fail(w, errf(CodeUnauth, "missing or invalid credentials"))
 				return
 			}
+			// Who: the credential the request carried. Named identities
+			// arrive with OIDC (FR-2.11); until then every holder of the
+			// token is the same actor.
+			actor := "anonymous"
+			if o.Token != "" {
+				actor = "api-token"
+			}
+			r = r.WithContext(WithActor(r.Context(), actor))
 			status, body, e := h(w, r)
 			switch {
 			case e != nil:
@@ -335,6 +343,36 @@ func Handler(s *Service, o HandlerOptions) http.Handler {
 		}
 		d, e := s.Rollback(r.Context(), id, *in.Version, in.Revision)
 		return 200, d, e
+	})
+	api("GET /v1/audit", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		q := r.URL.Query()
+		id := q.Get("policy")
+		if id != "" && !validID(id) {
+			return 0, nil, errf(CodeMalformed, "'policy' is not a policy id")
+		}
+		num := func(name string) (int64, *Error) {
+			if q.Get(name) == "" {
+				return 0, nil
+			}
+			n, err := strconv.ParseInt(q.Get(name), 10, 64)
+			if err != nil || n < 1 {
+				return 0, errf(CodeMalformed, "'%s' must be a positive integer", name)
+			}
+			return n, nil
+		}
+		before, e := num("before")
+		if e != nil {
+			return 0, nil, e
+		}
+		limit, e := num("limit")
+		if e != nil {
+			return 0, nil, e
+		}
+		if limit > 500 {
+			return 0, nil, errf(CodeMalformed, "'limit' is at most 500")
+		}
+		entries, e := s.ListAudit(r.Context(), id, before, int(limit))
+		return 200, map[string]any{"entries": entries}, e
 	})
 	api("POST /v1/validate", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
 		var in struct {

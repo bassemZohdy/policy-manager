@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/conformance"
 	"github.com/bassemZohdy/policy-manager/core/registry"
@@ -1056,5 +1057,110 @@ func TestBatchUsesOneBundleDuringSwaps(t *testing.T) {
 	wg.Wait()
 	if len(seen) != 2 {
 		t.Logf("only %d of the 2 versions were observed; the swap raced too rarely to prove much", len(seen))
+	}
+}
+
+// FR-5.3: a value a policy redacts never reaches a decision sink, on any
+// interface, single or batch, while the caller still receives everything.
+func TestRedactedFieldsNeverReachASink(t *testing.T) {
+	const secret, token = "4111-1111-1111-1111", "tok_5ecr3t_value"
+	policy := map[string]any{
+		"id": "card-check", "version": 1, "scope": map[string]any{"kind": "payment"},
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"amount": map[string]any{"type": "number"}}},
+		"language":    "cel@1",
+		"outcomeType": map[string]any{"kind": "value", "schema": map[string]any{"type": "object"}},
+		"body": map[string]any{"kind": "rule", "id": "echo", "when": "input.amount < 1000.0",
+			"then": map[string]any{"outcomeExpr": `{"approved": true, "last4": input.card.number, "limit": 1000}`, "reason": "card " + secret + " approved",
+				"obligations": []any{map[string]any{"type": "notify", "to": secret}}}},
+		"default": "none", "onIndeterminate": "error", "mode": "enforce",
+		"log": map[string]any{"redact": []any{"/input/card/number", "/input/items/*/token", "/input/missing/deeper", "/output/outcome/last4", "/output/reason", "/output/obligations/*/to"}},
+	}
+	open := examplePolicy(t, "guardrail-agent-tool.yaml", 1)
+	rt, src, _ := start(t, "PM_VERDICT_INTERFACES_GRPC_ENABLED=true", "PM_VERDICT_INTERFACES_HTTP_ENDPOINTS_BATCH=true", "PM_VERDICT_INTERFACES_GRPC_ENDPOINTS_BATCH=true")
+	// A sink that sees exactly the bytes a JSON-lines sink would write.
+	var lines bytes.Buffer
+	rt.dlog.close()
+	rt.dlog = newDecisionLog(&JSONLines{W: &lines}, true, func() {})
+	src.Set(buildBundle(t, policy, open))
+	rt.SyncOnce(context.Background())
+
+	input := func() map[string]any {
+		return map[string]any{"amount": 10, "card": map[string]any{"number": secret, "brand": "visa"},
+			"items": []any{map[string]any{"sku": "a", "token": token}, map[string]any{"sku": "b", "token": token}}}
+	}
+	req := map[string]any{"policy": "card-check", "input": input()}
+	// An input that fails evaluation: the engine's message must not carry values into the log either.
+	failing := map[string]any{"policy": "card-check", "input": map[string]any{"amount": 10, "card": map[string]any{"brand": "visa"}, "items": []any{map[string]any{"token": token}}}}
+	h := &httpTarget{t: t, rt: rt, src: src}
+	g := &grpcTarget{httpTarget: *h, client: dial(t, rt)}
+	targets := map[string]interface {
+		Decide(any) (map[string]any, string, error)
+	}{"http": h, "grpc": g, "http batch": &httpBatchTarget{*h}, "grpc batch": &grpcBatchTarget{*g}}
+	for name, target := range targets {
+		out, code, err := target.Decide(req)
+		if err != nil || code != "" {
+			t.Fatalf("%s: %v %s", name, err, code)
+		}
+		// The caller receives the real values: redaction is about the log only.
+		if out["outcome"].(map[string]any)["last4"] != secret || out["reason"] != "card "+secret+" approved" || out["obligations"].([]any)[0].(map[string]any)["to"] != secret {
+			t.Errorf("%s: the caller must receive the full output: %v", name, out)
+		}
+		if out, _, _ := target.Decide(failing); out["status"] != "INDETERMINATE" {
+			t.Errorf("%s: the failing input must be indeterminate: %v", name, out)
+		}
+		target.Decide(map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "send_email", "recipientDomain": "external.com"}})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rt.Shutdown(ctx)
+
+	logged := lines.String()
+	if n := strings.Count(logged, "\n"); n != 3*len(targets) {
+		t.Fatalf("want %d records, got %d", 3*len(targets), n)
+	}
+	if strings.Contains(logged, secret) || strings.Contains(logged, token) {
+		t.Fatalf("a redacted value reached the sink:\n%s", logged)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(logged), "\n") {
+		var r struct {
+			Policy string
+			Input  map[string]any
+			Output struct {
+				Status      string
+				Outcome     any
+				Reason      string
+				Obligations []map[string]any
+				Trace       struct {
+					Evaluated []struct{ Rule, Status, Error string }
+				}
+			}
+		}
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case r.Policy != "card-check":
+			// A policy without redaction is logged in full.
+			if r.Input["recipientDomain"] != "external.com" || r.Output.Reason == core.Redacted {
+				t.Errorf("a policy that redacts nothing must be logged as it is: %s", line)
+			}
+		case r.Output.Status == "FIRED":
+			card := r.Input["card"].(map[string]any)
+			items := r.Input["items"].([]any)
+			outcome := r.Output.Outcome.(map[string]any)
+			if card["number"] != core.Redacted || card["brand"] != "visa" || r.Input["amount"] != float64(10) ||
+				items[0].(map[string]any)["token"] != core.Redacted || items[1].(map[string]any)["sku"] != "b" ||
+				outcome["last4"] != core.Redacted || outcome["approved"] != true || r.Output.Reason != core.Redacted ||
+				r.Output.Obligations[0]["to"] != core.Redacted || r.Output.Obligations[0]["type"] != "notify" {
+				t.Errorf("only the named values are replaced: %s", line)
+			}
+			if _, added := r.Input["missing"]; added {
+				t.Errorf("a path that is not in the input adds nothing: %s", line)
+			}
+		default:
+			if r.Output.Trace.Evaluated[0].Error != core.Redacted {
+				t.Errorf("free-text detail of the trace is hidden when a policy redacts: %s", line)
+			}
+		}
 	}
 }

@@ -40,6 +40,13 @@ function Basics({ doc, update }: { doc: Doc; update: Update }) {
             { value: 'shadow', label: 'Shadow (available later)', disabled: true },
             { value: 'advisory', label: 'Advisory (available later)', disabled: true },
           ]} />
+        <TextField label="Keep out of the decision log" wide code multiline value={(Array.isArray(doc.log?.redact) ? doc.log.redact : []).join('\n')}
+          placeholder="/input/card/number"
+          hint="One path per line, starting with /input/, /output/outcome, /output/reason or /output/obligations. Use * for every element of a list. The decision and what the caller receives do not change."
+          onChange={v => update(d => {
+            const paths = [...new Set(v.split('\n').map(s => s.trim()).filter(Boolean))];
+            if (paths.length) d.log = { ...(isObject(d.log) ? d.log : {}), redact: paths }; else delete d.log;
+          })} />
       </div>
     </Section>
   );
