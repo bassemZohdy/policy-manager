@@ -13,15 +13,13 @@
   - [x] **FEAT-004.2** · mid · Bundles: deterministic content-addressed builder, loader rejects corrupt or invalid bundles atomically
     - Done when: same inputs give the same hash and a bad bundle changes no state; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
-  - [/] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container
+  - [x] **FEAT-004.3** · mid · Verdict runtime: decide endpoint over a transport-neutral service, bundle sync with last-known-good, health/ready, metrics, decision log, non-root container
     - Done when: contract tests pass and a bad bundle keeps the old one serving; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1, FEAT-004.2
-    - State: next: decompose
-  - [ ] **FEAT-004.4** · mid · Studio API: registry with immutable versions, draft CRUD, validate, test-run, publish, bundle endpoint with ETag, minimal auth, profiles endpoint
+  - [x] **FEAT-004.4** · mid · Studio API: registry with immutable versions, draft CRUD, validate, test-run, publish, bundle endpoint with ETag, minimal auth, profiles endpoint
     - Done when: publishing an invalid draft is refused and unchanged bundle returns 304; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1, FEAT-004.2
-    - State: next: decompose
-  - [ ] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
+  - [/] **FEAT-004.5** · mid · Studio UI: policy list, editor from profiles with live validation, schema editor, test console, publish and history
     - Done when: a policy can be created from scratch using only the UI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.4
     - State: next: decompose
@@ -33,17 +31,15 @@
     - Done when: stop-Studio-Verdict-keeps-answering and bad-bundle-rejected cases are automated; benchmark compares HTTP and gRPC and the targets in README section 5.10, recording profiles if p99 targets are missed; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3, FEAT-004.6
     - State: next: decompose
-  - [ ] **FEAT-004.8** · mid · Configuration: shared loader with precedence and secret masking, generated reference, built-in profiles at startup, ops-settings-never-change-decisions check
+  - [x] **FEAT-004.8** · mid · Configuration: shared loader with precedence and secret masking, generated reference, built-in profiles at startup, ops-settings-never-change-decisions check
     - Done when: conformance outputs are identical under different operational settings, automated in CI; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
-    - State: next: decompose
   - [x] **FEAT-004.9** · high · Engines and ports: interface and registry, scripted test engine, reference engine adapter, conformance runner and gate, differential runner, in-memory ports, language refusal
     - Done when: a deliberately broken implementation cannot be registered and differential runner reports its differences; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.1
-  - [ ] **FEAT-004.10** · high · Interfaces and feature flags: transport-neutral decision service, HTTP and gRPC unary adapters, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
+  - [x] **FEAT-004.10** · high · Interfaces and feature flags: transport-neutral decision service, HTTP and gRPC unary adapters, interface flags and startup rules, operations listener, auth modes, interface conformance, label, Studio switches
     - Done when: a disabled interface has no open port, unknown flags stop startup, and gRPC passes the same conformance vectors as HTTP with none and API-key authentication; `bash .todo/check.sh`
     - Links: Depends: FEAT-004.3
-    - State: next: decompose
 - [ ] **FEAT-005** · P1 · mid · Phase 2 production core: security, environments, auditability, authoring quality and CLI
   - Done when: NFR-3 to NFR-5 and NFR-7 verified in tests, a policy change reviews in a pull request through the CLI, and the security review of the control plane and bundle path is done; `bash .todo/check.sh`
   - Links: Ref: docs/plans/FEAT-005-phase-2-production-core.md · Depends: FEAT-004

@@ -1,0 +1,246 @@
+// Package e2e runs Studio and Verdict together, in one process and over
+// real sockets: the loop of the Phase 1 exit criteria.
+package e2e
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/spec"
+	studio "github.com/bassemZohdy/policy-manager/studio-api"
+	"github.com/bassemZohdy/policy-manager/verdict"
+)
+
+const (
+	token     = "e2e-studio-token-0123456789"
+	bundleKey = "e2e-bundle-key-0123456789ab"
+)
+
+func call(t *testing.T, method, url, bearer string, body any) (int, map[string]any) {
+	t.Helper()
+	var rd io.Reader
+	if body != nil {
+		j, _ := json.Marshal(body)
+		rd = bytes.NewReader(j)
+	}
+	req, _ := http.NewRequest(method, url, rd)
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, map[string]any{"transport": err.Error()}
+	}
+	defer resp.Body.Close()
+	var m map[string]any
+	json.NewDecoder(resp.Body).Decode(&m)
+	return resp.StatusCode, m
+}
+
+func startStudio(t *testing.T, store studio.Store) *studio.Runtime {
+	t.Helper()
+	cfg, err := config.Load(config.Studio, config.Source{Env: []string{
+		"PM_STUDIO_REGISTRY_STORE=memory", "PM_STUDIO_AUTH_TOKEN=" + token, "PM_STUDIO_INTERFACES_BUNDLES_API_KEY=" + bundleKey,
+		"PM_STUDIO_INTERFACES_LISTEN=127.0.0.1:0",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := studio.New(context.Background(), cfg, studio.Options{Store: store, Log: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return rt
+}
+
+func startVerdict(t *testing.T, syncURL string, env ...string) *verdict.Runtime {
+	t.Helper()
+	cfg, err := config.Load(config.Verdict, config.Source{Env: append([]string{
+		"PM_VERDICT_SYNC_URL=" + syncURL, "PM_VERDICT_SYNC_API_KEY=" + bundleKey, "PM_VERDICT_SYNC_INTERVAL=100ms", "PM_VERDICT_SYNC_TIMEOUT=1s",
+		"PM_VERDICT_INTERFACES_HTTP_LISTEN=127.0.0.1:0", "PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN=127.0.0.1:0", "PM_VERDICT_DECISION_LOG_SINK=discard",
+	}, env...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := verdict.New(cfg, verdict.Options{Log: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		rt.Shutdown(ctx)
+	})
+	return rt
+}
+
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for: %s", what)
+}
+
+func publish(t *testing.T, studioURL string, doc map[string]any) {
+	t.Helper()
+	id := doc["id"].(string)
+	if s, m := call(t, "GET", studioURL+"/v1/policies/"+id, token, nil); s == 404 {
+		if s, m := call(t, "POST", studioURL+"/v1/policies", token, map[string]any{"document": doc}); s != 201 {
+			t.Fatalf("create %s: %d %v", id, s, m)
+		}
+	} else if s == 200 {
+		_, d := call(t, "GET", studioURL+"/v1/policies/"+id+"/draft", token, nil)
+		if s, m := call(t, "PUT", studioURL+"/v1/policies/"+id+"/draft", token, map[string]any{"document": doc, "revision": d["revision"]}); s != 200 {
+			t.Fatalf("save %s: %d %v", id, s, m)
+		}
+	} else {
+		t.Fatalf("get %s: %d %v", id, s, m)
+	}
+	if s, m := call(t, "POST", studioURL+"/v1/policies/"+id+"/publish", token, nil); s != 201 {
+		t.Fatalf("publish %s: %d %v", id, s, m)
+	}
+}
+
+func example(t *testing.T, name string) map[string]any {
+	t.Helper()
+	doc, err := spec.ReadDoc("examples/valid/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc.(map[string]any)
+}
+
+// Exit criteria 1 to 4: author, test, publish, propagate within the poll
+// interval, decide with a trace; three purposes on one engine; an invalid
+// input fails closed; Studio down does not stop Verdict; a Verdict started
+// while Studio is down is not ready.
+func TestTheLoop(t *testing.T) {
+	store := studio.NewMemoryStore()
+	st := startStudio(t, store)
+	studioURL := "http://" + st.Addr()
+	vd := startVerdict(t, studioURL+"/v1/bundles/latest")
+	decideURL := "http://" + vd.Addr(verdict.InterfaceHTTP) + "/v1/decide"
+	readyURL := "http://" + vd.Addr(verdict.InterfaceManagement) + "/readyz"
+
+	if s, _ := call(t, "GET", readyURL, "", nil); s != 503 {
+		t.Errorf("Verdict is not ready before anything is published: %d", s)
+	}
+
+	// Three purposes, one engine, no code change (exit criterion 3).
+	publish(t, studioURL, example(t, "guardrail-agent-tool.yaml"))
+	publish(t, studioURL, example(t, "business-rule-transfer-fee.yaml"))
+	publish(t, studioURL, example(t, "authorization-records-access.yaml"))
+
+	decide := func(policy string, input map[string]any) (int, map[string]any) {
+		return call(t, "POST", decideURL, "", map[string]any{"policy": policy, "input": input})
+	}
+	eventually(t, "the bundle with three policies to reach Verdict", func() bool {
+		_, m := call(t, "GET", readyURL, "", nil)
+		return m["policies"] == float64(3)
+	})
+
+	// Guardrail: enum outcome, deny-overrides, default ALLOW.
+	_, out := decide("agent-tool-guardrail", map[string]any{"tool": "send_email", "recipientDomain": "external.com"})
+	if out["outcome"] != "DENY" || out["reason"] != "External email is not allowed" {
+		t.Errorf("guardrail deny: %v", out)
+	}
+	_, out = decide("agent-tool-guardrail", map[string]any{"tool": "search"})
+	if tr := out["trace"].(map[string]any); out["outcome"] != "ALLOW" || tr["defaultApplied"] != true {
+		t.Errorf("guardrail default allow: %v", out)
+	}
+	// Security rule: default DENY, and the trace says so.
+	_, out = decide("records-access", map[string]any{"action": "read", "user": "u1", "resource": map[string]any{"owner": "u2"}})
+	if tr := out["trace"].(map[string]any); out["outcome"] != "DENY" || tr["defaultApplied"] != true || out["reason"] != "No rule allows this access" {
+		t.Errorf("default deny: %v", out)
+	}
+	_, out = decide("records-access", map[string]any{"action": "read", "user": "u1", "resource": map[string]any{"owner": "u1"}})
+	if tr := out["trace"].(map[string]any); out["outcome"] != "ALLOW" || tr["defaultApplied"] != false {
+		t.Errorf("owner allow: %v", out)
+	}
+	// Business rule: a computed outcome.
+	s, out := decide("transfer-fee", map[string]any{"amount": 1000, "tier": "standard"})
+	if s != 200 || out["status"] != "FIRED" {
+		t.Errorf("business rule: %d %v", s, out)
+	}
+	if _, isNumber := out["outcome"].(float64); !isNumber {
+		t.Errorf("the business rule computes a number: %v", out)
+	}
+	// Exit criterion 4: an invalid input is INDETERMINATE and the
+	// configured failure mode applies, never a silent allow.
+	_, out = decide("agent-tool-guardrail", map[string]any{"tool": 42})
+	tr := out["trace"].(map[string]any)
+	if out["outcome"] != "DENY" || tr["onIndeterminateApplied"] != true || tr["indeterminate"].(map[string]any)["cause"] != "INVALID_INPUT" {
+		t.Errorf("invalid input must fail closed: %v", out)
+	}
+
+	// A change propagates within the poll interval.
+	changed := example(t, "authorization-records-access.yaml")
+	changed["default"] = map[string]any{"outcome": "DENY", "reason": "Changed default"}
+	publish(t, studioURL, changed)
+	eventually(t, "version 2 to answer", func() bool {
+		_, out := decide("records-access", map[string]any{"action": "write", "user": "u", "resource": map[string]any{"owner": "u"}})
+		return out["reason"] == "Changed default" && out["trace"].(map[string]any)["version"] == float64(2)
+	})
+
+	// Exit criterion 2: stop Studio; Verdict keeps answering.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	st.Shutdown(ctx)
+	time.Sleep(300 * time.Millisecond) // several failed polls
+	for i := 0; i < 20; i++ {
+		if s, out := decide("records-access", map[string]any{"action": "read", "user": "u1", "resource": map[string]any{"owner": "u1"}}); s != 200 || out["outcome"] != "ALLOW" {
+			t.Fatalf("Verdict must keep answering while Studio is down: %d %v", s, out)
+		}
+	}
+	s, ready := call(t, "GET", readyURL, "", nil)
+	if s != 200 || ready["lastSyncError"] == nil {
+		t.Errorf("still ready, and the failed sync is visible: %d %v", s, ready)
+	}
+
+	// A Verdict started while Studio is down reports not-ready and
+	// refuses to decide, rather than allowing.
+	cold := startVerdict(t, studioURL+"/v1/bundles/latest")
+	time.Sleep(250 * time.Millisecond)
+	if s, m := call(t, "GET", "http://"+cold.Addr(verdict.InterfaceManagement)+"/readyz", "", nil); s != 503 || m["status"] != "not-ready" {
+		t.Errorf("cold start without Studio: %d %v", s, m)
+	}
+	if s, m := call(t, "POST", "http://"+cold.Addr(verdict.InterfaceHTTP)+"/v1/decide", "", map[string]any{"policy": "records-access", "input": map[string]any{}}); s != 503 || m["error"].(map[string]any)["code"] != "NO_BUNDLE" {
+		t.Errorf("no bundle, no decision: %d %v", s, m)
+	}
+
+	// Studio comes back with the same Registry: the cold Verdict catches up.
+	st2 := startStudio(t, store)
+	defer st2.Shutdown(context.Background())
+	late := startVerdict(t, "http://"+st2.Addr()+"/v1/bundles/latest", "PM_VERDICT_LOG_LEVEL=debug", "PM_VERDICT_INTERFACES_HTTP_REQUEST_TIMEOUT=10s")
+	eventually(t, "a Verdict started later to load the bundle", func() bool {
+		s, _ := call(t, "GET", "http://"+late.Addr(verdict.InterfaceManagement)+"/readyz", "", nil)
+		return s == 200
+	})
+	// Exit criterion 7: two instances with different operational settings
+	// give the same decision for the same bundle.
+	in := map[string]any{"policy": "agent-tool-guardrail", "input": map[string]any{"tool": "transfer", "amount": 5000}}
+	_, a := call(t, "POST", decideURL, "", in)
+	_, b := call(t, "POST", "http://"+late.Addr(verdict.InterfaceHTTP)+"/v1/decide", "", in)
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	if string(ja) != string(jb) || a["outcome"] != "MODIFY" {
+		t.Errorf("two instances must agree:\n%s\n%s", ja, jb)
+	}
+}

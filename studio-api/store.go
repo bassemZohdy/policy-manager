@@ -1,0 +1,219 @@
+// Package studio is the control plane (ADR-002): the Registry of policies,
+// drafts and immutable versions, the authoring operations, and the bundle
+// endpoint Verdict pulls from. Like Verdict it is a transport-neutral
+// service with thin adapters, and it validates and test-runs with the same
+// Core that Verdict runs.
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+)
+
+// Draft is the editable state of a policy.
+type Draft struct {
+	PolicyID       string
+	Revision       int
+	BasedOnVersion int // 0 when the policy was never published
+	Document       json.RawMessage
+	Valid          bool
+	UpdatedAt      time.Time
+}
+
+// Version is one published, immutable version of a policy.
+type Version struct {
+	PolicyID    string
+	Version     int
+	Document    json.RawMessage // carries the assigned version
+	PublishedAt time.Time
+	BundleHash  string
+}
+
+// Bundle is a built bundle.
+type Bundle struct {
+	Hash      string
+	Raw       []byte
+	CreatedAt time.Time
+}
+
+// Store is the Registry repository port (ADR-012, ADR-015). The adapters
+// are PostgreSQL and memory. All access goes through a transaction, so an
+// operation such as publish is applied completely or not at all.
+type Store interface {
+	// View runs fn in a read-only transaction.
+	View(ctx context.Context, fn func(Tx) error) error
+	// Update runs fn in a read-write transaction. Updates are serialized:
+	// two publishes can never both take the same version number.
+	Update(ctx context.Context, fn func(Tx) error) error
+	Close() error
+}
+
+// Tx is the set of primitive operations on the Registry. Versions and
+// bundles can only be added; nothing changes or removes them.
+type Tx interface {
+	PolicyIDs() ([]string, error)
+	Draft(id string) (*Draft, error) // nil when there is none
+	PutDraft(d Draft) error
+	DeleteDraft(id string) error
+	Versions(id string) ([]Version, error) // newest first
+	Version(id string, version int) (*Version, error)
+	LatestVersions() ([]Version, error) // the latest version of every policy, sorted by id
+	AddVersion(v Version) error
+	PutBundle(b Bundle) error
+	CurrentBundle() (*Bundle, error) // nil until the first publish
+}
+
+// ErrImmutable is returned when a version would be overwritten.
+var ErrImmutable = errors.New("a published version cannot be changed")
+
+// MemoryStore is the in-memory adapter of the Registry port. It keeps
+// nothing across restarts and is for tests and demos.
+type MemoryStore struct {
+	mu   sync.RWMutex
+	data memData
+}
+
+type memData struct {
+	drafts   map[string]Draft
+	versions map[string][]Version // ascending
+	bundle   *Bundle
+}
+
+// NewMemoryStore returns an empty in-memory Registry.
+func NewMemoryStore() *MemoryStore {
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}}}
+}
+
+func (d memData) clone() memData {
+	c := memData{drafts: make(map[string]Draft, len(d.drafts)), versions: make(map[string][]Version, len(d.versions)), bundle: d.bundle}
+	for k, v := range d.drafts {
+		c.drafts[k] = v
+	}
+	for k, v := range d.versions {
+		c.versions[k] = append([]Version(nil), v...)
+	}
+	return c
+}
+
+func (m *MemoryStore) View(_ context.Context, fn func(Tx) error) error {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return fn(&memTx{d: &m.data, readOnly: true})
+}
+
+func (m *MemoryStore) Update(_ context.Context, fn func(Tx) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	work := m.data.clone()
+	if err := fn(&memTx{d: &work}); err != nil {
+		return err // work is dropped: nothing was applied
+	}
+	m.data = work
+	return nil
+}
+
+func (m *MemoryStore) Close() error { return nil }
+
+type memTx struct {
+	d        *memData
+	readOnly bool
+}
+
+var errReadOnly = errors.New("write in a read-only transaction")
+
+func (t *memTx) PolicyIDs() ([]string, error) {
+	seen := map[string]bool{}
+	for id := range t.d.drafts {
+		seen[id] = true
+	}
+	for id, v := range t.d.versions {
+		if len(v) > 0 {
+			seen[id] = true
+		}
+	}
+	ids := make([]string, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids, nil
+}
+
+func (t *memTx) Draft(id string) (*Draft, error) {
+	if d, ok := t.d.drafts[id]; ok {
+		return &d, nil
+	}
+	return nil, nil
+}
+
+func (t *memTx) PutDraft(d Draft) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.drafts[d.PolicyID] = d
+	return nil
+}
+
+func (t *memTx) DeleteDraft(id string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.drafts, id)
+	return nil
+}
+
+func (t *memTx) Versions(id string) ([]Version, error) {
+	v := t.d.versions[id]
+	out := make([]Version, len(v))
+	for i := range v {
+		out[len(v)-1-i] = v[i]
+	}
+	return out, nil
+}
+
+func (t *memTx) Version(id string, version int) (*Version, error) {
+	for _, v := range t.d.versions[id] {
+		if v.Version == version {
+			return &v, nil
+		}
+	}
+	return nil, nil
+}
+
+func (t *memTx) LatestVersions() ([]Version, error) {
+	var out []Version
+	for _, v := range t.d.versions {
+		if len(v) > 0 {
+			out = append(out, v[len(v)-1])
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PolicyID < out[j].PolicyID })
+	return out, nil
+}
+
+func (t *memTx) AddVersion(v Version) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	for _, e := range t.d.versions[v.PolicyID] {
+		if e.Version >= v.Version {
+			return ErrImmutable
+		}
+	}
+	t.d.versions[v.PolicyID] = append(t.d.versions[v.PolicyID], v)
+	return nil
+}
+
+func (t *memTx) PutBundle(b Bundle) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.bundle = &b
+	return nil
+}
+
+func (t *memTx) CurrentBundle() (*Bundle, error) { return t.d.bundle, nil }

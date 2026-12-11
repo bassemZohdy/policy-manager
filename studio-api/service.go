@@ -1,0 +1,627 @@
+package studio
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/bassemZohdy/policy-manager/config"
+	"github.com/bassemZohdy/policy-manager/core"
+	"github.com/bassemZohdy/policy-manager/core/bundle"
+	"github.com/bassemZohdy/policy-manager/core/engine"
+)
+
+// Error codes of spec/error-model.yaml used by Studio.
+const (
+	CodeMalformed    = "MALFORMED_REQUEST"
+	CodeUnauth       = "UNAUTHENTICATED"
+	CodeNotFound     = "NOT_FOUND"
+	CodeConflict     = "CONFLICT"
+	CodeTooLarge     = "REQUEST_TOO_LARGE"
+	CodeInvalid      = "INVALID_POLICY"
+	CodeDisabled     = "ENDPOINT_DISABLED"
+	CodeMethod       = "METHOD_NOT_ALLOWED"
+	CodeInternal     = "INTERNAL"
+	maxPolicyIDChars = 63
+)
+
+// Error is a request that could not be carried out.
+type Error struct {
+	Code    string         `json:"code"`
+	Message string         `json:"message"`
+	Details map[string]any `json:"details,omitempty"`
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func errf(code, format string, a ...any) *Error {
+	return &Error{Code: code, Message: fmt.Sprintf(format, a...)}
+}
+
+// The shapes of spec/studio-api.openapi.yaml.
+type (
+	Validation struct {
+		Valid  bool         `json:"valid"`
+		Issues []core.Issue `json:"issues"`
+	}
+	DraftView struct {
+		ID             string          `json:"id"`
+		Revision       int             `json:"revision"`
+		BasedOnVersion int             `json:"basedOnVersion,omitempty"`
+		Document       json.RawMessage `json:"document"`
+		UpdatedAt      *time.Time      `json:"updatedAt,omitempty"`
+		Validation     Validation      `json:"validation"`
+	}
+	PolicySummary struct {
+		ID            string     `json:"id"`
+		Description   string     `json:"description,omitempty"`
+		Owner         string     `json:"owner,omitempty"`
+		ScopeKind     string     `json:"scopeKind,omitempty"`
+		LatestVersion int        `json:"latestVersion,omitempty"`
+		HasDraft      bool       `json:"hasDraft"`
+		DraftValid    *bool      `json:"draftValid,omitempty"`
+		UpdatedAt     *time.Time `json:"updatedAt,omitempty"`
+	}
+	VersionSummary struct {
+		ID          string    `json:"id"`
+		Version     int       `json:"version"`
+		PublishedAt time.Time `json:"publishedAt"`
+		Bundle      string    `json:"bundle"`
+	}
+	VersionView struct {
+		VersionSummary
+		Document json.RawMessage `json:"document"`
+	}
+)
+
+// Service is the transport-neutral Studio service (ADR-016 decision 1).
+type Service struct {
+	Store          Store
+	Engines        engine.Resolver
+	Profiles       []config.Profile
+	Environment    string
+	MaxPolicyBytes int
+	MaxRules       int
+	Now            func() time.Time
+}
+
+var policyID = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+func validID(id string) bool { return len(id) <= maxPolicyIDChars && policyID.MatchString(id) }
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC().Truncate(time.Millisecond)
+	}
+	return time.Now().UTC().Truncate(time.Millisecond)
+}
+
+func internal(err error) *Error {
+	var e *Error
+	if errors.As(err, &e) {
+		return e
+	}
+	return &Error{Code: CodeInternal, Message: "internal error: " + err.Error()}
+}
+
+// decodeDocument checks that raw is a JSON object within the size limit.
+func (s *Service) decodeDocument(raw json.RawMessage) (map[string]any, *Error) {
+	if s.MaxPolicyBytes > 0 && len(raw) > s.MaxPolicyBytes {
+		return nil, errf(CodeTooLarge, "the policy document is larger than %d bytes", s.MaxPolicyBytes)
+	}
+	doc, err := core.ParseDocument("document.json", raw)
+	if err != nil {
+		return nil, errf(CodeMalformed, "document must be a JSON object")
+	}
+	return doc, nil
+}
+
+// Validate runs the schema, the semantic rules and the compilation of
+// every expression, with the Core that Verdict runs (FR-2.4).
+func (s *Service) Validate(raw json.RawMessage) (Validation, *Error) {
+	doc, e := s.decodeDocument(raw)
+	if e != nil {
+		return Validation{}, e
+	}
+	_, v := s.compile(doc)
+	return v, nil
+}
+
+func (s *Service) compile(doc map[string]any) (*core.Policy, Validation) {
+	p, issues := core.Compile(doc, s.Engines, core.Options{MaxRules: s.MaxRules})
+	if issues == nil {
+		issues = core.Issues{}
+	}
+	return p, Validation{Valid: !issues.HasErrors(), Issues: issues}
+}
+
+func invalid(v Validation, what string) *Error {
+	n := 0
+	for _, i := range v.Issues {
+		if i.Severity == "error" {
+			n++
+		}
+	}
+	plural := "s"
+	if n == 1 {
+		plural = ""
+	}
+	return &Error{Code: CodeInvalid, Message: fmt.Sprintf("%s has %d error%s", what, n, plural), Details: map[string]any{"issues": v.Issues}}
+}
+
+// TestRun evaluates a document, saved or not, against a sample input
+// (FR-2.5). Nothing is stored.
+func (s *Service) TestRun(raw json.RawMessage, input map[string]any) (core.Output, *Error) {
+	doc, e := s.decodeDocument(raw)
+	if e != nil {
+		return core.Output{}, e
+	}
+	p, v := s.compile(doc)
+	if !v.Valid {
+		return core.Output{}, invalid(v, "the document")
+	}
+	return p.Evaluate(input), nil
+}
+
+func stringField(doc map[string]any, key string) string {
+	s, _ := doc[key].(string)
+	return s
+}
+
+func summarize(id string, draft *Draft, latest *Version) PolicySummary {
+	sum := PolicySummary{ID: id, HasDraft: draft != nil}
+	var raw json.RawMessage
+	var updated time.Time
+	if latest != nil {
+		sum.LatestVersion, raw, updated = latest.Version, latest.Document, latest.PublishedAt
+	}
+	if draft != nil {
+		valid := draft.Valid
+		sum.DraftValid, raw = &valid, draft.Document
+		if draft.UpdatedAt.After(updated) {
+			updated = draft.UpdatedAt
+		}
+	}
+	var doc map[string]any
+	json.Unmarshal(raw, &doc)
+	sum.Description, sum.Owner = stringField(doc, "description"), stringField(doc, "owner")
+	if scope, ok := doc["scope"].(map[string]any); ok {
+		sum.ScopeKind = stringField(scope, "kind")
+	}
+	if !updated.IsZero() {
+		sum.UpdatedAt = &updated
+	}
+	return sum
+}
+
+func latestOf(tx Tx, id string) (*Version, error) {
+	vs, err := tx.Versions(id)
+	if err != nil || len(vs) == 0 {
+		return nil, err
+	}
+	return &vs[0], nil
+}
+
+// ListPolicies returns the policies whose id, description, owner or scope
+// kind contains q, sorted by id.
+func (s *Service) ListPolicies(ctx context.Context, q string) ([]PolicySummary, *Error) {
+	out := []PolicySummary{}
+	q = strings.ToLower(strings.TrimSpace(q))
+	err := s.Store.View(ctx, func(tx Tx) error {
+		ids, err := tx.PolicyIDs()
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			sum, err := s.summary(tx, id)
+			if err != nil {
+				return err
+			}
+			hay := strings.ToLower(sum.ID + "\n" + sum.Description + "\n" + sum.Owner + "\n" + sum.ScopeKind)
+			if q == "" || strings.Contains(hay, q) {
+				out = append(out, *sum)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+func (s *Service) summary(tx Tx, id string) (*PolicySummary, error) {
+	draft, err := tx.Draft(id)
+	if err != nil {
+		return nil, err
+	}
+	latest, err := latestOf(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if draft == nil && latest == nil {
+		return nil, errf(CodeNotFound, "policy '%s' does not exist", id)
+	}
+	sum := summarize(id, draft, latest)
+	return &sum, nil
+}
+
+// GetPolicy returns one policy.
+func (s *Service) GetPolicy(ctx context.Context, id string) (*PolicySummary, *Error) {
+	var sum *PolicySummary
+	err := s.Store.View(ctx, func(tx Tx) (err error) {
+		sum, err = s.summary(tx, id)
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return sum, nil
+}
+
+func (s *Service) draftView(d *Draft, doc map[string]any) *DraftView {
+	_, v := s.compile(doc)
+	view := &DraftView{ID: d.PolicyID, Revision: d.Revision, BasedOnVersion: d.BasedOnVersion, Document: d.Document, Validation: v}
+	if !d.UpdatedAt.IsZero() {
+		t := d.UpdatedAt
+		view.UpdatedAt = &t
+	}
+	return view
+}
+
+// CreatePolicy creates a policy as a draft. Only the id must be valid and
+// unused; the rest may be incomplete.
+func (s *Service) CreatePolicy(ctx context.Context, raw json.RawMessage) (*DraftView, *Error) {
+	doc, e := s.decodeDocument(raw)
+	if e != nil {
+		return nil, e
+	}
+	id, _ := doc["id"].(string)
+	if !validID(id) {
+		return nil, errf(CodeMalformed, "document.id must be lower-case letters, digits and single hyphens, starting with a letter, at most %d characters", maxPolicyIDChars)
+	}
+	_, v := s.compile(doc)
+	d := Draft{PolicyID: id, Revision: 1, Document: raw, Valid: v.Valid, UpdatedAt: s.now()}
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		if existing, err := s.summary(tx, id); err == nil && existing != nil {
+			return errf(CodeConflict, "policy '%s' already exists", id)
+		} else if e := internal(err); e.Code != CodeNotFound {
+			return err
+		}
+		return tx.PutDraft(d)
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return s.draftView(&d, doc), nil
+}
+
+// GetDraft returns the stored draft, or a draft prepared from the latest
+// version with revision 0 when there is none.
+func (s *Service) GetDraft(ctx context.Context, id string) (*DraftView, *Error) {
+	var d *Draft
+	err := s.Store.View(ctx, func(tx Tx) (err error) {
+		if d, err = tx.Draft(id); err != nil || d != nil {
+			return err
+		}
+		latest, err := latestOf(tx, id)
+		if err != nil {
+			return err
+		}
+		if latest == nil {
+			return errf(CodeNotFound, "policy '%s' does not exist", id)
+		}
+		doc, err := dropTopLevel(latest.Document, "version")
+		if err != nil {
+			return err
+		}
+		d = &Draft{PolicyID: id, BasedOnVersion: latest.Version, Document: doc}
+		return nil
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	doc, e := s.decodeDocument(d.Document)
+	if e != nil {
+		return nil, internal(e)
+	}
+	return s.draftView(d, doc), nil
+}
+
+// SaveDraft replaces the draft. revision is the revision the caller last
+// read: nil or 0 when no draft is stored yet. A stale revision is a
+// conflict, so two editors cannot overwrite each other silently.
+func (s *Service) SaveDraft(ctx context.Context, id string, raw json.RawMessage, revision *int) (*DraftView, *Error) {
+	doc, e := s.decodeDocument(raw)
+	if e != nil {
+		return nil, e
+	}
+	if docID, _ := doc["id"].(string); docID != id {
+		return nil, errf(CodeMalformed, "document.id must be '%s', the id in the path", id)
+	}
+	_, v := s.compile(doc)
+	var d Draft
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		cur, err := tx.Draft(id)
+		if err != nil {
+			return err
+		}
+		latest, err := latestOf(tx, id)
+		if err != nil {
+			return err
+		}
+		if cur == nil && latest == nil {
+			return errf(CodeNotFound, "policy '%s' does not exist", id)
+		}
+		current := 0
+		if cur != nil {
+			current = cur.Revision
+			if revision == nil {
+				return errf(CodeMalformed, "revision is required: the draft is at revision %d", current)
+			}
+		}
+		based := 0
+		if revision != nil {
+			based = *revision
+		}
+		if based != current {
+			return errf(CodeConflict, "the draft is at revision %d, the request was based on revision %d", current, based)
+		}
+		d = Draft{PolicyID: id, Revision: current + 1, Document: raw, Valid: v.Valid, UpdatedAt: s.now()}
+		if cur != nil {
+			d.BasedOnVersion = cur.BasedOnVersion
+		} else {
+			d.BasedOnVersion = latest.Version
+		}
+		return tx.PutDraft(d)
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return s.draftView(&d, doc), nil
+}
+
+// DeleteDraft discards the draft. Published versions are untouched.
+func (s *Service) DeleteDraft(ctx context.Context, id string) *Error {
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		cur, err := tx.Draft(id)
+		if err != nil {
+			return err
+		}
+		if cur == nil {
+			return errf(CodeNotFound, "policy '%s' has no draft", id)
+		}
+		return tx.DeleteDraft(id)
+	})
+	if err != nil {
+		return internal(err)
+	}
+	return nil
+}
+
+// Publish turns the draft into the next immutable version and rebuilds
+// the bundle from the latest version of every policy (FR-2.7, FR-3.1). An
+// invalid draft is refused and nothing changes. The whole step is one
+// transaction.
+func (s *Service) Publish(ctx context.Context, id string, revision *int) (*VersionSummary, *Error) {
+	var out *VersionSummary
+	err := s.Store.Update(ctx, func(tx Tx) error {
+		draft, err := tx.Draft(id)
+		if err != nil {
+			return err
+		}
+		if draft == nil {
+			if latest, err := latestOf(tx, id); err != nil {
+				return err
+			} else if latest == nil {
+				return errf(CodeNotFound, "policy '%s' does not exist", id)
+			}
+			return errf(CodeNotFound, "policy '%s' has no draft to publish", id)
+		}
+		if revision != nil && *revision != draft.Revision {
+			return errf(CodeConflict, "the draft is at revision %d, the request was based on revision %d", draft.Revision, *revision)
+		}
+		latestAll, err := tx.LatestVersions()
+		if err != nil {
+			return err
+		}
+		next := 1
+		for _, v := range latestAll {
+			if v.PolicyID == id {
+				next = v.Version + 1
+			}
+		}
+		raw, err := setTopLevel(draft.Document, "version", next)
+		if err != nil {
+			return err
+		}
+		doc, e := s.decodeDocument(raw)
+		if e != nil {
+			return e
+		}
+		if _, v := s.compile(doc); !v.Valid {
+			return invalid(v, "the draft")
+		}
+		policies := []map[string]any{doc}
+		for _, v := range latestAll {
+			if v.PolicyID == id {
+				continue
+			}
+			other, err := core.ParseDocument(v.PolicyID+".json", v.Document)
+			if err != nil {
+				return fmt.Errorf("stored version %s@%d: %w", v.PolicyID, v.Version, err)
+			}
+			policies = append(policies, other)
+		}
+		bundleRaw, hash, err := bundle.Build(s.Environment, policies)
+		if err != nil {
+			return err
+		}
+		// What is published must be what Verdict will accept.
+		if _, err := bundle.Load(bundleRaw, s.Engines, bundle.LoadOptions{Compile: core.Options{MaxRules: s.MaxRules}}); err != nil {
+			return fmt.Errorf("the new bundle does not load: %w", err)
+		}
+		now := s.now()
+		if err := tx.AddVersion(Version{PolicyID: id, Version: next, Document: raw, PublishedAt: now, BundleHash: hash}); err != nil {
+			return err
+		}
+		if err := tx.PutBundle(Bundle{Hash: hash, Raw: bundleRaw, CreatedAt: now}); err != nil {
+			return err
+		}
+		if err := tx.DeleteDraft(id); err != nil {
+			return err
+		}
+		out = &VersionSummary{ID: id, Version: next, PublishedAt: now, Bundle: hash}
+		return nil
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+// ListVersions returns the history of a policy, newest first.
+func (s *Service) ListVersions(ctx context.Context, id string) ([]VersionSummary, *Error) {
+	out := []VersionSummary{}
+	err := s.Store.View(ctx, func(tx Tx) error {
+		if _, err := s.summary(tx, id); err != nil {
+			return err
+		}
+		vs, err := tx.Versions(id)
+		for _, v := range vs {
+			out = append(out, VersionSummary{ID: v.PolicyID, Version: v.Version, PublishedAt: v.PublishedAt, Bundle: v.BundleHash})
+		}
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+// GetVersion returns one published version with its document.
+func (s *Service) GetVersion(ctx context.Context, id string, version int) (*VersionView, *Error) {
+	var out *VersionView
+	err := s.Store.View(ctx, func(tx Tx) error {
+		v, err := tx.Version(id, version)
+		if err != nil {
+			return err
+		}
+		if v == nil {
+			return errf(CodeNotFound, "policy '%s' has no version %d", id, version)
+		}
+		out = &VersionView{VersionSummary{ID: id, Version: v.Version, PublishedAt: v.PublishedAt, Bundle: v.BundleHash}, v.Document}
+		return nil
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	return out, nil
+}
+
+// LatestBundle returns the current bundle, or NOT_FOUND before the first
+// publish.
+func (s *Service) LatestBundle(ctx context.Context) (*Bundle, *Error) {
+	var b *Bundle
+	err := s.Store.View(ctx, func(tx Tx) (err error) {
+		b, err = tx.CurrentBundle()
+		return err
+	})
+	if err != nil {
+		return nil, internal(err)
+	}
+	if b == nil {
+		return nil, errf(CodeNotFound, "no bundle has been published yet")
+	}
+	return b, nil
+}
+
+// ListProfiles returns the purpose profiles, sorted by id.
+func (s *Service) ListProfiles() []config.Profile {
+	out := append([]config.Profile{}, s.Profiles...)
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// topLevel reads a JSON object as ordered key/value pairs, so a document
+// keeps the order its author gave it.
+func topLevel(raw json.RawMessage) (keys []string, values []json.RawMessage, err error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, nil, errors.New("not a JSON object")
+	}
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, nil, err
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, nil, err
+		}
+		keys, values = append(keys, tok.(string)), append(values, v)
+	}
+	return keys, values, nil
+}
+
+func writeTopLevel(keys []string, values []json.RawMessage) json.RawMessage {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		kb, _ := json.Marshal(k)
+		b.Write(kb)
+		b.WriteByte(':')
+		b.Write(values[i])
+	}
+	b.WriteByte('}')
+	return b.Bytes()
+}
+
+// setTopLevel sets one key of a JSON object. A new key goes right after
+// "id", where a reader expects the version.
+func setTopLevel(raw json.RawMessage, key string, value any) (json.RawMessage, error) {
+	keys, values, err := topLevel(raw)
+	if err != nil {
+		return nil, err
+	}
+	vb, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	at := 0
+	for i, k := range keys {
+		if k == key {
+			values[i] = vb
+			return writeTopLevel(keys, values), nil
+		}
+		if k == "id" {
+			at = i + 1
+		}
+	}
+	keys = append(keys[:at], append([]string{key}, keys[at:]...)...)
+	values = append(values[:at], append([]json.RawMessage{vb}, values[at:]...)...)
+	return writeTopLevel(keys, values), nil
+}
+
+func dropTopLevel(raw json.RawMessage, key string) (json.RawMessage, error) {
+	keys, values, err := topLevel(raw)
+	if err != nil {
+		return nil, err
+	}
+	for i, k := range keys {
+		if k == key {
+			keys, values = append(keys[:i], keys[i+1:]...), append(values[:i], values[i+1:]...)
+			break
+		}
+	}
+	return writeTopLevel(keys, values), nil
+}

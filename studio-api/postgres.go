@@ -1,0 +1,246 @@
+package studio
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // the PostgreSQL driver
+)
+
+// migrations are applied in order, once each. Never edit one that has
+// shipped; add a new one.
+var migrations = []string{
+	`CREATE TABLE pm_drafts (
+		policy_id        text PRIMARY KEY,
+		revision         integer NOT NULL,
+		based_on_version integer NOT NULL DEFAULT 0,
+		document         text NOT NULL,
+		valid            boolean NOT NULL,
+		updated_at       timestamptz NOT NULL
+	);
+	CREATE TABLE pm_versions (
+		policy_id    text NOT NULL,
+		version      integer NOT NULL CHECK (version > 0),
+		document     text NOT NULL,
+		published_at timestamptz NOT NULL,
+		bundle_hash  text NOT NULL,
+		PRIMARY KEY (policy_id, version)
+	);
+	CREATE TABLE pm_bundles (
+		seq        bigserial PRIMARY KEY,
+		hash       text NOT NULL,
+		content    bytea NOT NULL,
+		created_at timestamptz NOT NULL
+	);
+	CREATE FUNCTION pm_versions_immutable() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+		RAISE EXCEPTION 'published policy versions are immutable';
+	END $$;
+	CREATE TRIGGER pm_versions_no_change BEFORE UPDATE OR DELETE ON pm_versions
+		FOR EACH ROW EXECUTE FUNCTION pm_versions_immutable();`,
+}
+
+// advisoryLock serializes migrations and updates across Studio instances.
+const advisoryLock = 7718230142
+
+// PostgresStore is the PostgreSQL adapter of the Registry port (ADR-012).
+type PostgresStore struct{ db *sql.DB }
+
+// OpenPostgres connects, applies pending migrations and returns the store.
+func OpenPostgres(ctx context.Context, url string, maxConns int) (*PostgresStore, error) {
+	db, err := sql.Open("pgx", url)
+	if err != nil {
+		return nil, fmt.Errorf("registry: %w", err)
+	}
+	if maxConns > 0 {
+		db.SetMaxOpenConns(maxConns)
+	}
+	db.SetConnMaxIdleTime(5 * time.Minute)
+	s := &PostgresStore{db: db}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("registry: %w", err)
+	}
+	return s, nil
+}
+
+func (s *PostgresStore) migrate(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryLock); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS pm_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
+		return err
+	}
+	var done int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM pm_schema_migrations`).Scan(&done); err != nil {
+		return err
+	}
+	if done > len(migrations) {
+		return fmt.Errorf("the database is at schema version %d, this build knows %d; use a newer build", done, len(migrations))
+	}
+	for i := done; i < len(migrations); i++ {
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO pm_schema_migrations (version) VALUES ($1)`, i+1); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresStore) Close() error { return s.db.Close() }
+
+func (s *PostgresStore) View(ctx context.Context, fn func(Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(&pgTx{ctx: ctx, tx: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresStore) Update(ctx context.Context, fn func(Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// One writer at a time, across instances. Writes are rare (a save or a
+	// publish by a person), so a single lock is the simplest correct choice.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryLock); err != nil {
+		return err
+	}
+	if err := fn(&pgTx{ctx: ctx, tx: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+type pgTx struct {
+	ctx context.Context
+	tx  *sql.Tx
+}
+
+func (t *pgTx) PolicyIDs() ([]string, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT policy_id FROM pm_drafts UNION SELECT policy_id FROM pm_versions ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func (t *pgTx) Draft(id string) (*Draft, error) {
+	d := Draft{PolicyID: id}
+	var doc string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT revision, based_on_version, document, valid, updated_at FROM pm_drafts WHERE policy_id = $1`, id).
+		Scan(&d.Revision, &d.BasedOnVersion, &doc, &d.Valid, &d.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.Document, d.UpdatedAt = []byte(doc), d.UpdatedAt.UTC()
+	return &d, nil
+}
+
+func (t *pgTx) PutDraft(d Draft) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_drafts (policy_id, revision, based_on_version, document, valid, updated_at) VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (policy_id) DO UPDATE SET revision = EXCLUDED.revision, based_on_version = EXCLUDED.based_on_version, document = EXCLUDED.document, valid = EXCLUDED.valid, updated_at = EXCLUDED.updated_at`,
+		d.PolicyID, d.Revision, d.BasedOnVersion, string(d.Document), d.Valid, d.UpdatedAt)
+	return err
+}
+
+func (t *pgTx) DeleteDraft(id string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_drafts WHERE policy_id = $1`, id)
+	return err
+}
+
+func (t *pgTx) scanVersions(query string, args ...any) ([]Version, error) {
+	rows, err := t.tx.QueryContext(t.ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Version
+	for rows.Next() {
+		var v Version
+		var doc string
+		if err := rows.Scan(&v.PolicyID, &v.Version, &doc, &v.PublishedAt, &v.BundleHash); err != nil {
+			return nil, err
+		}
+		v.Document, v.PublishedAt = []byte(doc), v.PublishedAt.UTC()
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+const versionColumns = `policy_id, version, document, published_at, bundle_hash`
+
+func (t *pgTx) Versions(id string) ([]Version, error) {
+	return t.scanVersions(`SELECT `+versionColumns+` FROM pm_versions WHERE policy_id = $1 ORDER BY version DESC`, id)
+}
+
+func (t *pgTx) Version(id string, version int) (*Version, error) {
+	vs, err := t.scanVersions(`SELECT `+versionColumns+` FROM pm_versions WHERE policy_id = $1 AND version = $2`, id, version)
+	if err != nil || len(vs) == 0 {
+		return nil, err
+	}
+	return &vs[0], nil
+}
+
+func (t *pgTx) LatestVersions() ([]Version, error) {
+	return t.scanVersions(`SELECT DISTINCT ON (policy_id) ` + versionColumns + ` FROM pm_versions ORDER BY policy_id, version DESC`)
+}
+
+func (t *pgTx) AddVersion(v Version) error {
+	var max int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT COALESCE(MAX(version), 0) FROM pm_versions WHERE policy_id = $1`, v.PolicyID).Scan(&max); err != nil {
+		return err
+	}
+	if v.Version <= max {
+		return ErrImmutable
+	}
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_versions (`+versionColumns+`) VALUES ($1, $2, $3, $4, $5)`,
+		v.PolicyID, v.Version, string(v.Document), v.PublishedAt, v.BundleHash)
+	return err
+}
+
+func (t *pgTx) PutBundle(b Bundle) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_bundles (hash, content, created_at) VALUES ($1, $2, $3)`, b.Hash, b.Raw, b.CreatedAt)
+	return err
+}
+
+func (t *pgTx) CurrentBundle() (*Bundle, error) {
+	var b Bundle
+	err := t.tx.QueryRowContext(t.ctx, `SELECT hash, content, created_at FROM pm_bundles ORDER BY seq DESC LIMIT 1`).Scan(&b.Hash, &b.Raw, &b.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.CreatedAt = b.CreatedAt.UTC()
+	return &b, nil
+}

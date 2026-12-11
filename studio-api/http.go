@@ -1,0 +1,357 @@
+package studio
+
+import (
+	"bytes"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+
+	"github.com/bassemZohdy/policy-manager/spec"
+)
+
+// httpStatus is spec/error-model.yaml: code -> HTTP status.
+var httpStatus = func() map[string]int {
+	doc, err := spec.ReadDoc("error-model.yaml")
+	if err != nil {
+		panic("spec/error-model.yaml: " + err.Error())
+	}
+	out := map[string]int{}
+	for _, e := range doc.(map[string]any)["errors"].([]any) {
+		m := e.(map[string]any)
+		switch n := m["http"].(type) {
+		case int:
+			out[m["code"].(string)] = n
+		case int64:
+			out[m["code"].(string)] = int(n)
+		case float64:
+			out[m["code"].(string)] = int(n)
+		case json.Number:
+			i, _ := n.Int64()
+			out[m["code"].(string)] = int(i)
+		}
+	}
+	return out
+}()
+
+// HandlerOptions are the interface switches and credentials (FR-8.10).
+type HandlerOptions struct {
+	API, UI, Bundles bool
+	Token            string // empty: the management API needs no credentials
+	BundleKey        string // empty: the bundle endpoint is open
+	MaxRequestBytes  int64
+	UIFiles          fs.FS // the built UI; nil serves a notice instead
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, e *Error) {
+	status := httpStatus[e.Code]
+	if status == 0 {
+		status = http.StatusInternalServerError
+	}
+	if e.Code == CodeUnauth {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="studio"`)
+	}
+	writeJSON(w, status, map[string]any{"error": e})
+}
+
+func bearerOK(header, secret string) bool {
+	const p = "Bearer "
+	if len(header) < len(p) || !strings.EqualFold(header[:len(p)], p) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(header[len(p):]), []byte(secret)) == 1
+}
+
+// decodeBody reads a JSON request body into v. Unknown fields are an
+// error, as the contract's additionalProperties: false says. An empty body
+// is accepted when optional.
+func decodeBody(w http.ResponseWriter, r *http.Request, max int64, optional bool, v any) *Error {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return errf(CodeTooLarge, "the request body is larger than %d bytes", max)
+		}
+		return errf(CodeMalformed, "the request body could not be read")
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		if optional {
+			return nil
+		}
+		return errf(CodeMalformed, "a JSON request body is required")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return errf(CodeMalformed, "the request body does not match the request schema: %s", strings.TrimPrefix(err.Error(), "json: "))
+	}
+	if dec.More() {
+		return errf(CodeMalformed, "the request body must be one JSON object")
+	}
+	return nil
+}
+
+type draftInput struct {
+	Document json.RawMessage `json:"document"`
+	Revision *int            `json:"revision"`
+}
+
+func (d draftInput) check() *Error {
+	if len(d.Document) == 0 || d.Document[0] != '{' {
+		return errf(CodeMalformed, "missing property 'document', or it is not an object")
+	}
+	if d.Revision != nil && *d.Revision < 0 {
+		return errf(CodeMalformed, "revision must not be negative")
+	}
+	return nil
+}
+
+// Handler is the HTTP adapter of the Studio service: the management API,
+// the bundle endpoint and the UI files, each behind its switch
+// (spec/studio-api.openapi.yaml).
+func Handler(s *Service, o HandlerOptions) http.Handler {
+	mux := http.NewServeMux()
+	fail := func(w http.ResponseWriter, e *Error) { writeError(w, e) }
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+	})
+
+	// The bundle endpoint has its own switch and its own key.
+	mux.HandleFunc("GET /v1/bundles/latest", func(w http.ResponseWriter, r *http.Request) {
+		if !o.Bundles {
+			fail(w, errf(CodeDisabled, "the bundle endpoint is disabled"))
+			return
+		}
+		if o.BundleKey != "" && !bearerOK(r.Header.Get("Authorization"), o.BundleKey) {
+			fail(w, errf(CodeUnauth, "missing or invalid credentials"))
+			return
+		}
+		b, e := s.LatestBundle(r.Context())
+		if e != nil {
+			fail(w, e)
+			return
+		}
+		etag := `"` + b.Hash + `"`
+		w.Header().Set("ETag", etag)
+		for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+			if c := strings.TrimSpace(candidate); c == etag || c == "W/"+etag || c == "*" {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		w.Header().Set("X-Bundle-Hash", b.Hash)
+		w.Header().Set("Content-Type", "application/vnd.policy-manager.bundle+gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(len(b.Raw)))
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(b.Raw)
+	})
+
+	api := func(pattern string, h func(w http.ResponseWriter, r *http.Request) (int, any, *Error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if !o.API {
+				fail(w, errf(CodeDisabled, "the management API is disabled"))
+				return
+			}
+			if o.Token != "" && !bearerOK(r.Header.Get("Authorization"), o.Token) {
+				fail(w, errf(CodeUnauth, "missing or invalid credentials"))
+				return
+			}
+			status, body, e := h(w, r)
+			switch {
+			case e != nil:
+				fail(w, e)
+			case body == nil:
+				w.WriteHeader(status)
+			default:
+				writeJSON(w, status, body)
+			}
+		})
+	}
+	pathID := func(r *http.Request) (string, *Error) {
+		id := r.PathValue("id")
+		if !validID(id) {
+			return "", errf(CodeNotFound, "policy '%s' does not exist", id)
+		}
+		return id, nil
+	}
+
+	api("GET /v1/policies", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		list, e := s.ListPolicies(r.Context(), r.URL.Query().Get("q"))
+		return 200, map[string]any{"policies": list}, e
+	})
+	api("POST /v1/policies", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		var in draftInput
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if e := in.check(); e != nil {
+			return 0, nil, e
+		}
+		d, e := s.CreatePolicy(r.Context(), in.Document)
+		return 201, d, e
+	})
+	api("GET /v1/policies/{id}", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		sum, e := s.GetPolicy(r.Context(), id)
+		return 200, sum, e
+	})
+	api("GET /v1/policies/{id}/draft", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		d, e := s.GetDraft(r.Context(), id)
+		return 200, d, e
+	})
+	api("PUT /v1/policies/{id}/draft", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in draftInput
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if e := in.check(); e != nil {
+			return 0, nil, e
+		}
+		d, e := s.SaveDraft(r.Context(), id, in.Document, in.Revision)
+		return 200, d, e
+	})
+	api("DELETE /v1/policies/{id}/draft", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		return 204, nil, s.DeleteDraft(r.Context(), id)
+	})
+	api("POST /v1/policies/{id}/publish", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		var in struct {
+			Revision *int `json:"revision"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, true, &in); e != nil {
+			return 0, nil, e
+		}
+		if in.Revision != nil && *in.Revision < 1 {
+			return 0, nil, errf(CodeMalformed, "revision must be at least 1")
+		}
+		v, e := s.Publish(r.Context(), id, in.Revision)
+		return 201, v, e
+	})
+	api("GET /v1/policies/{id}/versions", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		vs, e := s.ListVersions(r.Context(), id)
+		return 200, map[string]any{"versions": vs}, e
+	})
+	api("GET /v1/policies/{id}/versions/{version}", func(_ http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		id, e := pathID(r)
+		if e != nil {
+			return 0, nil, e
+		}
+		n, err := strconv.Atoi(r.PathValue("version"))
+		if err != nil || n < 1 {
+			return 0, nil, errf(CodeNotFound, "policy '%s' has no version %s", id, r.PathValue("version"))
+		}
+		v, e := s.GetVersion(r.Context(), id, n)
+		return 200, v, e
+	})
+	api("POST /v1/validate", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		var in struct {
+			Document json.RawMessage `json:"document"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if e := (draftInput{Document: in.Document}).check(); e != nil {
+			return 0, nil, e
+		}
+		v, e := s.Validate(in.Document)
+		return 200, v, e
+	})
+	api("POST /v1/test-run", func(w http.ResponseWriter, r *http.Request) (int, any, *Error) {
+		var in struct {
+			Document json.RawMessage `json:"document"`
+			Input    *map[string]any `json:"input"`
+		}
+		if e := decodeBody(w, r, o.MaxRequestBytes, false, &in); e != nil {
+			return 0, nil, e
+		}
+		if e := (draftInput{Document: in.Document}).check(); e != nil {
+			return 0, nil, e
+		}
+		if in.Input == nil {
+			return 0, nil, errf(CodeMalformed, "missing property 'input', or it is not an object")
+		}
+		out, e := s.TestRun(in.Document, *in.Input)
+		return 200, map[string]any{"output": out}, e
+	})
+	api("GET /v1/profiles", func(_ http.ResponseWriter, _ *http.Request) (int, any, *Error) {
+		return 200, map[string]any{"profiles": s.ListProfiles()}, nil
+	})
+
+	var files http.Handler
+	if o.UI && o.UIFiles != nil {
+		files = http.FileServerFS(o.UIFiles)
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		isAPI := r.URL.Path == "/v1" || strings.HasPrefix(r.URL.Path, "/v1/")
+		switch {
+		case isAPI && !o.API:
+			fail(w, errf(CodeDisabled, "the management API is disabled"))
+		case isAPI:
+			// A known path with another method, or an unknown path.
+			for _, m := range []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete} {
+				if _, pattern := mux.Handler(&http.Request{Method: m, URL: r.URL, Host: r.Host}); pattern != "/" && pattern != "" {
+					fail(w, errf(CodeMethod, "%s is not allowed on %s", r.Method, r.URL.Path))
+					return
+				}
+			}
+			fail(w, errf(CodeNotFound, "no such route"))
+		case !o.UI:
+			fail(w, errf(CodeDisabled, "the web UI is disabled"))
+		case files == nil:
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, "The Studio UI is not built into this binary. Build it (studio-ui/README.md) or set studio.interfaces.ui.dir.\n")
+		case r.Method != http.MethodGet && r.Method != http.MethodHead:
+			fail(w, errf(CodeMethod, "%s is not allowed on %s", r.Method, r.URL.Path))
+		default:
+			// A single-page app: unknown paths without an extension get the page.
+			if p := strings.TrimPrefix(path.Clean(r.URL.Path), "/"); p != "" {
+				if _, err := fs.Stat(o.UIFiles, p); err != nil && path.Ext(p) == "" {
+					r = r.Clone(r.Context())
+					r.URL.Path = "/"
+				}
+			}
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			files.ServeHTTP(w, r)
+		}
+	})
+	return mux
+}
