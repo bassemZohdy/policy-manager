@@ -2,7 +2,7 @@
 
 A generic, configurable policy platform. Authors build policies in a web control panel, the platform compiles them into immutable bundles, and a low-latency decision runtime applies them. The same model serves guardrails, authorization, business rules, routing and any other "input in, decision out" need.
 
-**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is in progress: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry, bundle notification over SSE, the fleet view, Unix socket listeners, static analysis warnings, the visual condition builder and decision table editor, and the [`pm` command line](cli/README.md) are built.** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
+**Status: the Phase 1 MVP is built. Studio, its web UI and Verdict run, and one command starts them with three demo policies: see the [quickstart](deploy/README.md). The first benchmark baseline is in [bench/BASELINE.md](bench/BASELINE.md). Phase 2 is built: offline start, batch decide, more combinators, decision tables, saved test cases, version diff and rollback, the audit log, log redaction, signed bundles, JWT and mTLS for the decision interfaces, OIDC sign-in with roles for Studio, environments with promotion, custom profiles in the Registry, bundle notification over SSE, the fleet view, Unix socket listeners, static analysis warnings, the visual condition builder and decision table editor, a [security review](docs/security-review.md) with its fixes, and the [`pm` command line](cli/README.md) are built. Phases 3 to 5 are built as well: governance and lifecycle, pluggable evaluators, and the ecosystem around Studio and Verdict (a bundle mirror, client SDKs, GitOps, a Kubernetes operator and feedback analytics; see [docs/ecosystem.md](docs/ecosystem.md), which also lists what was never verified).** The contracts are in [spec/](spec/README.md), the configuration reference in [docs/configuration.md](docs/configuration.md). See [TODO.md](TODO.md) for the task plan, [docs/adr](docs/adr/README.md) for decisions and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 Tests: `bash .todo/check.sh` (backlog lint, Go tests, spec validation)
 
@@ -140,8 +140,8 @@ A policy is a declarative document (YAML or JSON) validated against a published 
 | `language` | The condition language and version, for example `cel@1`. Pre-filled by profiles. Verdict refuses a bundle that needs a language it does not support |
 | `body` | A rule, a rule set with a combinator, a decision table, or an evaluator leaf (Phase 1: flat — one level of combinator over leaves, ADR-013) |
 | `default` | Required and explicit. The outcome when no rule fires, or `none` to return NOT_APPLICABLE. Configurable per policy, for example DENY for security rules |
-| `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate` (Phase 3). For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
-| `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` |
+| `onIndeterminate` | `{ outcome: <value> }`, `error`, or `escalate`. For decision-enum outcome types, `fail-closed` and `fail-open` are aliases |
+| `mode` | `enforce`, `shadow` (evaluate and log only) or `advisory` (answer, not binding) |
 
 The schema is [spec/policy.schema.json](spec/policy.schema.json) and the semantics are in [spec/policy.md](spec/policy.md). The two examples below are shortened from [spec/examples/valid](spec/examples/valid), which CI validates.
 
@@ -263,9 +263,9 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-1.6 | The output carries a reason and a list of obligations. | 1 |
 | FR-1.7 | Conditions are deterministic. No I/O, clock or randomness. Time and other context arrive as input. | 1 |
 | FR-1.8 | Decision tables with hit policies (unique, first, priority, collect). More than one matching row under `unique` is `INDETERMINATE`, never a silent pick ([spec/policy.md](spec/policy.md)). | 2 |
-| FR-1.9 | Shared outcome-type registry so callers know what to expect. | 3 |
-| FR-1.10 | Policy composition by reference, validated as acyclic. | 3 |
-| FR-1.11 | Evaluator leaves: external engine, classifier, agent. | 4 |
+| FR-1.9 | Shared outcome-type registry so callers know what to expect. A policy names a shared type; a published version carries the definition it was published with (ADR-028). | 3 |
+| FR-1.10 | Policy composition by reference, validated as acyclic. A rule set can ask another policy and says whether it takes the result of its rules or its answer (ADR-028). | 3 |
+| FR-1.11 | Evaluator leaves: external engine, classifier, agent. A rule set can ask an evaluator the runtime knows by name; the trace says which one answered, and a runtime without it refuses the bundle (ADR-030). | 4 |
 | FR-1.12 | The default is a required, explicit field: an outcome, or `none` to return NOT_APPLICABLE. A false condition never implies allow or deny. Security policies set DENY. The output records whether the default was applied. | 1 |
 
 ### 5.2 Studio (control panel)
@@ -299,8 +299,8 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-3.3 | Bundles are signed and Verdict verifies signatures. An unsigned or wrongly signed bundle is rejected and the active bundle stays ([ADR-018](docs/adr/018-bundle-signing.md)). | 2 |
 | FR-3.4 | Notification of new bundles over SSE (FR-8.13), with polling as fallback. | 2 |
 | FR-3.5 | Verdict can start from a local bundle file (Studio down at boot, air-gapped). | 2 |
-| FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle. | 3 |
-| FR-3.7 | Multi-region distribution through relays or mirrors. | 5 |
+| FR-3.6 | Canary or percentage rollout and instant rollback to the previous bundle: a change first reaches a share of an environment's runtimes, the share is raised in one step, and a rollback gives every runtime the versions from before ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). | 3 |
+| FR-3.7 | Multi-region distribution through relays or mirrors. The `mirror` component serves Studio's bundle endpoint to the runtimes of a region, passes rollouts, notifications, fleet reports and decision records through, and serves the bundles it kept while Studio cannot be reached ([docs/mirror.md](docs/mirror.md), ADR-036). | 5 |
 
 ### 5.4 Decision runtime (Verdict)
 
@@ -313,34 +313,34 @@ Each requirement has the phase in which it is planned. Phases are described in s
 | FR-4.5 | Health, readiness and metrics endpoints. Ready only after the first bundle is loaded. | 1 |
 | FR-4.6 | Batch decide. | 2 |
 | FR-4.7 | gRPC decision interface, specified in FR-8.11. | 1 |
-| FR-4.8 | `escalate` handling for INDETERMINATE. | 3 |
-| FR-4.9 | Modes `shadow` and `advisory`: results are logged but not returned as the verdict. | 3 |
-| FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. | 4 |
-| FR-4.11 | Embeddable in-process library mode. | 4 |
+| FR-4.8 | `escalate` handling for INDETERMINATE: `onIndeterminate: escalate` answers with the status `ESCALATE` and no outcome (ADR-028). | 3 |
+| FR-4.9 | Modes `shadow` and `advisory`. A shadow result is logged and never returned; the version that enforces keeps answering. An advisory result is returned and marked as not binding (ADR-023). | 3 |
+| FR-4.10 | Per-evaluator timeout and circuit breaker for external leaves. Both are part of the policy; a leaf that does not answer is INDETERMINATE (ADR-030). | 4 |
+| FR-4.11 | Embeddable in-process library mode. Package `embedded`: a Go program loads a bundle, with the checks Verdict makes, and decides with function calls ([docs/embedding.md](docs/embedding.md), ADR-035). | 4 |
 
 ### 5.5 Decision log and audit
 
 | ID | Requirement | Phase |
 |---|---|---|
-| FR-5.1 | Every decision emits a structured record: timestamp, policy, version, bundle hash, input, output, trace, latency, caller identity. Phase 1 writes JSON lines to stdout. | 1 |
+| FR-5.1 | Every decision emits a structured record: an id, timestamp, policy, version, bundle hash, input, output, trace, latency, caller identity. Phase 1 writes JSON lines to stdout. | 1 |
 | FR-5.2 | Logging is asynchronous and never blocks a decision. A bounded buffer drops and counts overflow. | 2 |
 | FR-5.3 | Per-policy field redaction or masking in logs: `log.redact` in the policy ([spec/policy.md](spec/policy.md)). | 2 |
 | FR-5.4 | Log shipping to a store, with retention settings. | 3 |
 | FR-5.5 | Replay: re-run historical inputs against another policy version (what-if). | 3 |
-| FR-5.6 | Feedback analytics: rules that fire often, conflict, or are overridden by humans, feeding reviewed changes. Changes are never applied automatically. | 5 |
+| FR-5.6 | Feedback analytics: rules that fire often, conflict, or are overridden by humans, feeding reviewed changes. Changes are never applied automatically. Studio reports, from the stored decisions of a policy, how often each rule decided and which never did, where shadow versions disagreed and which decisions a person overrode; an override is a note recorded on a stored decision ([docs/analytics.md](docs/analytics.md), ADR-040). | 5 |
 
 ### 5.6 Evaluators and integration
 
 | ID | Requirement | Phase |
 |---|---|---|
 | FR-6.1 | CLI for validate, test, publish and diff, for use in CI ([cli/README.md](cli/README.md)). | 2 |
-| FR-6.2 | External engine leaves: OPA/Rego and DMN. | 4 |
-| FR-6.3 | Classifier leaf for content guardrails. | 4 |
-| FR-6.4 | Agent leaf, shadow or advisory only. Promotion to enforce is reviewed. Deterministic leaves run first so the agent is called only when they have not already decided. | 4 |
-| FR-6.5 | Adapters: Envoy ext_authz and an agent-gateway guardrail webhook. | 4 |
-| FR-6.6 | SDKs for common languages. | 5 |
-| FR-6.7 | GitOps: policies as code synchronised from Git. | 5 |
-| FR-6.8 | Kubernetes CRD and operator. | 5 |
+| FR-6.2 | External engine leaves: OPA/Rego and DMN. Reached over HTTP from the runtime's evaluators file: an OPA server through its Data API, a DMN decision service through the Camunda 7 REST call, and any service that speaks the evaluator protocol ([spec/evaluator-protocol.md](spec/evaluator-protocol.md), ADR-031). | 4 |
+| FR-6.3 | Classifier leaf for content guardrails. A classifier leaf sends one text of the input, gets a score per label, and the thresholds in the policy decide; the scores are in the trace (ADR-032). | 4 |
+| FR-6.4 | Agent leaf, shadow or advisory only. Promotion to enforce is reviewed. Deterministic leaves run first so the agent is called only when they have not already decided. An agent leaf is last in a first-match rule set; a version enforces only with the record of the review that approved it, which Studio requires for such a publish even where review is otherwise off (ADR-033). | 4 |
+| FR-6.5 | Adapters: Envoy ext_authz and an agent-gateway guardrail webhook. Each is a mapping on the decision service behind its own flag; an advisory policy never blocks through an adapter ([spec/ext-authz.md](spec/ext-authz.md), [spec/guardrail-webhook.md](spec/guardrail-webhook.md), ADR-034). | 4 |
+| FR-6.6 | SDKs for common languages. Thin clients of the HTTP decision interface for Go, Python, TypeScript and Java, with one rule (only a decision is a decision) and one harness that runs the conformance vectors through each ([sdk/README.md](sdk/README.md), ADR-037). | 5 |
+| FR-6.7 | GitOps: policies as code synchronised from Git. `pm sync DIRECTORY` validates and tests every policy file of a checkout, shows what differs from Studio, and publishes what differs through Studio's API, with the commit as the note; run again, it changes nothing ([docs/gitops.md](docs/gitops.md), ADR-038). | 5 |
+| FR-6.8 | Kubernetes CRD and operator. A `Policy` custom resource and an operator that asks Studio to publish what each object says, through Studio's API and gates, and writes the result to the object's status ([docs/kubernetes.md](docs/kubernetes.md), ADR-039). | 5 |
 | FR-6.9 | Condition engines implement a documented engine interface: compile once, evaluate thread-safely and without side effects, return errors as values, report capabilities. | 1 |
 | FR-6.10 | Conformance gate: an implementation is registered for a language version only if it passes that language's conformance vectors (policy vectors and language vectors). | 1 |
 | FR-6.11 | A policy declares its condition language and version. Verdict refuses a bundle that needs an unsupported language, keeps the bundle it has, and reports the reason. | 1 |
@@ -363,7 +363,7 @@ The whole solution is externally configurable. Operational settings come from ou
 | FR-7.6 | The effective configuration, with secrets masked, is logged at startup. | 1 |
 | FR-7.7 | Purpose profiles (guardrail, authorization, business rule) are configuration data, not code. Built-in profiles ship as files and pre-fill new policies, including the default. Custom profiles can be added without a code change. | 1 (built-in), 2 (custom) |
 | FR-7.8 | Namespace constraints are configurable and enforced at publish, for example "the security namespace requires default DENY and `onIndeterminate: { outcome: DENY }`". | 3 |
-| FR-7.9 | Selected operational settings, such as log level, can change without a restart. | 3 |
+| FR-7.9 | Selected operational settings, such as log level, can change without a restart. The log level of Verdict and Studio follows the configuration on SIGHUP and when the config file changes; every other setting keeps its value until a restart, and a reload logs each one that differs. | 3 |
 
 ### 5.8 Interfaces
 
@@ -384,7 +384,7 @@ Every interface is an adapter over one transport-neutral service, and each one c
 | FR-8.11 | gRPC decision interface with the same contract, with the input as a dynamic structure. Unary decide in Phase 1 and batch in Phase 2 (FR-4.6). Off by default. Benchmarked against the reference interface. | 1, 2 |
 | FR-8.12 | Unix domain socket listener for HTTP and gRPC, for sidecar deployments. | 2 |
 | FR-8.13 | Bundle-change notification over SSE that carries only the new bundle hash. Verdict still pulls the bundle, and polling stays the fallback. Switchable on both sides. | 2 |
-| FR-8.14 | Standards adapters, each behind its own flag and off by default: OpenID AuthZEN 1.0 access evaluation (Phase 3) and Envoy ext_authz (Phase 4). | 3, 4 |
+| FR-8.14 | Standards adapters, each behind its own flag and off by default: OpenID AuthZEN 1.0 access evaluation (Phase 3; the mapping and what it loses are in [spec/authzen.md](spec/authzen.md), ADR-029) and Envoy ext_authz (Phase 4; [spec/ext-authz.md](spec/ext-authz.md), ADR-034). | 3, 4 |
 
 ### 5.9 Non-functional requirements
 
@@ -494,7 +494,7 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D6 | Bundle format and signing | Accepted 2026-12-09: deterministic archive (`manifest.json` + `policies/<id>@<version>.json`, SHA-256 identified), OCI wrapper later; signing deferred to Phase 2, scheme chosen then ([ADR-012](docs/adr/012-storage-and-bundle-format.md)). |
 | D7 | Nested policies | Accepted 2026-12-09: two levels in Phase 1 (one level of combinator over leaf rules; node schema admits deeper trees additively), composition by reference from Phase 3 ([ADR-013](docs/adr/013-nesting-depth.md)). |
 | D8 | Authoring layer per purpose | The core model stays generic, but business users may need decision tables or domain-specific views compiled down to it. |
-| D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Confirm the migration path early. |
+| D9 | Outcome-type registry | Inline types in phase 1, shared registry in phase 3. Proposed 2026-12-11 with D24 ([ADR-028](docs/adr/028-shared-outcome-types-references-and-escalate.md)): a policy names a shared type and may keep an inline one, so nothing has to migrate. |
 | D10 | Component names | Accepted 2026-12-09: Studio, Verdict, Core and Registry in prose; `policy-manager-` prefix on every published artifact, names checked free on the probed registries 2026-12-09, re-check before first publish ([ADR-014](docs/adr/014-component-names.md)). |
 | D11 | Engine and port abstraction | Accepted 2026-12-09: two plug points (condition engine, evaluator leaf) in one registry; language declared in the policy, implementation chosen operationally behind a two-layer conformance gate; differential runner; ports with test implementations ([ADR-015](docs/adr/015-pluggable-engines-and-ports.md)). |
 | D12 | Interfaces and interface feature flags | Accepted 2026-12-09 and amended: HTTP/JSON reference and optional gRPC unary in Phase 1, gRPC batch and Unix sockets Phase 2, AuthZEN Phase 3, Envoy ext_authz Phase 4, SSE notification Phase 2; externally configured flags and minimal defaults ([ADR-016](docs/adr/016-decision-interfaces-and-feature-flags.md)). |
@@ -503,6 +503,25 @@ D1 to D7 and D10 to D12 are settled and their records in [docs/adr](docs/adr/REA
 | D15 | Authentication modes and Studio roles | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: JWT and mTLS on the decision interfaces; OIDC tokens for Studio with roles read from a claim and enforced from `spec/roles.yaml`; the UI signs in with the authorization code flow and PKCE, Studio redeeming the code. |
 | D16 | Environments and promotion | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an ordered list of environments in Studio's configuration; a publish makes a version active in the first one, a promotion moves a published version to a later one in order; one bundle per environment, and a Verdict accepts only the bundle of its own. |
 | D17 | Fleet view and bundle notification | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict describes itself in the bundle request it already sends and Studio shows the fleet from that; the SSE notification is a hint that triggers the ordinary pull, with polling always on; Unix sockets are a form of listen address ([ADR-021](docs/adr/021-fleet-view-and-bundle-notification.md)). |
+| D18 | Rollback protection for bundles | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: every bundle carries a signed sequence per environment, and a Verdict that verifies signatures refuses a bundle that is not newer than its active one ([ADR-022](docs/adr/022-bundle-sequence-and-rollback-protection.md)). |
+| D19 | Shadow and advisory modes | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: the mode belongs to the version; a shadow version is evaluated and logged next to the version that keeps answering, and an advisory version answers with its result marked as not binding ([ADR-023](docs/adr/023-shadow-and-advisory-modes.md)). |
+| D20 | Namespaces and their constraints | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a policy names a namespace in a field fixed at creation, namespaces and what they require are declared in a file and checked with every validation, and a role can be limited to one namespace as `role@namespace` ([ADR-024](docs/adr/024-namespaces-and-namespace-constraints.md)). |
+| D21 | Review and approval | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: where review is required, a publish or a promotion is a request that the approval of a second person carries out; the approver is neither the one who asked nor an author of the draft ([ADR-025](docs/adr/025-review-and-approval.md)). |
+| D22 | Decision store and explorer | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Verdict ships decision records in batches to Studio, off the decision path and best effort; Studio keeps them in the Registry store for a retention and shows them with filters and the trace of each ([ADR-026](docs/adr/026-decision-store-and-explorer.md)). |
+| D23 | Gradual rollout and rollback | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: in environments listed in `studio.distribution.rollout.initialShare` a change first reaches a share of the runtimes, chosen by instance id; the share is raised in one step, and an environment is rolled back in one step to the versions from before, in a new bundle every runtime accepts ([ADR-027](docs/adr/027-gradual-rollout-and-environment-rollback.md)). |
+| D24 | Shared outcome types, references and escalate | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: outcome types are registered in Studio and pinned into a version at publish; a rule set can ask another policy, with a required choice between the result of its rules and its answer, resolved to the answering version in the same bundle and refused when cyclic; `onIndeterminate: escalate` answers with the new status `ESCALATE` ([ADR-028](docs/adr/028-shared-outcome-types-references-and-escalate.md)). |
+| D25 | AuthZEN adapter | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict answers AuthZEN access evaluation requests with the policy the configuration maps them to; the decision is true for the open decision of the policy's outcome type or the value true, and false for everything else ([ADR-029](docs/adr/029-authzen-adapter.md)). |
+| D26 | Evaluator leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a leaf is a child of a rule set that names an evaluator, its type and a required timeout; failure, timeout and an open circuit are INDETERMINATE; the timeout and the circuit breaker are part of the policy, where the evaluator runs is configuration ([ADR-030](docs/adr/030-evaluator-leaves.md)). |
+| D27 | Evaluators over HTTP | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: evaluators are not built in but reached over HTTP; an evaluators file per runtime says where each is; OPA and DMN are mappings on their own REST APIs, and the leaf's params name the document or decision ([ADR-031](docs/adr/031-evaluators-over-http.md)). |
+| D28 | Classifier leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: the classifier returns scores and the policy's thresholds decide; only the text is sent; a missing score is a failure; the trace node carries the scores ([ADR-032](docs/adr/032-classifier-leaves.md)). |
+| D29 | Agent leaves | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: an agent leaf comes after everything deterministic in a first-match rule set; a policy with one enforces only in a version that carries the record of a review by a second person, and each such version is reviewed again ([ADR-033](docs/adr/033-agent-leaves-and-reviewed-enforcement.md)). |
+| D30 | ext_authz and guardrail adapters | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: with its flag on, Verdict is an Envoy external authorization service on the gRPC listener and answers a guardrail webhook on the HTTP listener; through every adapter an advisory policy answers yes and its word is passed along as advice, which changes the AuthZEN adapter ([ADR-034](docs/adr/034-ext-authz-and-guardrail-adapters.md)). |
+| D31 | In-process library | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: package `embedded` is the decision service with Verdict's bundle checks and nothing in the background; bundle sync, the decision log and metrics belong to the host program ([ADR-035](docs/adr/035-in-process-library.md)). |
+| D32 | Bundle mirror | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a relay that asks Studio for every bundle request while it can, so that rollouts and the fleet view work through it, and answers from what it kept while it cannot; it holds no signing key ([ADR-036](docs/adr/036-bundle-mirror.md)). |
+| D33 | Client SDKs | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: hand-written thin HTTP clients without dependencies, in which a failure is always an error and never a decision, all tested by one harness against a running Verdict ([ADR-037](docs/adr/037-client-sdks.md)). |
+| D34 | GitOps | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: Git is brought into Studio by a command that the pipeline runs and that uses the same API and gates as a person; Studio does not read Git, and nothing is retired because a file is gone ([ADR-038](docs/adr/038-gitops-sync.md)). |
+| D35 | Kubernetes operator | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a `Policy` custom resource whose operator is a client of Studio's API and of nothing else; it holds no state and is not in the decision path, and it calls the Kubernetes API directly instead of through client-go ([ADR-039](docs/adr/039-kubernetes-operator.md)). |
+| D36 | Feedback analytics | Proposed 2026-12-11, implemented and awaiting the owner's acceptance: a report computed from the stored decisions, exact because the evaluator names the rules that decided beside the output and outside the output contract; an override is a note on a stored decision; nothing changes a policy by itself ([ADR-040](docs/adr/040-feedback-analytics.md)). |
 
 Where each decision is recorded:
 
@@ -522,6 +541,25 @@ Where each decision is recorded:
 | D15 | ADR-019 |
 | D16 | ADR-020 |
 | D17 | ADR-021 |
+| D18 | ADR-022 |
+| D19 | ADR-023 |
+| D20 | ADR-024 |
+| D21 | ADR-025 |
+| D22 | ADR-026 |
+| D23 | ADR-027 |
+| D9, D24 | ADR-028 |
+| D25 | ADR-029 |
+| D26 | ADR-030 |
+| D27 | ADR-031 |
+| D28 | ADR-032 |
+| D29 | ADR-033 |
+| D30 | ADR-034 |
+| D31 | ADR-035 |
+| D32 | ADR-036 |
+| D33 | ADR-037 |
+| D34 | ADR-038 |
+| D35 | ADR-039 |
+| D36 | ADR-040 |
 
 ADR-001 to ADR-005 record decisions already taken in this document (process, plane separation, policy contract, determinism, bundles). ADR-006 (configurable default posture, section 2), ADR-007 (externalized configuration, section 5.7), ADR-015 (pluggable engines and ports, section 5.6) and ADR-016 (interfaces and interface feature flags, section 5.8) record requirements stated in sections 2, 5.7, 5.6 and 5.8 and were accepted 2026-12-09 (ADR-006 and ADR-007 under TASK-001.3, ADR-015 under TASK-001.9, ADR-016 under TASK-001.10).
 ADR-017 (runtime flavors and performance budget, section 5.10) remains proposed.

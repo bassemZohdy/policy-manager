@@ -1,0 +1,465 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: classifier
+description: Classifier leaves that decide by thresholds (FR-6.3). The classifier is sent one text of the input and returns a score for each label the policy asks
+  about; the thresholds in the policy decide. The vectors use the scripted classifier, whose scores for a text are in the leaf's params.
+policies:
+- id: classify-first
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+        reason: Blocked
+    - id: label
+      kind: evaluator
+      evaluator: scripted-classifier
+      type: classifier
+      timeout: 1s
+      params:
+        script:
+        - when:
+            text: you fool
+          result:
+            scores:
+              toxicity: 0.93
+              spam: 0.1
+        - when:
+            text: borderline
+          result:
+            scores:
+              toxicity: 0.8
+              spam: 0.0
+        - when:
+            text: rude
+          result:
+            scores:
+              toxicity: 0.6
+              spam: 0.2
+        - when:
+            text: buy now
+          result:
+            scores:
+              toxicity: 0.1
+              spam: 0.95
+        - when:
+            text: hello
+          result:
+            scores:
+              toxicity: 0.02
+              spam: 0.01
+              violence: 0.99
+        - when:
+            text: half
+          result:
+            scores:
+              toxicity: 0.3
+        - when:
+            text: odd
+          result:
+            scores:
+              toxicity: 1.5
+              spam: 0.1
+        - when:
+            text: down
+          error: model is loading
+      classify:
+        text: message.text
+        labels:
+        - label: toxicity
+          atLeast: 0.8
+          then:
+            outcome: DENY
+            reason: The text is toxic
+        - label: toxicity
+          atLeast: 0.5
+          then:
+            outcome: REVIEW
+            reason: The text may be toxic
+        - label: spam
+          atLeast: 0.9
+          then:
+            outcome: DENY
+            reason: The text is spam
+            obligations:
+            - type: log
+              list: spam
+  default:
+    outcome: ALLOW
+  onIndeterminate:
+    outcome: DENY
+  mode: enforce
+cases:
+- name: a score above the threshold decides, and the scores are in the trace
+  covers:
+  - fr-6.3/fired
+  - fr-6.3/scores
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: The text is toxic
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: FIRED
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+          scores:
+            toxicity: 0.93
+            spam: 0.1
+  input:
+    message:
+      text: you fool
+- name: a score equal to the threshold decides
+  covers:
+  - fr-6.3/threshold
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: The text is toxic
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: FIRED
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+          scores:
+            toxicity: 0.8
+            spam: 0.0
+  input:
+    message:
+      text: borderline
+- name: a lower threshold of the same label gives another outcome
+  covers:
+  - fr-6.3/threshold
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: The text may be toxic
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: FIRED
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+          scores:
+            toxicity: 0.6
+            spam: 0.2
+  input:
+    message:
+      text: rude
+- name: another label decides, with its obligations
+  covers:
+  - fr-6.3/fired
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: The text is spam
+      obligations:
+      - type: log
+        list: spam
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: FIRED
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+          scores:
+            toxicity: 0.1
+            spam: 0.95
+  input:
+    message:
+      text: buy now
+- name: 'no score reaches a threshold: the leaf does not apply, and a label that was not asked about is not in the trace'
+  covers:
+  - fr-6.3/below
+  - fr-6.3/scores
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: NOT_APPLICABLE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+          scores:
+            toxicity: 0.02
+            spam: 0.01
+  input:
+    message:
+      text: hello
+- name: a rule before the classifier decides and the text is not sent
+  covers:
+  - fr-6.3/not-asked
+  policy: classify-first
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+  input:
+    message:
+      text: you fool
+- name: 'no text: the classifier is not asked and the leaf does not apply'
+  covers:
+  - fr-6.3/no-text
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: NOT_APPLICABLE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+- name: an empty text is not sent either
+  covers:
+  - fr-6.3/no-text
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: NOT_APPLICABLE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+  input:
+    message:
+      text: ''
+- name: a text that is not a string is indeterminate
+  covers:
+  - fr-6.3/not-a-string
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Input does not match the input schema
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: INVALID_INPUT
+          rule: label
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: INDETERMINATE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+  input:
+    message:
+      text: 42
+- name: a label without a score is a failure, not a pass
+  covers:
+  - fr-6.3/bad-scores
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: label
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: INDETERMINATE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+  input:
+    message:
+      text: half
+- name: a score that is not from 0 to 1 is a failure
+  covers:
+  - fr-6.3/bad-scores
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: label
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: INDETERMINATE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+  input:
+    message:
+      text: odd
+- name: a classifier that fails is indeterminate
+  covers:
+  - fr-6.3/error
+  policy: classify-first
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: classify-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: label
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: label
+          status: INDETERMINATE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+  input:
+    message:
+      text: down

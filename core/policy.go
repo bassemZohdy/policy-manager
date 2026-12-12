@@ -8,10 +8,13 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/spec"
 )
 
@@ -57,16 +60,53 @@ func (is Issues) Error() string {
 // safety limits (ADR-007): exceeding one rejects the policy, it never
 // changes what a valid policy decides.
 type Options struct {
-	// MaxRules rejects a policy with more rules. 0 means no limit.
+	// MaxRules rejects a policy with more rules. 0 means no limit. The
+	// rules of the policies it refers to count too.
 	MaxRules int
+	// OutcomeTypes are the shared outcome types by name (FR-1.9). A draft
+	// that names one gets its definition from here. A published version
+	// carries the definition it was published with, and needs none.
+	OutcomeTypes map[string]map[string]any
+	// Resolve returns the compiled policy a reference stands for
+	// (FR-1.10). nil: a policy that refers to another cannot be compiled.
+	// A Linker provides it, and refuses cycles.
+	Resolve func(id string) (*Policy, error)
+	// Evaluators are the evaluators that leaves can be answered by
+	// (FR-1.11). When set, a policy that names an evaluator which is not
+	// among them, or is of another type, is not compiled: this is how a
+	// runtime refuses a bundle it cannot serve. nil: leaves are checked
+	// for form only and are INDETERMINATE when evaluated, as in a place
+	// that authors policies and does not run evaluators.
+	Evaluators evaluator.Resolver
+	// AgentReviewPending: a policy with an agent leaf in mode enforce and
+	// no record of a review is valid, with a warning, and reports
+	// NeedsAgentReview. Set where such a policy is written and waits for
+	// its review; a runtime leaves it unset and refuses the policy.
+	AgentReviewPending bool
 }
+
+// MaxEvaluatorTimeout is the longest timeout a leaf may ask for.
+const MaxEvaluatorTimeout = 30 * time.Second
+
+// Defaults of the circuit breaker of a leaf (FR-4.10). They are part of
+// the policy model, not of deployment configuration, because an open
+// circuit changes what a decision is.
+const (
+	DefaultBreakerFailures = 5
+	DefaultBreakerCooldown = 10 * time.Second
+)
+
+// MaxReferenceDepth is how long a chain of references may be: a policy
+// that refers to a policy that refers to a policy is a chain of two.
+const MaxReferenceDepth = 5
 
 // Policy is a validated, compiled policy, ready for concurrent evaluation.
 type Policy struct {
-	ID       string
-	Version  int
-	Mode     string
-	Language string
+	ID        string
+	Namespace string // empty: the policy belongs to no namespace
+	Version   int
+	Mode      string
+	Language  string
 	// Doc is the normalized policy document (plain JSON values).
 	Doc map[string]any
 
@@ -80,6 +120,21 @@ type Policy struct {
 	onInd       onIndeterminate
 	ruleCount   int
 	redaction   *Redaction
+	refs        []*Policy // the policies it refers to, in document order
+	leaves      []Leaf    // its evaluator leaves, in document order
+	agentReview bool      // an agent leaf in mode enforce without the record of a review
+	depth       int       // the longest chain of references below it
+}
+
+// References are the policies this one refers to, as it was compiled:
+// the versions that answer where it runs.
+func (p *Policy) References() []*Policy { return p.refs }
+
+// OutcomeTypeName is the shared outcome type the policy names, or "".
+func (p *Policy) OutcomeTypeName() string {
+	ot, _ := p.Doc["outcomeType"].(map[string]any)
+	name, _ := ot["ref"].(string)
+	return name
 }
 
 // Redaction is what the policy keeps out of the decision log; nil when it
@@ -108,9 +163,61 @@ type fixedOutcome struct {
 }
 
 type onIndeterminate struct {
-	kind string // error, outcome
+	kind string // error, outcome, escalate
 	fixedOutcome
 }
+
+// leafEval is an evaluator leaf (FR-1.11): a node answered by an evaluator
+// outside the policy's own rules, within a timeout, behind a circuit
+// breaker (FR-4.10).
+// classify is the part of a classifier leaf that says which text is
+// labelled and what a score means (FR-6.3). The thresholds are here, in
+// the policy, and not in the classifier or its configuration.
+type classify struct {
+	text   []string // the path of the text in the input
+	labels []string // the labels asked about, each once, in the order of the policy
+	asked  map[string]bool
+	rules  []labelRule
+}
+
+// labelRule fires when the score of its label is at least its threshold.
+type labelRule struct {
+	label       string
+	atLeast     float64
+	outcome     any
+	reason      string
+	obligations []map[string]any
+}
+
+type leafEval struct {
+	name     string
+	typ      string
+	timeout  time.Duration
+	params   map[string]any
+	classify *classify           // nil: the evaluator answers with an outcome
+	ev       evaluator.Evaluator // nil: there is none where this policy was compiled
+	failures int                 // consecutive failures that open the circuit
+	cooldown time.Duration       // how long it stays open
+
+	mu        sync.Mutex
+	failed    int
+	openUntil time.Time
+}
+
+// Leaf describes an evaluator leaf of a policy.
+type Leaf struct {
+	Node      string `json:"node"`
+	Evaluator string `json:"evaluator"`
+	Type      string `json:"type"`
+}
+
+// Leaves are the evaluator leaves of the policy, in document order.
+func (p *Policy) Leaves() []Leaf { return p.leaves }
+
+// NeedsAgentReview reports that the policy has an agent leaf, mode enforce
+// and no record of a review (FR-6.4): it can be written and tested, and is
+// published only through a review.
+func (p *Policy) NeedsAgentReview() bool { return p.agentReview }
 
 type node struct {
 	path        string   // where the node is in the document, for example /body/rules/0
@@ -126,6 +233,9 @@ type node struct {
 	isRow       bool
 	unchecked   bool // the outcome is checked by the parent, not here
 	priority    int64
+	ref         *Policy   // a reference: the policy that is evaluated in its place
+	leaf        *leafEval // an evaluator leaf: who is asked in its place
+	refAnswer   bool      // the reference takes the other policy's answer, not only the result of its rules
 	when        engine.Compiled
 	outcome     any
 	outcomeExpr engine.Compiled
@@ -135,6 +245,26 @@ type node struct {
 
 // Rules is the number of leaf rules.
 func (p *Policy) Rules() int { return p.ruleCount }
+
+// DefaultOutcome is the outcome the policy gives when no rule fires. ok is
+// false when the policy has no default.
+func (p *Policy) DefaultOutcome() (outcome any, ok bool) {
+	if !p.hasDefault {
+		return nil, false
+	}
+	return p.def.outcome, true
+}
+
+// IndeterminateOutcome is the outcome the policy gives when it could not
+// be evaluated, with fail-closed and fail-open resolved to the outcome
+// they stand for. ok is false when the policy answers INDETERMINATE
+// instead of an outcome.
+func (p *Policy) IndeterminateOutcome() (outcome any, ok bool) {
+	if p.onInd.kind != "outcome" {
+		return nil, false
+	}
+	return p.onInd.outcome, true
+}
 
 // ParseDocument decodes a policy document from JSON or YAML (chosen by
 // name's extension; anything but .yaml/.yml is JSON) into plain values.
@@ -173,6 +303,34 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 	}
 	doc = v.(map[string]any)
 
+	// A shared outcome type (FR-1.9). A draft takes the definition from
+	// the registry; a version keeps the one it was published with, so a
+	// later change of the shared type does not change what it returns.
+	if ot, ok := doc["outcomeType"].(map[string]any); ok {
+		if name, ok := ot["ref"].(string); ok {
+			_, published := doc["version"]
+			_, inline := ot["kind"]
+			shared, known := opts.OutcomeTypes[name]
+			switch {
+			case known && !(published && inline):
+				resolved := map[string]any{"ref": name}
+				for k, v := range toNumbers(shared).(map[string]any) {
+					if k == "kind" || k == "values" || k == "closed" || k == "open" || k == "schema" {
+						resolved[k] = v
+					}
+				}
+				if inline && !sameJSON(withoutRef(ot), withoutRef(resolved)) {
+					issues = append(issues, Issue{Severity: "warning", Code: "OUTCOME_TYPE_REPLACED", Path: "/outcomeType",
+						Message: fmt.Sprintf("the definition written here differs from the shared outcome type %s; the shared type is used", name)})
+				}
+				doc["outcomeType"] = resolved
+			case !inline:
+				fail("OUTCOME_TYPE_NOT_FOUND", "/outcomeType/ref", "there is no shared outcome type named %s", name)
+				return nil, issues
+			}
+		}
+	}
+
 	// 1. The published schema.
 	schema, err := spec.Schema(spec.PolicySchema)
 	if err != nil {
@@ -198,6 +356,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		p.Version = int(i)
 	}
 	p.Mode, _ = doc["mode"].(string)
+	p.Namespace, _ = doc["namespace"].(string)
 	if l, ok := doc["log"].(map[string]any); ok {
 		list, _ := l["redact"].([]any)
 		p.redaction = newRedaction(list)
@@ -205,9 +364,6 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 	p.Language, _ = doc["language"].(string)
 
 	// 2. Semantic rules (spec/policy.md).
-	if p.Mode != "enforce" {
-		fail("UNSUPPORTED_MODE", "/mode", "mode %s is not available yet; only enforce exists in Phase 1", p.Mode)
-	}
 	eng, ok := engines.EngineFor(p.Language)
 	if !ok {
 		fail("UNSUPPORTED_LANGUAGE", "/language", "no engine is registered for the language %s (supported: %s)", p.Language, strings.Join(engines.Languages(), ", "))
@@ -297,8 +453,10 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			p.onInd.kind, p.onInd.outcome = "outcome", p.outcome.closed
 		case "fail-open":
 			p.onInd.kind, p.onInd.outcome = "outcome", p.outcome.open
+		case "escalate":
+			p.onInd.kind = "escalate"
 		default:
-			fail("UNSUPPORTED_ON_INDETERMINATE", "/onIndeterminate", "%s is not available yet; it arrives in Phase 3", o)
+			fail("UNSUPPORTED_ON_INDETERMINATE", "/onIndeterminate", "%s is not a way to handle INDETERMINATE", o)
 		}
 	case map[string]any:
 		p.onInd.kind = "outcome"
@@ -336,6 +494,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 			n.outcome = toPlain(then["outcome"])
 		}
 	}
+	var agents []string // the ids of the agent leaves
 	var build func(path string, raw map[string]any, depth int) *node
 	build = func(path string, raw map[string]any, depth int) *node {
 		n := &node{path: path}
@@ -345,6 +504,135 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				fail("DUPLICATE_RULE_ID", path+"/id", "rule id %s is already used at %s", n.id, prev)
 			}
 			ids[n.id] = path
+		}
+		if raw["kind"] == "policy" {
+			target, _ := raw["policy"].(string)
+			p.ruleCount++
+			refFail := func(code, format string, a ...any) *node {
+				fail(code, path+"/policy", format, a...)
+				return n
+			}
+			if depth == 0 {
+				return refFail("REFERENCE_AS_BODY", "a reference is a child of a rule set; a body that is only a reference would be the other policy under a second name")
+			}
+			if target == p.ID {
+				return refFail("REFERENCE_CYCLE", "a policy cannot refer to itself")
+			}
+			if opts.Resolve == nil {
+				return refFail("REFERENCE_NOT_FOUND", "policy %s cannot be looked up here: references are resolved where the policies of an environment are known", target)
+			}
+			ref, err := opts.Resolve(target)
+			if err != nil {
+				var re *ReferenceError
+				if errors.As(err, &re) {
+					return refFail(re.Code, "%s", re.Message)
+				}
+				return refFail("REFERENCE_NOT_FOUND", "policy %s: %v", target, err)
+			}
+			if !sameJSON(withoutRef(mapOf(ref.Doc["outcomeType"])), withoutRef(ot)) {
+				return refFail("REFERENCE_OUTCOME_TYPE", "policy %s@%d has a different outcome type; a policy and the policies it refers to must have the same one, which a shared outcome type guarantees", ref.ID, ref.Version)
+			}
+			if ref.Mode == ModeAdvisory && p.Mode == ModeEnforce {
+				return refFail("REFERENCE_MODE", "policy %s@%d is in advisory mode: its answer is advice, and a policy in enforce mode would turn it into a verdict", ref.ID, ref.Version)
+			}
+			if ref.depth+1 > MaxReferenceDepth {
+				return refFail("REFERENCE_TOO_DEEP", "the chain of references through %s is longer than %d", target, MaxReferenceDepth)
+			}
+			n.ref, n.refAnswer = ref, raw["use"] == "answer"
+			p.refs = append(p.refs, ref)
+			p.depth = max(p.depth, ref.depth+1)
+			p.ruleCount += ref.ruleCount
+			return n
+		}
+		if raw["kind"] == "evaluator" {
+			p.ruleCount++
+			l := &leafEval{failures: DefaultBreakerFailures, cooldown: DefaultBreakerCooldown}
+			l.name, _ = raw["evaluator"].(string)
+			l.typ, _ = raw["type"].(string)
+			if params, ok := raw["params"].(map[string]any); ok {
+				l.params = toPlain(params).(map[string]any)
+			}
+			if depth == 0 {
+				fail("EVALUATOR_AS_BODY", path, "an evaluator leaf is a child of a rule set, so that the policy says what happens when the evaluator does not decide")
+			}
+			duration := func(key string, v any, max time.Duration) time.Duration {
+				text, _ := v.(string)
+				d, err := time.ParseDuration(text)
+				if err != nil || d <= 0 || (max > 0 && d > max) {
+					limit := ""
+					if max > 0 {
+						limit = fmt.Sprintf(", at most %s", max)
+					}
+					fail("EVALUATOR_TIMEOUT", path+"/"+key, "%s is not a duration above zero%s", text, limit)
+				}
+				return d
+			}
+			l.timeout = duration("timeout", raw["timeout"], MaxEvaluatorTimeout)
+			if b, ok := raw["breaker"].(map[string]any); ok {
+				if v, ok := b["failures"]; ok {
+					f, _ := v.(json.Number).Int64()
+					l.failures = int(f)
+				}
+				if v, ok := b["cooldown"]; ok {
+					l.cooldown = duration("breaker/cooldown", v, 0)
+				}
+			}
+			if c, ok := raw["classify"].(map[string]any); ok {
+				if l.typ != evaluator.TypeClassifier {
+					fail("CLASSIFY_TYPE", path+"/classify", "only a leaf of type classifier has a classify part")
+				}
+				text, _ := c["text"].(string)
+				cl := &classify{text: strings.Split(text, ".")}
+				labels, _ := c["labels"].([]any)
+				for i, e := range labels {
+					m, _ := e.(map[string]any)
+					then, _ := m["then"].(map[string]any)
+					r := labelRule{}
+					r.label, _ = m["label"].(string)
+					r.atLeast, _ = m["atLeast"].(json.Number).Float64()
+					r.outcome = checkOutcome(fmt.Sprintf("%s/classify/labels/%d/then/outcome", path, i), then["outcome"])
+					r.reason, _ = then["reason"].(string)
+					if obs, ok := then["obligations"].([]any); ok {
+						for _, o := range obs {
+							r.obligations = append(r.obligations, toPlain(o).(map[string]any))
+						}
+					}
+					if !cl.asked[r.label] {
+						if cl.asked == nil {
+							cl.asked = map[string]bool{}
+						}
+						cl.asked[r.label] = true
+						cl.labels = append(cl.labels, r.label)
+					}
+					cl.rules = append(cl.rules, r)
+				}
+				l.classify = cl
+			}
+			// An agent judges, and is not deterministic: its answer is
+			// logged or given as advice until a person has reviewed the
+			// step to enforce (FR-6.4).
+			if l.typ == evaluator.TypeAgent {
+				agents = append(agents, n.id)
+			}
+			if opts.Evaluators != nil {
+				ev, ok := opts.Evaluators.Evaluator(l.name)
+				switch {
+				case !ok:
+					fail("EVALUATOR_NOT_FOUND", path+"/evaluator", "there is no evaluator named %s here", l.name)
+				case ev.Capabilities().Type != l.typ:
+					fail("EVALUATOR_TYPE", path+"/type", "evaluator %s is of type %s, not %s", l.name, ev.Capabilities().Type, l.typ)
+				default:
+					l.ev = ev
+					if c, ok := ev.(evaluator.ParamChecker); ok {
+						if err := c.CheckParams(l.params); err != nil {
+							fail("EVALUATOR_PARAMS", path+"/params", "evaluator %s: %v", l.name, err)
+						}
+					}
+				}
+			}
+			n.leaf = l
+			p.leaves = append(p.leaves, Leaf{Node: n.id, Evaluator: l.name, Type: l.typ})
+			return n
 		}
 		if raw["kind"] == "table" {
 			n.set = true
@@ -419,6 +707,7 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 				fail("NESTING_NOT_SUPPORTED", path, "a rule set inside a rule set is not available yet; Phase 1 accepts one level of rules (ADR-013)")
 				return n
 			}
+			agentSeen := false
 			for i, c := range raw["rules"].([]any) {
 				cpath := fmt.Sprintf("%s/rules/%d", path, i)
 				child := build(cpath, c.(map[string]any), depth+1)
@@ -429,6 +718,18 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 					child.priority, _ = toPlain(pr).(int64)
 				}
 				n.children = append(n.children, child)
+				// Deterministic first (FR-6.4): an agent is asked only
+				// when nothing before it decided, which only first-match
+				// promises, and only when nothing deterministic follows.
+				isAgent := child.leaf != nil && child.leaf.typ == evaluator.TypeAgent
+				switch {
+				case isAgent && n.combinator != "first-match":
+					fail("AGENT_ORDER", cpath, "an agent leaf is a child of a first-match rule set, so that it is asked only when no rule before it decided; this one is %s", n.combinator)
+				case isAgent:
+					agentSeen = true
+				case agentSeen:
+					fail("AGENT_ORDER", cpath, "%s comes after an agent leaf; rules and other evaluators come first, so that the agent is asked only when they did not decide", child.id)
+				}
 			}
 			if n.combinator == "priority" {
 				n.order = append([]*node{}, n.children...)
@@ -443,11 +744,28 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		return n
 	}
 	p.root = build("/body", doc["body"].(map[string]any), 0)
+	// An agent never enforces on the word of the author alone (FR-6.4,
+	// ADR-033): a policy with an agent leaf enforces only when it carries
+	// the record of a review that approved exactly that.
+	approval, approved := doc["agentEnforcement"].(map[string]any)
+	needs := len(agents) > 0 && p.Mode == ModeEnforce
+	switch {
+	case needs && !approved && opts.AgentReviewPending:
+		p.agentReview = true
+		issues = append(issues, Issue{Severity: "warning", Code: "AGENT_NEEDS_REVIEW", Path: "/mode",
+			Message: fmt.Sprintf("this policy has an agent leaf (%s) and mode enforce: publishing it needs the approval of a second person", strings.Join(agents, ", "))})
+	case needs && !approved:
+		fail("AGENT_MODE", "/mode", "a policy with an agent leaf (%s) runs in shadow or advisory mode, or in enforce after a review approved it", strings.Join(agents, ", "))
+	case approved && !needs:
+		fail("AGENT_APPROVAL", "/agentEnforcement", "agentEnforcement is the record of a review that let an agent leaf enforce; this policy has no agent leaf in mode enforce")
+	case approved && approval["approvedBy"] == approval["requestedBy"]:
+		fail("AGENT_APPROVAL", "/agentEnforcement", "the approval of an enforcing agent is given by a second person")
+	}
 	if _, has := doc["body"].(map[string]any)["priority"]; has {
 		fail("PRIORITY_NOT_USED", "/body/priority", "priority only has an effect under a rule set with combinator priority; the body has no parent")
 	}
 	if opts.MaxRules > 0 && p.ruleCount > opts.MaxRules {
-		fail("TOO_MANY_RULES", "/body", "the policy has %d rules, the limit is %d", p.ruleCount, opts.MaxRules)
+		fail("TOO_MANY_RULES", "/body", "the policy has %d rules, the limit is %d%s", p.ruleCount, opts.MaxRules, map[bool]string{true: " (the rules of the policies it refers to count too)"}[len(p.refs) > 0])
 	}
 
 	sort.SliceStable(issues, func(i, j int) bool { return issues[i].Severity < issues[j].Severity })
@@ -455,6 +773,44 @@ func Compile(doc map[string]any, engines engine.Resolver, opts Options) (*Policy
 		return nil, issues
 	}
 	return p, issues
+}
+
+// ReferenceError is why a reference could not be resolved. Its code is the
+// code of the validation issue.
+type ReferenceError struct{ Code, Message string }
+
+func (e *ReferenceError) Error() string { return e.Message }
+
+// withoutRef is an outcome type without its name: what it is, whatever it
+// is called.
+func withoutRef(ot map[string]any) map[string]any {
+	out := make(map[string]any, len(ot))
+	for k, v := range ot {
+		if k != "ref" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func sameJSON(a, b any) bool {
+	x, err1 := json.Marshal(a)
+	y, err2 := json.Marshal(b)
+	return err1 == nil && err2 == nil && bytes.Equal(x, y)
+}
+
+// toNumbers converts a decoded JSON value to the form Compile works on,
+// with json.Number for numbers.
+func toNumbers(v any) any {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+	out, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return v
+	}
+	return out
 }
 
 // check returns "" when v conforms to the outcome type, else why not.
@@ -479,6 +835,16 @@ func (t *outcomeType) check(v any) string {
 		return "the outcome does not match outcomeType.schema: " + firstLine(lastLeaf(err))
 	}
 	return ""
+}
+
+// CheckSchema says whether doc is a JSON Schema an outcome type or an
+// input schema can use: valid, and without references to other documents.
+func CheckSchema(doc map[string]any) error {
+	_, err := compileSchema(toNumbers(doc).(map[string]any))
+	if err != nil {
+		return errors.New(firstLine(err))
+	}
+	return nil
 }
 
 func compileSchema(doc map[string]any) (*jsonschema.Schema, error) {
@@ -593,3 +959,14 @@ func plainNumber(f float64) any {
 	}
 	return f
 }
+
+// The modes of a policy (FR-4.9, ADR-023). An enforce policy gives the
+// verdict. An advisory policy answers too, and its answer is marked as
+// advice that the caller must not enforce. A shadow policy is evaluated
+// and logged and never answers: the caller gets what it would get if the
+// shadow version did not exist.
+const (
+	ModeEnforce  = "enforce"
+	ModeShadow   = "shadow"
+	ModeAdvisory = "advisory"
+)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -306,5 +307,40 @@ func TestPromote(t *testing.T) {
 	}
 	if code, _, errOut := run(t, env, "promote", "--policy", "maintenance-window", "--to", "staging"); code != cli.ExitError || !strings.Contains(errOut, "--version") {
 		t.Errorf("usage: %d %s", code, errOut)
+	}
+}
+
+// FR-1.10: a reference to another policy is looked up among the policy
+// files in the same directory.
+func TestValidateReferences(t *testing.T) {
+	const other = `id: %s
+scope: { kind: agent-action }
+language: cel@1
+inputSchema: { type: object, properties: { tool: { type: string } } }
+outcomeType: { ref: decision, kind: enum, values: [ALLOW, DENY], closed: DENY, open: ALLOW }
+body:
+  kind: ruleSet
+  combinator: deny-overrides
+  rules:
+  - { id: no-shell, when: 'input.tool == "shell"', then: { outcome: DENY } }
+%s
+default: { outcome: ALLOW }
+onIndeterminate: escalate
+mode: enforce
+`
+	ref := func(to string) string { return "  - { kind: policy, id: ask, policy: " + to + ", use: rules }" }
+	dir := t.TempDir()
+	write(t, dir, "company.yaml", fmt.Sprintf(other, "company", ""))
+	team := write(t, dir, "team.yaml", fmt.Sprintf(other, "team", ref("company")))
+	if code, out, _ := run(t, nil, "validate", team); code != cli.ExitOK {
+		t.Errorf("a reference to a file next to it: %d %s", code, out)
+	}
+	alone := write(t, t.TempDir(), "team.yaml", fmt.Sprintf(other, "team", ref("company")))
+	if code, out, _ := run(t, nil, "validate", alone); code != cli.ExitFailed || !strings.Contains(out, "REFERENCE_NOT_FOUND") {
+		t.Errorf("a reference to a policy that is not there: %d %s", code, out)
+	}
+	write(t, dir, "company.yaml", fmt.Sprintf(other, "company", ref("team")))
+	if code, out, _ := run(t, nil, "validate", team); code != cli.ExitFailed || !strings.Contains(out, "REFERENCE_CYCLE") {
+		t.Errorf("a cycle: %d %s", code, out)
 	}
 }

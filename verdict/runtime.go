@@ -25,9 +25,11 @@ import (
 	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/service"
 	"github.com/bassemZohdy/policy-manager/core/sign"
+	"github.com/bassemZohdy/policy-manager/evaluators"
 )
 
 // Interface names, as they appear in metrics and decision records (FR-8.9).
@@ -40,11 +42,14 @@ const (
 // Options are the ports of the runtime (ADR-015). Zero values select the
 // real adapters named by the configuration.
 type Options struct {
-	Engines   engine.Resolver // default: the built-in registry with the configured implementations
-	Source    BundleSource    // default: HTTP pull from sync.url
-	Decisions DecisionSink    // default: decisionLog.sink
-	Log       io.Writer       // default: stderr
-	Now       func() time.Time
+	Engines engine.Resolver // default: the built-in registry with the configured implementations
+	// Evaluators answer the evaluator leaves of policies (FR-1.11).
+	// Default: none, and a bundle with a leaf is refused.
+	Evaluators evaluator.Resolver
+	Source     BundleSource // default: HTTP pull from sync.url
+	Decisions  DecisionSink // default: decisionLog.sink
+	Log        io.Writer    // default: stderr
+	Now        func() time.Time
 }
 
 // Runtime is one Verdict instance.
@@ -56,7 +61,9 @@ type Runtime struct {
 	log         *slog.Logger
 	metrics     *metrics
 	dlog        *decisionLog
+	shipper     *shipper       // nil unless decisionLog.ship.enabled
 	environment string         // the environment whose bundles are accepted; empty accepts any
+	acceptOlder bool           // accept a bundle that is not newer than the active one (ADR-022)
 	verifier    *sign.Verifier // nil: bundle signatures are not checked
 	now         func() time.Time
 
@@ -87,6 +94,18 @@ type Runtime struct {
 
 // New builds a runtime from a validated configuration. It binds nothing.
 func New(cfg *config.Config, opts Options) (*Runtime, error) {
+	// A runtime always knows which evaluators it has, so that a bundle
+	// with a leaf it cannot answer is refused when it arrives and not
+	// found out one decision at a time.
+	leafEvaluators := opts.Evaluators
+	if leafEvaluators == nil {
+		// Where the evaluators are is operational; an empty path is none.
+		reg, err := evaluators.Load(cfg.String("evaluators.file"), nil)
+		if err != nil {
+			return nil, fmt.Errorf("evaluators.file: %w", err)
+		}
+		leafEvaluators = reg
+	}
 	r := &Runtime{
 		cfg: cfg, svc: service.New(), metrics: newMetrics(), now: opts.Now,
 		listeners: map[string]net.Listener{}, serveErr: make(chan error, 4), syncDone: make(chan struct{}),
@@ -94,7 +113,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		syncInterval: cfg.Duration("sync.interval"), syncTimeout: cfg.Duration("sync.timeout"),
 		loadOptions: bundle.LoadOptions{
 			MaxBytes: cfg.Int("limits.maxBundleBytes"),
-			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy"))},
+			Compile:  core.Options{MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Evaluators: leafEvaluators},
 		},
 	}
 	if r.now == nil {
@@ -105,9 +124,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	if w == nil {
 		w = os.Stderr
 	}
-	var level slog.Level
-	level.UnmarshalText([]byte(cfg.String("log.level")))
-	ho := &slog.HandlerOptions{Level: level}
+	ho := &slog.HandlerOptions{Level: cfg.LogLevel()}
 	if cfg.String("log.format") == "text" {
 		r.log = slog.New(slog.NewTextHandler(w, ho))
 	} else {
@@ -135,6 +152,7 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 	}
 	r.verifier = verifier
 	r.environment = cfg.String("sync.environment")
+	r.acceptOlder = cfg.Bool("sync.acceptOlderBundles")
 	r.source = opts.Source
 	if r.source == nil && cfg.String("sync.url") != "" {
 		src := &HTTPSource{
@@ -167,6 +185,18 @@ func New(cfg *config.Config, opts Options) (*Runtime, error) {
 		} else {
 			sink = &JSONLines{W: os.Stdout}
 		}
+	}
+	if cfg.Bool("decisionLog.ship.enabled") {
+		target := cfg.String("decisionLog.ship.url")
+		if target == "" {
+			target = config.DecisionsURL(cfg.String("sync.url"))
+		}
+		r.shipper, err = newShipper(target, r.environment, cfg.String("sync.apiKey"), r.instance, &http.Client{Timeout: r.syncTimeout},
+			int(cfg.Int("decisionLog.ship.batchSize")), cfg.Duration("decisionLog.ship.interval"), r.log, r.metrics)
+		if err != nil {
+			return nil, fmt.Errorf("decisionLog.ship.url: %w", err)
+		}
+		sink = sinks{sink, r.shipper}
 	}
 	r.dlog = newDecisionLog(sink, cfg.Bool("decisionLog.includeInput"), func() { r.metrics.inc("verdict_decision_log_dropped_total", "") })
 	r.metrics.set("verdict_ready", "", 0)
@@ -320,6 +350,10 @@ func (r *Runtime) closeListeners() {
 // Errors reports an interface that stopped serving unexpectedly.
 func (r *Runtime) Errors() <-chan error { return r.serveErr }
 
+// Log is the logger of the runtime, for what the process around it has
+// to say, such as a reload of the configuration.
+func (r *Runtime) Log() *slog.Logger { return r.log }
+
 // Shutdown stops synchronization, drains the interfaces and flushes the
 // decision log.
 func (r *Runtime) Shutdown(ctx context.Context) error {
@@ -345,6 +379,9 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 	r.closeListeners()
 	r.dlog.close()
+	if r.shipper != nil {
+		r.shipper.close()
+	}
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "; "))
 	}
@@ -356,20 +393,56 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 func (r *Runtime) decide(iface, caller string, request func() (service.Request, *service.Error)) (core.Output, *service.Error) {
 	start := time.Now()
 	req, perr := request()
-	var out core.Output
-	var policy *core.Policy
+	var d service.Decision
 	if perr == nil {
-		out, policy, perr = r.svc.DecideWith(req)
+		d, perr = r.svc.DecideAll(req)
 	}
 	took := time.Since(start)
 	r.metrics.observe("verdict_decision_duration_seconds", labels("interface", iface), took.Seconds())
 	if perr != nil {
 		r.requestError(iface, perr.Code)
-		return out, perr
+		return d.Output, perr
 	}
+	r.record(iface, caller, req.Input, d.Output, d.Policy, d.NoVerdict, d.Shadows, took, r.now())
+	return d.Output, nil
+}
+
+// decideFull is decide for an adapter that needs more than the output:
+// the policy that answered, and whether the answer is a verdict at all.
+func (r *Runtime) decideFull(iface, caller string, req service.Request) (service.Decision, *service.Error) {
+	start := time.Now()
+	d, perr := r.svc.DecideAll(req)
+	took := time.Since(start)
+	r.metrics.observe("verdict_decision_duration_seconds", labels("interface", iface), took.Seconds())
+	if perr != nil {
+		r.requestError(iface, perr.Code)
+		return d, perr
+	}
+	r.record(iface, caller, req.Input, d.Output, d.Policy, d.NoVerdict, d.Shadows, took, r.now())
+	return d, nil
+}
+
+// record counts and logs one answered request. The answer is logged as
+// the decision it is; a shadow version is logged with what it said and
+// what the caller received instead, and counted by whether the two agree
+// (ADR-023). The answer of a policy that is only in shadow mode is a
+// placeholder and is not logged: its shadow record is the decision.
+func (r *Runtime) record(iface, caller string, input map[string]any, out core.Output, policy *core.Policy, noVerdict bool, shadows []service.Evaluation, took time.Duration, now time.Time) {
 	r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", out.Trace.Policy, "status", out.Status))
-	r.dlog.log(iface, caller, req.Input, out, policy.Redaction(), took, r.now())
-	return out, nil
+	if !noVerdict {
+		r.dlog.log(iface, caller, input, out, policy.Redaction(), took, now)
+	}
+	for _, s := range shadows {
+		result, answered := "no-verdict", (*core.Output)(nil)
+		if !noVerdict {
+			answered, result = &out, "same"
+			if differs(s.Output, out) {
+				result = "differs"
+			}
+		}
+		r.metrics.inc("verdict_shadow_decisions_total", labels("policy", s.Output.Trace.Policy, "result", result))
+		r.dlog.logShadow(iface, caller, input, s.Output, s.Policy.Redaction(), took, now, answered)
+	}
 }
 
 // decideBatch is the path every batch takes. Each entry is counted and
@@ -394,8 +467,7 @@ func (r *Runtime) decideBatch(iface, caller string, parse func() ([]any, *servic
 			r.requestError(iface, br.Err.Code)
 			continue
 		}
-		r.metrics.inc("verdict_decisions_total", labels("interface", iface, "policy", br.Output.Trace.Policy, "status", br.Output.Status))
-		r.dlog.log(iface, caller, br.Request.Input, br.Output, br.Policy.Redaction(), each, now)
+		r.record(iface, caller, br.Request.Input, br.Output, br.Policy, br.NoVerdict, br.Shadows, each, now)
 	}
 	return results, nil
 }

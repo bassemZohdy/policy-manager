@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the PostgreSQL driver
@@ -99,6 +101,63 @@ var migrations = []string{
 		poll_seconds integer NOT NULL,
 		last_seen    timestamptz NOT NULL
 	);`,
+	// Reviews (ADR-025). A review changes once, from pending to its
+	// outcome; the audit log keeps the steps.
+	`CREATE TABLE pm_reviews (
+		id        bigserial PRIMARY KEY,
+		policy_id text NOT NULL,
+		status    text NOT NULL,
+		document  text NOT NULL
+	);
+	CREATE INDEX pm_reviews_policy ON pm_reviews (policy_id, id);
+	CREATE INDEX pm_reviews_status ON pm_reviews (status, id);`,
+	// The decision store (ADR-026): one row per decision record, removed
+	// when older than the retention.
+	`CREATE TABLE pm_decisions (
+		id          text PRIMARY KEY,
+		time        timestamptz NOT NULL,
+		received_at timestamptz NOT NULL,
+		environment text NOT NULL,
+		runtime     text NOT NULL,
+		policy_id   text NOT NULL,
+		version     integer NOT NULL,
+		status      text NOT NULL,
+		outcome     text NOT NULL,
+		mode        text NOT NULL,
+		shadow      boolean NOT NULL,
+		differs     boolean NOT NULL,
+		interface   text NOT NULL,
+		caller      text NOT NULL,
+		latency_us  bigint NOT NULL,
+		document    text NOT NULL
+	);
+	CREATE INDEX pm_decisions_time ON pm_decisions (time DESC, id DESC);
+	CREATE INDEX pm_decisions_policy ON pm_decisions (policy_id, time DESC, id DESC);`,
+	// Gradual rollout and rollback (ADR-027). A rollback can take a policy
+	// out of an environment again: a deployment that says so. The rollout
+	// in progress of an environment is one row, replaced and removed.
+	`ALTER TABLE pm_deployments ADD COLUMN removed boolean NOT NULL DEFAULT false;
+	CREATE INDEX pm_bundles_hash ON pm_bundles (environment, hash);
+	CREATE TABLE pm_rollouts (
+		environment text PRIMARY KEY,
+		document    text NOT NULL
+	);`,
+	// Shared outcome types (FR-1.9, ADR-028).
+	`CREATE TABLE pm_outcome_types (
+		name       text PRIMARY KEY,
+		document   text NOT NULL,
+		updated_at timestamptz NOT NULL DEFAULT now()
+	);`,
+	// Overrides (FR-5.6, ADR-040): a note on a stored decision, removed
+	// with it.
+	`CREATE TABLE pm_overrides (
+		decision_id   text PRIMARY KEY,
+		decision_time timestamptz NOT NULL,
+		policy_id     text NOT NULL,
+		environment   text NOT NULL,
+		document      text NOT NULL
+	);
+	CREATE INDEX pm_overrides_policy ON pm_overrides (policy_id, decision_time DESC, decision_id DESC);`,
 }
 
 // advisoryLock serializes migrations and updates across Studio instances.
@@ -206,6 +265,216 @@ func (s *PostgresStore) ReportRuntime(ctx context.Context, r RuntimeStatus) erro
 			push = EXCLUDED.push, started_at = EXCLUDED.started_at, poll_seconds = EXCLUDED.poll_seconds, last_seen = EXCLUDED.last_seen`,
 		r.ID, r.Environment, r.Bundle, r.LastError, r.Push, started, r.PollSeconds, r.LastSeen)
 	return err
+}
+
+const decisionColumns = `id, time, environment, runtime, policy_id, version, status, outcome, mode, shadow, differs, interface, caller, latency_us`
+
+func scanDecision(row interface{ Scan(...any) error }, d *DecisionSummary, more ...any) error {
+	err := row.Scan(append([]any{&d.ID, &d.Time, &d.Environment, &d.Runtime, &d.Policy, &d.Version, &d.Status, &d.Outcome, &d.Mode, &d.Shadow, &d.Differs, &d.Interface, &d.Caller, &d.LatencyMicros}, more...)...)
+	d.Time = d.Time.UTC()
+	return err
+}
+
+func (s *PostgresStore) AddDecisions(ctx context.Context, records []StoredDecision) (int, error) {
+	if len(records) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO pm_decisions (`+decisionColumns+`, received_at, document)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (id) DO NOTHING`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+	added := 0
+	for _, d := range records {
+		res, err := stmt.ExecContext(ctx, d.ID, d.Time, d.Environment, d.Runtime, d.Policy, d.Version, d.Status, d.Outcome, d.Mode, d.Shadow, d.Differs,
+			d.Interface, d.Caller, d.LatencyMicros, d.ReceivedAt, string(d.Record))
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		added += int(n)
+	}
+	return added, tx.Commit()
+}
+
+func (s *PostgresStore) Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+	records, err := s.decisions(ctx, f, false)
+	out := make([]DecisionSummary, len(records))
+	for i := range records {
+		out[i] = records[i].DecisionSummary
+	}
+	return out, err
+}
+
+func (s *PostgresStore) DecisionRecords(ctx context.Context, f DecisionFilter) ([]StoredDecision, error) {
+	return s.decisions(ctx, f, true)
+}
+
+func (s *PostgresStore) decisions(ctx context.Context, f DecisionFilter, records bool) ([]StoredDecision, error) {
+	where, args := []string{"true"}, []any{}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.Policy != "" {
+		add("policy_id = ?", f.Policy)
+	}
+	if f.Environment != "" {
+		add("environment = ?", f.Environment)
+	}
+	if f.Status != "" {
+		add("status = ?", f.Status)
+	}
+	if f.Outcome != "" {
+		add("outcome = ?", f.Outcome)
+	}
+	if f.Shadow != nil {
+		add("shadow = ?", *f.Shadow)
+	}
+	if f.Differs {
+		where = append(where, "differs")
+	}
+	if !f.From.IsZero() {
+		add("time >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		add("time < ?", f.To)
+	}
+	if f.Before != "" {
+		add("(time, id) < (SELECT time, id FROM pm_decisions WHERE id = ?)", f.Before)
+	}
+	args = append(args, f.Limit)
+	columns := decisionColumns + `, received_at, ''`
+	if records {
+		columns = decisionColumns + `, received_at, document`
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM pm_decisions WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY time DESC, id DESC LIMIT $`+strconv.Itoa(len(args)), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []StoredDecision{}
+	for rows.Next() {
+		var d StoredDecision
+		var doc string
+		if err := scanDecision(rows, &d.DecisionSummary, &d.ReceivedAt, &doc); err != nil {
+			return nil, err
+		}
+		if records {
+			d.ReceivedAt, d.Record = d.ReceivedAt.UTC(), json.RawMessage(doc)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresStore) Decision(ctx context.Context, id string) (*StoredDecision, error) {
+	var d StoredDecision
+	var doc string
+	err := scanDecision(s.db.QueryRowContext(ctx, `SELECT `+decisionColumns+`, received_at, document FROM pm_decisions WHERE id = $1`, id), &d.DecisionSummary, &d.ReceivedAt, &doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.ReceivedAt, d.Record = d.ReceivedAt.UTC(), json.RawMessage(doc)
+	return &d, nil
+}
+
+func (s *PostgresStore) PurgeDecisions(ctx context.Context, before time.Time) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM pm_decisions WHERE time < $1`, before)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM pm_overrides WHERE decision_time < $1`, before); err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+func (s *PostgresStore) PutOverride(ctx context.Context, o Override) error {
+	doc, err := json.Marshal(o)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO pm_overrides (decision_id, decision_time, policy_id, environment, document) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (decision_id) DO UPDATE SET decision_time = EXCLUDED.decision_time, policy_id = EXCLUDED.policy_id, environment = EXCLUDED.environment, document = EXCLUDED.document`,
+		o.Decision, o.DecisionTime, o.Policy, o.Environment, string(doc))
+	return err
+}
+
+func (s *PostgresStore) DeleteOverride(ctx context.Context, decision string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM pm_overrides WHERE decision_id = $1`, decision)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (s *PostgresStore) Override(ctx context.Context, decision string) (*Override, error) {
+	var doc string
+	err := s.db.QueryRowContext(ctx, `SELECT document FROM pm_overrides WHERE decision_id = $1`, decision).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var o Override
+	return &o, json.Unmarshal([]byte(doc), &o)
+}
+
+func (s *PostgresStore) Overrides(ctx context.Context, f OverrideFilter) ([]Override, error) {
+	where, args := []string{"true"}, []any{}
+	add := func(cond string, v any) {
+		args = append(args, v)
+		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.Policy != "" {
+		add("policy_id = ?", f.Policy)
+	}
+	if f.Environment != "" {
+		add("environment = ?", f.Environment)
+	}
+	if !f.From.IsZero() {
+		add("decision_time >= ?", f.From)
+	}
+	if !f.To.IsZero() {
+		add("decision_time < ?", f.To)
+	}
+	query := `SELECT document FROM pm_overrides WHERE ` + strings.Join(where, " AND ") + ` ORDER BY decision_time DESC, decision_id DESC`
+	if f.Limit > 0 {
+		args = append(args, f.Limit)
+		query += ` LIMIT $` + strconv.Itoa(len(args))
+	}
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Override{}
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var o Override
+		if err := json.Unmarshal([]byte(doc), &o); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 func (s *PostgresStore) Runtimes(ctx context.Context) ([]RuntimeStatus, error) {
@@ -413,13 +682,72 @@ func (t *pgTx) BundleHash(environment string) (string, error) {
 }
 
 func (t *pgTx) AddDeployment(d Deployment) error {
-	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_deployments (environment, policy_id, version, at) VALUES ($1, $2, $3, $4)`, d.Environment, d.PolicyID, d.Version, d.At)
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_deployments (environment, policy_id, version, at, removed) VALUES ($1, $2, $3, $4, $5)`, d.Environment, d.PolicyID, d.Version, d.At, d.Removed)
+	return err
+}
+
+func (t *pgTx) LastDeployment(environment string) (*Deployment, error) {
+	d := Deployment{Environment: environment}
+	err := t.tx.QueryRowContext(t.ctx, `SELECT policy_id, version, at, removed FROM pm_deployments WHERE environment = $1 ORDER BY seq DESC LIMIT 1`, environment).Scan(&d.PolicyID, &d.Version, &d.At, &d.Removed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	d.At = d.At.UTC()
+	return &d, nil
+}
+
+func (t *pgTx) Bundle(environment, hash string) (*Bundle, error) {
+	b := Bundle{Environment: environment, Hash: hash}
+	err := t.tx.QueryRowContext(t.ctx, `SELECT content, created_at FROM pm_bundles WHERE environment = $1 AND hash = $2 ORDER BY seq DESC LIMIT 1`, environment, hash).Scan(&b.Raw, &b.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.CreatedAt = b.CreatedAt.UTC()
+	return &b, nil
+}
+
+func (t *pgTx) Rollout(environment string) (*Rollout, error) {
+	var doc string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT document FROM pm_rollouts WHERE environment = $1`, environment).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r Rollout
+	if err := json.Unmarshal([]byte(doc), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (t *pgTx) PutRollout(r Rollout) error {
+	doc, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.ExecContext(t.ctx, `INSERT INTO pm_rollouts (environment, document) VALUES ($1, $2)
+		ON CONFLICT (environment) DO UPDATE SET document = EXCLUDED.document`, r.Environment, string(doc))
+	return err
+}
+
+func (t *pgTx) DeleteRollout(environment string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_rollouts WHERE environment = $1`, environment)
 	return err
 }
 
 func (t *pgTx) Active(environment string) (map[string]int, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT ON (policy_id) policy_id, version FROM pm_deployments
-		WHERE environment = $1 ORDER BY policy_id, seq DESC`, environment)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT policy_id, version FROM (
+			SELECT DISTINCT ON (policy_id) policy_id, version, removed FROM pm_deployments
+			WHERE environment = $1 ORDER BY policy_id, seq DESC) latest
+		WHERE NOT removed`, environment)
 	if err != nil {
 		return nil, err
 	}
@@ -438,8 +766,92 @@ func (t *pgTx) Active(environment string) (map[string]int, error) {
 
 func (t *pgTx) Deployed(environment, id string, version int) (bool, error) {
 	var found bool
-	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments WHERE environment = $1 AND policy_id = $2 AND version = $3)`, environment, id, version).Scan(&found)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS (SELECT 1 FROM pm_deployments WHERE environment = $1 AND policy_id = $2 AND version = $3 AND NOT removed)`, environment, id, version).Scan(&found)
 	return found, err
+}
+
+func (t *pgTx) History(environment, id string) ([]int, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT version, removed FROM pm_deployments
+		WHERE environment = $1 AND policy_id = $2 ORDER BY seq DESC`, environment, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int
+	for rows.Next() {
+		var v int
+		var removed bool
+		if err := rows.Scan(&v, &removed); err != nil {
+			return nil, err
+		}
+		if removed {
+			break
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) AddReview(r Review) (int64, error) {
+	var id int64
+	if err := t.tx.QueryRowContext(t.ctx, `INSERT INTO pm_reviews (policy_id, status, document) VALUES ($1, $2, '') RETURNING id`, r.PolicyID, r.Status).Scan(&id); err != nil {
+		return 0, err
+	}
+	r.ID = id
+	return id, t.UpdateReview(r)
+}
+
+func (t *pgTx) UpdateReview(r Review) error {
+	doc, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	res, err := t.tx.ExecContext(t.ctx, `UPDATE pm_reviews SET status = $2, document = $3 WHERE id = $1`, r.ID, r.Status, string(doc))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("review %d does not exist", r.ID)
+	}
+	return nil
+}
+
+func (t *pgTx) Review(id int64) (*Review, error) {
+	var doc string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT document FROM pm_reviews WHERE id = $1`, id).Scan(&doc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var r Review
+	if err := json.Unmarshal([]byte(doc), &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func (t *pgTx) Reviews(policyID, status string, limit int) ([]Review, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT document FROM pm_reviews
+		WHERE ($1 = '' OR policy_id = $1) AND ($2 = '' OR status = $2) ORDER BY id DESC LIMIT $3`, policyID, status, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Review{}
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var r Review
+		if err := json.Unmarshal([]byte(doc), &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 func (t *pgTx) AnyDeployment() (bool, error) {
@@ -473,5 +885,33 @@ func (t *pgTx) PutProfile(id string, doc json.RawMessage) error {
 
 func (t *pgTx) DeleteProfile(id string) error {
 	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_profiles WHERE profile_id = $1`, id)
+	return err
+}
+
+func (t *pgTx) OutcomeTypes() (map[string]json.RawMessage, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT name, document FROM pm_outcome_types`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]json.RawMessage{}
+	for rows.Next() {
+		var name, doc string
+		if err := rows.Scan(&name, &doc); err != nil {
+			return nil, err
+		}
+		out[name] = json.RawMessage(doc)
+	}
+	return out, rows.Err()
+}
+
+func (t *pgTx) PutOutcomeType(name string, doc json.RawMessage) error {
+	_, err := t.tx.ExecContext(t.ctx, `INSERT INTO pm_outcome_types (name, document, updated_at) VALUES ($1, $2, now())
+		ON CONFLICT (name) DO UPDATE SET document = EXCLUDED.document, updated_at = EXCLUDED.updated_at`, name, string(doc))
+	return err
+}
+
+func (t *pgTx) DeleteOutcomeType(name string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM pm_outcome_types WHERE name = $1`, name)
 	return err
 }

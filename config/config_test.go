@@ -85,6 +85,8 @@ func TestValidExamples(t *testing.T) {
 		{"examples/verdict-sidecar.json", Verdict, nil},
 		{"examples/verdict-offline.yaml", Verdict, nil},
 		{"examples/studio.yaml", Studio, []string{"PM_STUDIO_REGISTRY_DATABASE_URL=postgres://u:p@db:5432/pm", "PM_STUDIO_AUTH_TOKEN_FILE=" + keyFile, "PM_STUDIO_INTERFACES_BUNDLES_API_KEY_FILE=" + keyFile}},
+		{"examples/mirror.yaml", Mirror, []string{"PM_MIRROR_UPSTREAM_API_KEY_FILE=" + keyFile, "PM_MIRROR_INTERFACES_API_KEY_FILE=" + keyFile}},
+		{"examples/operator.yaml", Operator, []string{"PM_OPERATOR_STUDIO_TOKEN_FILE=" + keyFile}},
 	}
 	for _, c := range cases {
 		cfg, err := Load(c.component, Source{File: c.file, Env: c.env})
@@ -104,31 +106,39 @@ func TestValidExamples(t *testing.T) {
 
 func TestInvalidExamples(t *testing.T) {
 	want := map[string]struct{ component, message string }{
-		"unknown-flag":                 {Verdict, "unknown option verdict.interfaces.websocket.enabled"},
-		"no-decision-interface":        {Verdict, "no decision interface is enabled"},
-		"missing-sync-url":             {Verdict, "verdict.sync.url is required"},
-		"save-bundle-without-file":     {Verdict, "verdict.sync.saveBundle needs both"},
-		"wrong-type":                   {Verdict, "verdict.interfaces.http.maxRequestBytes: expected an integer"},
-		"bad-duration":                 {Verdict, "verdict.sync.interval"},
-		"later-phase-feature":          {Verdict, "not available in this build (planned for Phase 3)"},
-		"push-without-stream-url":      {Verdict, "verdict.sync.push.url is required"},
-		"studio-push-without-bundles":  {Studio, "studio.distribution.push.sse.enabled needs studio.interfaces.bundles.enabled"},
-		"jwt-without-issuer":           {Verdict, "verdict.interfaces.http.auth.jwt.issuer is required when the authentication mode is jwt"},
-		"mtls-without-tls":             {Verdict, "mtls needs TLS on this listener"},
-		"studio-oidc-without-audience": {Studio, "studio.auth.oidc.audience is required when the authentication mode is oidc"},
-		"unauthenticated-non-loopback": {Verdict, "needs an explicit acknowledgment"},
-		"api-key-missing":              {Verdict, "needs a key of at least 16 characters"},
-		"tls-without-certificate":      {Verdict, "required when TLS is enabled"},
-		"studio-postgres-without-url":  {Studio, "studio.registry.databaseUrl is required when studio.registry.store is postgres"},
-		"studio-token-missing":         {Studio, "needs a token of at least 16 characters"},
-		"studio-nothing-served":        {Studio, "all disabled"},
-		"unknown-top-level-key":        {Verdict, `unknown top-level key "gateway"`},
-		"unknown-empty-section":        {Verdict, "unknown option verdict.interfaces.grcp"},
-		"unknown-key-other-component":  {Verdict, "unknown option studio.nonsense"},
-		"decide-endpoint-off":          {Verdict, "no decision interface is enabled"},
-		"port-out-of-range":            {Verdict, "port between 0 and 65535"},
-		"same-listen-address":          {Verdict, "both listen on 127.0.0.1:8080"},
-		"studio-open-bundle-endpoint":  {Studio, "the bundle endpoint is open"},
+		"unknown-flag":                     {Verdict, "unknown option verdict.interfaces.websocket.enabled"},
+		"no-decision-interface":            {Verdict, "no decision interface is enabled"},
+		"missing-sync-url":                 {Verdict, "verdict.sync.url is required"},
+		"save-bundle-without-file":         {Verdict, "verdict.sync.saveBundle needs both"},
+		"wrong-type":                       {Verdict, "verdict.interfaces.http.maxRequestBytes: expected an integer"},
+		"bad-duration":                     {Verdict, "verdict.sync.interval"},
+		"guardrail-without-policy":         {Verdict, "adapters.guardrail needs a policy"},
+		"authzen-without-policy":           {Verdict, "verdict.interfaces.http.adapters.authzen needs a policy to answer with"},
+		"push-without-stream-url":          {Verdict, "verdict.sync.push.url is required"},
+		"studio-push-without-bundles":      {Studio, "studio.distribution.push.sse.enabled needs studio.interfaces.bundles.enabled"},
+		"jwt-without-issuer":               {Verdict, "verdict.interfaces.http.auth.jwt.issuer is required when the authentication mode is jwt"},
+		"mtls-without-tls":                 {Verdict, "mtls needs TLS on this listener"},
+		"studio-oidc-without-audience":     {Studio, "studio.auth.oidc.audience is required when the authentication mode is oidc"},
+		"unauthenticated-non-loopback":     {Verdict, "needs an explicit acknowledgment"},
+		"api-key-missing":                  {Verdict, "needs a key of at least 16 characters"},
+		"tls-without-certificate":          {Verdict, "required when TLS is enabled"},
+		"studio-postgres-without-url":      {Studio, "studio.registry.databaseUrl is required when studio.registry.store is postgres"},
+		"studio-token-missing":             {Studio, "needs a token of at least 16 characters"},
+		"studio-review-without-people":     {Studio, "studio.review.required needs studio.auth.mode oidc"},
+		"studio-nothing-served":            {Studio, "all disabled"},
+		"ship-without-store-url":           {Verdict, "verdict.decisionLog.ship.url is required"},
+		"studio-decisions-without-bundles": {Studio, "studio.decisions.enabled needs studio.interfaces.bundles.enabled"},
+		"unknown-top-level-key":            {Verdict, `unknown top-level key "gateway"`},
+		"unknown-empty-section":            {Verdict, "unknown option verdict.interfaces.grcp"},
+		"unknown-key-other-component":      {Verdict, "unknown option studio.nonsense"},
+		"decide-endpoint-off":              {Verdict, "no decision interface is enabled"},
+		"port-out-of-range":                {Verdict, "port between 0 and 65535"},
+		"same-listen-address":              {Verdict, "both listen on 127.0.0.1:8080"},
+		"studio-open-bundle-endpoint":      {Studio, "the bundle endpoint is open"},
+		"open-socket":                      {Verdict, "a Unix socket that every local user can open"},
+		"studio-short-bundle-key":          {Studio, "studio.interfaces.bundles.apiKey needs at least 16 characters"},
+		"mirror-without-upstream":          {Mirror, "mirror.upstream.url is required"},
+		"operator-without-studio":          {Operator, "operator.studio.url is required"},
 	}
 	files, _ := filepath.Glob("examples/invalid/*.yaml")
 	if len(files) != len(want) {
@@ -186,7 +196,7 @@ func TestNothingIsIgnoredSilently(t *testing.T) {
 		"unknown environment variable PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED": {Env: []string{base, "PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED=true"}},
 		"unknown flag --verdict.interfaces.websocket.enabled":                  {Env: []string{base}, Args: []string{"--verdict.interfaces.websocket.enabled=true"}},
 		"expected true or false":                                {Env: []string{base, "PM_VERDICT_INTERFACES_GRPC_ENABLED=yes"}},
-		"not available in this build (planned for Phase 4)":     {Env: []string{base, "PM_VERDICT_INTERFACES_GRPC_ENABLED=true", "PM_VERDICT_INTERFACES_GRPC_ADAPTERS_EXT_AUTHZ=true"}},
+		"adapters.guardrail needs a policy":                     {Env: []string{base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_GUARDRAIL=true"}},
 		"no decision interface is enabled":                      {Env: []string{base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"}},
 		"unknown environment variable PM_VERDICT_SYNC_URL_FILE": {Env: []string{base, "PM_VERDICT_SYNC_URL_FILE=/x"}},
 		"unknown environment variable PM_VERDIKT_LOG_LEVEL":     {Env: []string{base, "PM_VERDIKT_LOG_LEVEL=debug"}},
@@ -235,8 +245,39 @@ func TestAcknowledgedUnauthenticatedAccessWarns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Warnings()) != 1 {
-		t.Errorf("expected one warning, got %v", cfg.Warnings())
+	if w := cfg.Warnings(); len(w) != 2 || !strings.Contains(w[1], "allowUnauthenticatedNonLoopback is true") {
+		t.Errorf("expected the acknowledgment and the plain HTTP address to be warned about, got %v", w)
+	}
+}
+
+// A bundle address without TLS is allowed and warned about: without
+// trusted keys whoever answers for it decides the policies, and a key sent
+// to it travels in the clear. Loopback and https addresses are quiet.
+func TestPlainHTTPBundleAddressWarns(t *testing.T) {
+	for _, tc := range []struct {
+		env  []string
+		want []string
+	}{
+		{[]string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest"}, []string{"sync.trustedKeys is empty"}},
+		{[]string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest", "PM_VERDICT_SYNC_API_KEY=0123456789abcdef0123"}, []string{"sync.trustedKeys is empty", "sent to it unencrypted"}},
+		{[]string{"PM_VERDICT_SYNC_URL=http://studio:8081/v1/bundles/latest", "PM_VERDICT_SYNC_TRUSTED_KEYS=ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, nil},
+		{[]string{"PM_VERDICT_SYNC_URL=https://studio.example.com/v1/bundles/latest", "PM_VERDICT_SYNC_API_KEY=0123456789abcdef0123"}, nil},
+		{[]string{"PM_VERDICT_SYNC_URL=http://127.0.0.1:8081/v1/bundles/latest", "PM_VERDICT_SYNC_API_KEY=0123456789abcdef0123"}, nil},
+	} {
+		cfg, err := Load(Verdict, Source{Env: tc.env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := cfg.Warnings()
+		if len(got) != len(tc.want) {
+			t.Errorf("%v: warnings %v, want %d", tc.env, got, len(tc.want))
+			continue
+		}
+		for i, w := range tc.want {
+			if !strings.Contains(got[i], w) {
+				t.Errorf("%v: warning %q should contain %q", tc.env, got[i], w)
+			}
+		}
 	}
 }
 

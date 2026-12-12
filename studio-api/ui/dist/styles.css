@@ -51,7 +51,7 @@ a { color: var(--accent); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 button, input, select, textarea { font: inherit; color: inherit; }
-input[type="text"], input[type="search"], input[type="password"], select, textarea {
+input[type="text"], input[type="datetime-local"], input[type="search"], input[type="password"], select, textarea {
   width: 100%; padding: .45rem .6rem; background: var(--surface); border: 1px solid var(--border); border-radius: 6px;
 }
 textarea { resize: vertical; min-height: 2.4rem; }
@@ -74,6 +74,7 @@ button.danger { color: var(--bad); }
 .brand span { color: var(--accent); }
 .layout { display: grid; grid-template-columns: 20rem 1fr; flex: 1; min-height: 0; }
 .sidebar { border-right: 1px solid var(--border); background: var(--surface); overflow-y: auto; padding: .75rem; }
+.sidebar-head select { width: 100%; }
 .sidebar-head { display: grid; gap: .5rem; margin-bottom: .75rem; }
 .content { overflow-y: auto; padding: 1.25rem 1.5rem 3rem; }
 .content > * { max-width: 60rem; }
@@ -95,6 +96,8 @@ button.danger { color: var(--bad); }
 .chip { display: inline-block; padding: 0 .5rem; border-radius: 999px; font-size: .8em; background: var(--surface-2); border: 1px solid var(--border); }
 .chip.muted { color: var(--muted); }
 .chip.draft { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.chip.namespace { background: transparent; }
+.chip.mode { border-style: dashed; font-weight: 600; }
 .chip.invalid { background: var(--bad-bg); color: var(--bad); border-color: transparent; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1rem 1.1rem; margin-bottom: 1rem; }
@@ -141,6 +144,7 @@ caption { text-align: left; color: var(--muted); font-size: .9em; padding-bottom
 .status { display: inline-block; padding: .05rem .55rem; border-radius: 6px; font-weight: 700; font-size: .85em; background: var(--surface-2); }
 .status.fired { background: var(--good-bg); color: var(--good); }
 .status.indeterminate { background: var(--bad-bg); color: var(--bad); }
+.status.escalate { background: var(--warn-bg); color: var(--warn); }
 .outcome { font-size: 1.05em; font-weight: 700; }
 details { margin-top: .5rem; }
 summary { cursor: pointer; color: var(--accent); }
@@ -185,3 +189,28 @@ table.decision-table tr.row-issues td { border-bottom: 1px solid var(--border); 
 .cell { display: grid; gap: .3rem; }
 .row-actions { white-space: nowrap; }
 .row-actions button { padding-inline: .35rem; }
+
+/* decisions */
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: .5rem 1rem; align-items: end; }
+.filters .field { margin: 0; }
+.filters input, .filters select { width: 100%; }
+.filter-actions { display: flex; align-items: end; }
+.row.spread { justify-content: space-between; }
+.row.spread h2 { margin: 0; }
+table.decisions tr.current > * { background: var(--surface-2); }
+table.decisions .outcome { font-size: 1em; overflow-wrap: anywhere; }
+.aside { background: var(--surface-2); border-left: 3px solid var(--border); padding: .5rem .75rem; border-radius: 6px; }
+.transitions { list-style: none; padding: 0; margin: .5rem 0; display: flex; gap: .5rem 1.25rem; flex-wrap: wrap; }
+code.wrap { overflow-wrap: anywhere; white-space: pre-wrap; }
+.row.end { align-items: end; }
+.row.end > .field { margin: 0; }
+
+/* Rollout of an environment (Runtimes page) */
+.rollout + .rollout { border-top: 1px solid var(--border); margin-top: 1rem; padding-top: .25rem; }
+.rollout h3 { margin-bottom: .25rem; }
+.rollout .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.share-bar { height: .6rem; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; max-width: 28rem; }
+.share-bar span { display: block; height: 100%; background: var(--accent); }
+
+.classify { border-top: 1px dashed var(--border); padding-top: .75rem; margin-bottom: .5rem; }
+.label-row { border-left: 3px solid var(--border); padding-left: .75rem; align-items: end; }

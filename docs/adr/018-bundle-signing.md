@@ -47,7 +47,7 @@ Forces:
 ## Consequences
 
 - What is trusted is the holder of the private key, which is the Studio deployment. Signing does not say who published a policy; the audit log does (FR-2.13).
-- **No rollback protection.** An older bundle with its valid signature is still valid. Someone who controls the channel can serve an old bundle or hold back a new one. Closing this needs signed metadata with a version or an expiry (the TUF row above) and is left open; the bundle hash in every trace and in `verdict_bundle_info` makes a stale runtime visible.
+- **No rollback protection** in this decision; ADR-022 adds a signed sequence and closes the replay of an old bundle to a Verdict that has a newer one. As decided here: An older bundle with its valid signature is still valid. Someone who controls the channel can serve an old bundle or hold back a new one. Closing this needs signed metadata with a version or an expiry (the TUF row above) and is left open; the bundle hash in every trace and in `verdict_bundle_info` makes a stale runtime visible.
 - The private key lives in Studio's configuration. A deployment that needs it in an HSM or a cloud KMS needs a signer port; the signing code is one function behind which that can be added.
 - A third-party tool can verify a bundle with any Ed25519 implementation: hash the file, prefix it, check the signature.
 - The decision API and the bundle format do not change.

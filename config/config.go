@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,7 +41,14 @@ const schemaURL = "https://github.com/bassemZohdy/policy-manager/config/config.s
 const (
 	Verdict = "verdict"
 	Studio  = "studio"
+	Mirror  = "mirror"
+	// Operator is the Kubernetes operator (FR-6.8).
+	Operator = "operator"
 )
+
+var components = []string{Verdict, Studio, Mirror, Operator}
+
+func isComponent(key string) bool { return slices.Contains(components, key) }
 
 // Option describes one configuration option, derived from the schema.
 type Option struct {
@@ -52,7 +60,8 @@ type Option struct {
 	HasDefault  bool
 	Required    bool // no default, must be supplied
 	Secret      bool
-	Phase       int // 0 when available now, otherwise the phase that brings the feature
+	Reloadable  bool // changes in a running process when the configuration is read again (FR-7.9)
+	Phase       int  // 0 when available now, otherwise the phase that brings the feature
 	Description string
 }
 
@@ -107,7 +116,7 @@ func load() {
 		return
 	}
 	compiled = map[string]*jsonschema.Schema{}
-	for _, comp := range []string{Verdict, Studio} {
+	for _, comp := range components {
 		s, err := c.Compile(schemaURL + "#/properties/" + comp)
 		if err != nil {
 			schemaErr = err
@@ -159,6 +168,7 @@ func collect(component, path string, node map[string]any, out *[]Option) {
 	o := Option{Path: path, Component: component}
 	o.Description, _ = node["description"].(string)
 	o.Secret, _ = node["x-secret"].(bool)
+	o.Reloadable, _ = node["x-reloadable"].(bool)
 	o.Required, _ = node["x-required"].(bool)
 	if p, ok := node["x-phase"]; ok {
 		n, _ := strconv.Atoi(fmt.Sprint(p))
@@ -193,6 +203,8 @@ type Config struct {
 	values    map[string]any // option path -> typed value
 	options   map[string]Option
 	Sources   map[string]string // option path -> default, file, env or flag
+	file      string            // the config file that was read, or ""
+	reloadState
 }
 
 // Source says where configuration comes from. The zero value reads nothing
@@ -250,7 +262,9 @@ func Load(component string, src Source) (*Config, error) {
 	}
 
 	// 2. config file
+	cfg.file = file
 	if file != "" {
+		cfg.loadedStamp = fileStamp(file) // before reading, so a change while starting is seen by ReloadLoop
 		raw, err := os.ReadFile(file)
 		if err != nil {
 			return nil, fmt.Errorf("configuration: cannot read config file: %w", err)
@@ -261,17 +275,17 @@ func Load(component string, src Source) (*Config, error) {
 		}
 		top, ok := doc.(map[string]any)
 		if !ok && doc != nil {
-			return nil, fmt.Errorf("configuration: %s must be a mapping with the keys verdict and studio", file)
+			return nil, fmt.Errorf("configuration: %s must be a mapping with the keys verdict, studio, mirror and operator", file)
 		}
 		for key := range top {
-			if key != Verdict && key != Studio {
-				fail("%s: unknown top-level key %q (expected verdict or studio)", file, key)
+			if !isComponent(key) {
+				fail("%s: unknown top-level key %q (expected verdict, studio, mirror or operator)", file, key)
 			}
 		}
 		// The other component's section is not used here, but a file is
 		// checked as a whole: a misspelt key there is still reported.
 		for key, section := range top {
-			if key == component || (key != Verdict && key != Studio) {
+			if key == component || !isComponent(key) {
 				continue
 			}
 			flat := map[string]any{}
@@ -651,8 +665,28 @@ func (c *Config) Warnings() []string {
 		out = append(out, "interfaces.management.listen is not a loopback address: /healthz, /readyz and /metrics have no authentication in Phase 1; restrict access to this port at the network level")
 	}
 	issuers := []string{"interfaces.http.auth.jwt", "interfaces.grpc.auth.jwt"}
-	if c.component == Studio {
+	switch c.component {
+	case Studio:
 		issuers = []string{"auth.oidc"}
+	case Operator:
+		issuers = nil
+		if u := c.String("studio.url"); strings.HasPrefix(u, "http://") && !loopbackURL(u) {
+			out = append(out, "studio.url is a plain HTTP address: the token and the policies travel unencrypted; use https")
+		}
+		if c.String("studio.token") == "" {
+			out = append(out, "studio.token is empty: Studio accepts the operator only if it runs without authentication")
+		}
+		if c.String("kubernetes.namespace") == "" {
+			out = append(out, "kubernetes.namespace is empty: Policy objects of every namespace are brought into Studio, so whoever may create one anywhere in the cluster can ask Studio to publish")
+		}
+	case Mirror:
+		issuers = nil
+		if u := c.String("upstream.url"); strings.HasPrefix(u, "http://") && !loopbackURL(u) {
+			out = append(out, "upstream.url is a plain HTTP address: the upstream key and the bundles travel unencrypted; use https")
+		}
+		if c.String("upstream.trustedKeys") == "" {
+			out = append(out, "upstream.trustedKeys is empty: the mirror serves what the upstream sends without checking a signature; runtimes that set verdict.sync.trustedKeys still check for themselves")
+		}
 	}
 	for _, p := range issuers {
 		for _, k := range []string{"issuer", "jwksUrl"} {
@@ -661,8 +695,32 @@ func (c *Config) Warnings() []string {
 			}
 		}
 	}
+	if c.component == Verdict {
+		for _, k := range []string{"sync.url", "sync.push.url"} {
+			u := c.String(k)
+			if !strings.HasPrefix(u, "http://") || loopbackURL(u) {
+				continue
+			}
+			if c.String("sync.trustedKeys") == "" {
+				out = append(out, fmt.Sprintf("%s is a plain HTTP address and sync.trustedKeys is empty: whoever can answer for that address decides the policies; use https, or sign the bundles", k))
+			}
+			if c.String("sync.apiKey") != "" {
+				out = append(out, fmt.Sprintf("%s is a plain HTTP address: sync.apiKey is sent to it unencrypted; use https", k))
+			}
+		}
+	}
 	sort.Strings(out)
 	return out
+}
+
+// openSocket reports a listen address that is a Unix domain socket whose
+// mode lets every local user connect.
+func (c *Config) openSocket(listenPath string) bool {
+	if _, ok := SocketPath(c.String(listenPath)); !ok {
+		return false
+	}
+	mode, err := strconv.ParseUint(c.String("interfaces.socketMode"), 8, 32)
+	return err == nil && mode&0o007 != 0
 }
 
 func loopbackURL(raw string) bool {
@@ -740,10 +798,22 @@ func (c *Config) crossChecks() []string {
 				}
 			}
 		}
+		for _, i := range []string{"http", "grpc"} {
+			p := "interfaces." + i
+			if c.Bool(p+".enabled") && c.String(p+".auth.mode") == "none" && c.openSocket(p+".listen") && !c.Bool(p+".auth.allowUnauthenticatedNonLoopback") {
+				problems = append(problems, fmt.Sprintf("verdict.%s: authentication mode none on a Unix socket that every local user can open (verdict.interfaces.socketMode %s); use a mode that ends in 0, choose an authentication mode, or acknowledge with verdict.%s.auth.allowUnauthenticatedNonLoopback: true", p, c.String("interfaces.socketMode"), p))
+			}
+		}
 		url, file := c.String("sync.url"), c.String("sync.bundleFile")
 		if url == "" && file == "" {
 			o := c.options[Verdict+".sync.url"]
 			problems = append(problems, fmt.Sprintf("verdict.sync.url is required unless verdict.sync.bundleFile names a bundle to start from: set it in the config file, with %s or with %s", o.Env(), o.Flag()))
+		}
+		if c.Bool("interfaces.http.enabled") && c.Bool("interfaces.http.adapters.guardrail") && c.String("interfaces.http.guardrail.policy") == "" && strings.TrimSpace(c.String("interfaces.http.guardrail.policies")) == "" {
+			problems = append(problems, "verdict.interfaces.http.adapters.guardrail needs a policy to answer with: set verdict.interfaces.http.guardrail.policy, or verdict.interfaces.http.guardrail.policies for policies by stage")
+		}
+		if c.Bool("interfaces.http.enabled") && c.Bool("interfaces.http.adapters.authzen") && c.String("interfaces.http.authzen.policy") == "" && strings.TrimSpace(c.String("interfaces.http.authzen.policies")) == "" {
+			problems = append(problems, "verdict.interfaces.http.adapters.authzen needs a policy to answer with: set verdict.interfaces.http.authzen.policy, or verdict.interfaces.http.authzen.policies for policies by resource type")
 		}
 		if c.Bool("sync.saveBundle") && (url == "" || file == "") {
 			problems = append(problems, "verdict.sync.saveBundle needs both verdict.sync.url (where bundles come from) and verdict.sync.bundleFile (where to write them)")
@@ -759,11 +829,59 @@ func (c *Config) crossChecks() []string {
 				problems = append(problems, "verdict.sync.push.idleTimeout must be at least 1s")
 			}
 		}
+		if c.Bool("decisionLog.ship.enabled") {
+			if c.String("decisionLog.ship.url") == "" && DecisionsURL(c.String("sync.url")) == "" {
+				problems = append(problems, "verdict.decisionLog.ship.url is required: verdict.sync.url is empty or does not end in /bundles/latest, so the address of the decision store cannot be derived from it")
+			}
+			if c.Duration("decisionLog.ship.interval") < 100*time.Millisecond {
+				problems = append(problems, "verdict.decisionLog.ship.interval must be at least 100ms")
+			}
+		}
 		if !c.Bool("interfaces.grpc.enabled") && !c.Bool("interfaces.http.endpoints.decide") && !c.Bool("interfaces.http.endpoints.batch") {
 			problems = append(problems, "verdict.interfaces: no decision interface is enabled; verdict.interfaces.http.endpoints.decide and .batch are false and verdict.interfaces.grpc is off")
 		}
+	case Operator:
+		listen("interfaces.listen")
+		if c.String("studio.url") == "" {
+			problems = append(problems, "operator.studio.url is required: the operator has nowhere to bring policies to")
+		}
+		if c.Duration("resync") < time.Second {
+			problems = append(problems, "operator.resync must be at least 1s")
+		}
+		if c.Duration("studio.timeout") < 100*time.Millisecond {
+			problems = append(problems, "operator.studio.timeout must be at least 100ms")
+		}
+	case Mirror:
+		listen("interfaces.listen")
+		if c.String("upstream.url") == "" {
+			problems = append(problems, "mirror.upstream.url is required: the mirror has nothing to serve without an upstream")
+		}
+		if c.Duration("upstream.interval") < 100*time.Millisecond {
+			problems = append(problems, "mirror.upstream.interval must be at least 100ms")
+		}
+		if c.Duration("interfaces.events.keepAlive") < time.Second {
+			problems = append(problems, "mirror.interfaces.events.keepAlive must be at least 1s")
+		}
+		if k := c.String("interfaces.apiKey"); k != "" && len(k) < 16 {
+			problems = append(problems, fmt.Sprintf("mirror.interfaces.apiKey needs at least 16 characters (%s or %s_FILE)", EnvName("mirror.interfaces.apiKey"), EnvName("mirror.interfaces.apiKey")))
+		}
+		if c.String("interfaces.apiKey") == "" && c.String("interfaces.environmentKeys") == "" &&
+			!isLoopback(c.String("interfaces.listen")) && !c.Bool("interfaces.allowUnauthenticatedNonLoopback") {
+			problems = append(problems, "mirror.interfaces: bundles are served without a key on a non-loopback address; set mirror.interfaces.apiKey, or acknowledge with mirror.interfaces.allowUnauthenticatedNonLoopback: true")
+		}
 	case Studio:
 		listen("interfaces.listen")
+		if c.Bool("review.required") && c.String("auth.mode") != "oidc" {
+			problems = append(problems, "studio.review.required needs studio.auth.mode oidc: a review is the approval of a second person, and with a shared token or without authentication Studio cannot tell people apart")
+		}
+		if c.Bool("decisions.enabled") {
+			if !c.Bool("interfaces.bundles.enabled") {
+				problems = append(problems, "studio.decisions.enabled needs studio.interfaces.bundles.enabled: runtimes send decision records with the key of the bundle endpoint")
+			}
+			if c.Duration("decisions.retention") < time.Minute {
+				problems = append(problems, "studio.decisions.retention must be at least 1m")
+			}
+		}
 		if c.String("auth.mode") == "oidc" {
 			problems = append(problems, c.tokenIssuer("studio.auth.oidc", "auth.oidc", "oidc")...)
 		}
@@ -775,7 +893,14 @@ func (c *Config) crossChecks() []string {
 				problems = append(problems, "studio.distribution.push.sse.keepAlive must be at least 1s")
 			}
 		}
-		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" &&
+		if k := c.String("interfaces.bundles.apiKey"); k != "" && len(k) < 16 {
+			problems = append(problems, fmt.Sprintf("studio.interfaces.bundles.apiKey needs at least 16 characters (%s or %s_FILE)", EnvName("studio.interfaces.bundles.apiKey"), EnvName("studio.interfaces.bundles.apiKey")))
+		}
+		if open := c.String("auth.mode") == "none" || (c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" && c.String("interfaces.bundles.environmentKeys") == ""); open &&
+			c.openSocket("interfaces.listen") && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
+			problems = append(problems, fmt.Sprintf("studio.interfaces: unauthenticated access on a Unix socket that every local user can open (studio.interfaces.socketMode %s); use a mode that ends in 0, set studio.auth.mode and studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true", c.String("interfaces.socketMode")))
+		}
+		if c.Bool("interfaces.bundles.enabled") && c.String("interfaces.bundles.apiKey") == "" && c.String("interfaces.bundles.environmentKeys") == "" &&
 			!isLoopback(c.String("interfaces.listen")) && !c.Bool("auth.allowUnauthenticatedNonLoopback") {
 			problems = append(problems, "studio.interfaces.bundles: the bundle endpoint is open (no apiKey) on a non-loopback address; set studio.interfaces.bundles.apiKey, or acknowledge with studio.auth.allowUnauthenticatedNonLoopback: true")
 		}

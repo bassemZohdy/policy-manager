@@ -19,6 +19,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core"
 	"github.com/bassemZohdy/policy-manager/core/bundle"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/service"
 	"github.com/bassemZohdy/policy-manager/spec"
 )
@@ -112,6 +113,9 @@ func (r Renderer) Policy(neutral map[string]any) map[string]any {
 	doc["language"] = r.Language
 	var walk func(n map[string]any)
 	walk = func(n map[string]any) {
+		if n["kind"] == "policy" || n["kind"] == "evaluator" {
+			return // a reference or an evaluator leaf has no expression of its own
+		}
 		if rules, ok := n["rules"].([]any); ok {
 			for _, c := range rules {
 				walk(c.(map[string]any))
@@ -183,7 +187,9 @@ var ErrNotExpressible = errors.New("the request cannot be expressed on this tran
 // directly and has no bundle and no decide request, such as Studio's test
 // run. It is accepted only for cases that expect an error of the error
 // model, which such a target has no way to produce, and counted in
-// Report.Skipped. Every case that expects a decision must still be answered.
+// Report.Skipped. Every case that expects a decision must still be
+// answered, except in a suite marked serviceOnly, which is about what the
+// decision service does with the versions of a bundle.
 var ErrOutOfScope = errors.New("the target has no bundle or request layer")
 
 func RunPolicyVectors(target Target, language string) Report {
@@ -227,7 +233,7 @@ func RunPolicyVectors(target Target, language string) Report {
 			out, code, err := target.Decide(Request(cs))
 			expect := cs["expect"].(map[string]any)
 			if errors.Is(err, ErrOutOfScope) {
-				if _, wantsError := expect["error"].(string); wantsError {
+				if _, wantsError := expect["error"].(string); wantsError || suite["serviceOnly"] == true {
 					rep.Skipped++
 				} else {
 					fail(name, caseName, "the target did not answer a case that expects a decision")
@@ -279,15 +285,21 @@ func StripInformational(out map[string]any) map[string]any {
 		if ind, ok := trace["indeterminate"].(map[string]any); ok {
 			delete(ind, "message")
 		}
-		if ev, ok := trace["evaluated"].([]any); ok {
-			for _, n := range ev {
-				if m, ok := n.(map[string]any); ok {
-					delete(m, "error")
-				}
-			}
-		}
+		stripErrors(trace["evaluated"])
 	}
 	return out
+}
+
+// stripErrors removes the error text of trace nodes, also of the nodes a
+// reference to another policy evaluated.
+func stripErrors(evaluated any) {
+	list, _ := evaluated.([]any)
+	for _, n := range list {
+		if m, ok := n.(map[string]any); ok {
+			delete(m, "error")
+			stripErrors(m["evaluated"])
+		}
+	}
 }
 
 // CompareOutput returns "" when got equals want apart from informational
@@ -371,6 +383,17 @@ func NewServiceTarget(engines engine.Resolver) *ServiceTarget {
 }
 
 // Load implements Target.
+// Evaluators are the evaluators the vectors with evaluator leaves name
+// (FR-1.11): one scripted evaluator of each type. Every target that runs
+// those vectors registers them; what each answers is in the leaf's params.
+func Evaluators() *evaluator.Registry {
+	return evaluator.NewRegistry(
+		evaluator.Scripted{Name: "scripted-engine", Type: evaluator.TypeEngine},
+		evaluator.Scripted{Name: "scripted-classifier", Type: evaluator.TypeClassifier},
+		evaluator.Scripted{Name: "scripted-agent", Type: evaluator.TypeAgent},
+	)
+}
+
 func (t *ServiceTarget) Load(policies []map[string]any, noBundle bool) error {
 	if noBundle {
 		t.Service.Swap(nil)
@@ -380,7 +403,7 @@ func (t *ServiceTarget) Load(policies []map[string]any, noBundle bool) error {
 	if err != nil {
 		return err
 	}
-	loaded, err := bundle.Load(raw, t.Engines, bundle.LoadOptions{})
+	loaded, err := bundle.Load(raw, t.Engines, bundle.LoadOptions{Compile: core.Options{Evaluators: Evaluators()}})
 	if err != nil {
 		return err
 	}

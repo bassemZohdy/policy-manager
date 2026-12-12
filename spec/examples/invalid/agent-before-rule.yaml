@@ -1,0 +1,29 @@
+# INVALID (semantic, AGENT_ORDER): rules come before an agent leaf, so that the agent is asked only when they did not decide (FR-6.4).
+id: agent-first
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - kind: evaluator
+      id: judge
+      evaluator: review-agent
+      type: agent
+      timeout: 5s
+    - id: block-shell
+      when: input.tool == "shell"
+      then:
+        outcome: DENY
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: advisory

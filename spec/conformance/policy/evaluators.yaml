@@ -1,0 +1,724 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: evaluators
+description: Evaluator leaves (FR-1.11, FR-4.10, FR-6.4). A leaf is answered by an evaluator outside the policy's rules. The vectors use scripted evaluators (scripted-engine,
+  scripted-classifier, scripted-agent), which every target registers; what each answers is in the leaf's params. The trace names the evaluator that was asked.
+policies:
+- id: leaf-first
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+        reason: Blocked
+    - id: ask
+      kind: evaluator
+      evaluator: scripted-engine
+      type: engine
+      timeout: 1s
+      params:
+        script:
+        - when:
+            tool: shell
+          result:
+            status: FIRED
+            outcome: DENY
+            reason: No shell
+            obligations:
+            - type: log
+        - when:
+            tool: broken
+          error: the service said no
+        - when:
+            tool: odd
+          result:
+            status: FIRED
+            outcome: MAYBE
+        - when:
+            tool: weird
+          result:
+            status: PERHAPS
+    - id: r2
+      when: r2
+      then:
+        outcome: ALLOW
+        reason: After the evaluator
+  default:
+    outcome: REVIEW
+  onIndeterminate: error
+  mode: enforce
+- id: leaf-timeout
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: ask
+      kind: evaluator
+      evaluator: scripted-engine
+      type: engine
+      timeout: 50ms
+      params:
+        script:
+        - delayMs: 400
+          result:
+            status: FIRED
+            outcome: ALLOW
+    - id: r2
+      when: r2
+      then:
+        outcome: ALLOW
+  default: none
+  onIndeterminate:
+    outcome: DENY
+  mode: enforce
+- id: leaf-skip
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: ask
+      kind: evaluator
+      evaluator: scripted-engine
+      type: engine
+      timeout: 1s
+      params:
+        script:
+        - when:
+            tool: shell
+          result:
+            status: FIRED
+            outcome: DENY
+            reason: No shell
+            obligations:
+            - type: log
+        - when:
+            tool: broken
+          error: the service said no
+        - when:
+            tool: odd
+          result:
+            status: FIRED
+            outcome: MAYBE
+        - when:
+            tool: weird
+          result:
+            status: PERHAPS
+    - id: r2
+      when: r2
+      then:
+        outcome: ALLOW
+        reason: Went on
+    onChildIndeterminate: skip
+  default: none
+  onIndeterminate: error
+  mode: enforce
+- id: leaf-overrides
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: label
+      kind: evaluator
+      evaluator: scripted-classifier
+      type: classifier
+      timeout: 1s
+      params:
+        script:
+        - when:
+            text: bad
+          error: model is loading
+        - result:
+            status: FIRED
+            outcome: ALLOW
+            reason: Looks fine
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+        reason: Blocked
+  default: none
+  onIndeterminate: escalate
+  mode: enforce
+- id: leaf-agent
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+        reason: Blocked
+    - id: judge
+      kind: evaluator
+      evaluator: scripted-agent
+      type: agent
+      timeout: 1s
+      params:
+        script:
+        - result:
+            status: FIRED
+            outcome: REVIEW
+            reason: The agent is not sure
+  default:
+    outcome: ALLOW
+  onIndeterminate: error
+  mode: advisory
+- id: leaf-agent-enforced
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+        reason: Blocked
+    - id: judge
+      kind: evaluator
+      evaluator: scripted-agent
+      type: agent
+      timeout: 1s
+      params:
+        script:
+        - when:
+            tool: broken
+          error: no answer
+        - result:
+            status: FIRED
+            outcome: REVIEW
+            reason: The agent is not sure
+  default:
+    outcome: ALLOW
+  onIndeterminate:
+    outcome: DENY
+  mode: enforce
+  agentEnforcement:
+    requestedBy: dana
+    approvedBy: rae
+    review: 7
+cases:
+- name: an evaluator decides, and the trace names it
+  covers:
+  - fr-1.11/fired
+  - fr-1.11/trace
+  policy: leaf-first
+  input:
+    tool: shell
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: No shell
+      obligations:
+      - type: log
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: ask
+          status: FIRED
+          evaluator: scripted-engine
+          evaluatorType: engine
+- name: an evaluator that does not apply lets the next rule decide
+  covers:
+  - fr-1.11/not-applicable
+  policy: leaf-first
+  input:
+    tool: search
+  conditions:
+    r1: false
+    r2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: After the evaluator
+      obligations: []
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: ask
+          status: NOT_APPLICABLE
+          evaluator: scripted-engine
+          evaluatorType: engine
+        - rule: r2
+          status: FIRED
+- name: a rule before the evaluator decides and the evaluator is not asked
+  covers:
+  - fr-1.11/not-asked
+  policy: leaf-first
+  input:
+    tool: shell
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: 'no rule and no evaluator decides: the default'
+  covers:
+  - fr-1.11/not-applicable
+  policy: leaf-first
+  input:
+    tool: search
+  conditions:
+    r1: false
+    r2: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      obligations: []
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: ask
+          status: NOT_APPLICABLE
+          evaluator: scripted-engine
+          evaluatorType: engine
+        - rule: r2
+          status: NOT_APPLICABLE
+- name: an evaluator that fails is indeterminate
+  covers:
+  - fr-4.10/error
+  policy: leaf-first
+  input:
+    tool: broken
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: ask
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: ask
+          status: INDETERMINATE
+          evaluator: scripted-engine
+          evaluatorType: engine
+- name: an outcome that is not of the outcome type is indeterminate
+  covers:
+  - fr-1.11/invalid-outcome
+  policy: leaf-first
+  input:
+    tool: odd
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: A rule produced an outcome that does not match the outcome type
+      obligations: []
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: INVALID_OUTCOME
+          rule: ask
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: ask
+          status: INDETERMINATE
+          evaluator: scripted-engine
+          evaluatorType: engine
+- name: a status that is not FIRED or NOT_APPLICABLE is a failure
+  covers:
+  - fr-4.10/error
+  policy: leaf-first
+  input:
+    tool: weird
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: INDETERMINATE
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: leaf-first
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: ask
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: ask
+          status: INDETERMINATE
+          evaluator: scripted-engine
+          evaluatorType: engine
+- name: an evaluator that does not answer in time is indeterminate, and onIndeterminate applies
+  covers:
+  - fr-4.10/timeout
+  policy: leaf-timeout
+  conditions:
+    r2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: An evaluator did not answer in time
+      obligations: []
+      trace:
+        policy: leaf-timeout
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EVALUATOR_TIMEOUT
+          rule: ask
+        evaluated:
+        - rule: ask
+          status: INDETERMINATE
+          evaluator: scripted-engine
+          evaluatorType: engine
+- name: a failed evaluator is skipped where the rule set says so
+  covers:
+  - fr-4.10/skip
+  policy: leaf-skip
+  input:
+    tool: broken
+  conditions:
+    r2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      reason: Went on
+      obligations: []
+      trace:
+        policy: leaf-skip
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: ask
+          status: INDETERMINATE
+          skipped: true
+          evaluator: scripted-engine
+          evaluatorType: engine
+        - rule: r2
+          status: FIRED
+- name: 'deny-overrides: a deny wins over an evaluator that allows'
+  covers:
+  - fr-1.11/combinator
+  policy: leaf-overrides
+  input:
+    text: fine
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: leaf-overrides
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: label
+          status: FIRED
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+        - rule: r1
+          status: FIRED
+- name: 'deny-overrides: a deny wins over an evaluator that failed'
+  covers:
+  - fr-1.11/combinator
+  policy: leaf-overrides
+  input:
+    text: bad
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: leaf-overrides
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: label
+          status: INDETERMINATE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+        - rule: r1
+          status: FIRED
+- name: 'deny-overrides: a failed evaluator outranks no decision, and escalates'
+  covers:
+  - fr-1.11/combinator
+  - fr-4.10/error
+  policy: leaf-overrides
+  input:
+    text: bad
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: ESCALATE
+      reason: The policy could not be evaluated and asks for the decision to be escalated
+      obligations: []
+      trace:
+        policy: leaf-overrides
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: label
+        evaluated:
+        - rule: label
+          status: INDETERMINATE
+          evaluator: scripted-classifier
+          evaluatorType: classifier
+        - rule: r1
+          status: NOT_APPLICABLE
+- name: an agent answers in an advisory policy, after the rules
+  covers:
+  - fr-1.11/agent
+  policy: leaf-agent
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: The agent is not sure
+      obligations: []
+      trace:
+        policy: leaf-agent
+        version: 1
+        mode: advisory
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: judge
+          status: FIRED
+          evaluator: scripted-agent
+          evaluatorType: agent
+- name: a rule decides and the agent is not asked
+  covers:
+  - fr-6.4/after-rules
+  policy: leaf-agent
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: leaf-agent
+        version: 1
+        mode: advisory
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: an agent enforces in a version that carries the record of its review
+  covers:
+  - fr-6.4/enforced
+  policy: leaf-agent-enforced
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: REVIEW
+      reason: The agent is not sure
+      obligations: []
+      trace:
+        policy: leaf-agent-enforced
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: judge
+          status: FIRED
+          evaluator: scripted-agent
+          evaluatorType: agent
+- name: an enforcing agent that fails is indeterminate, and the failure setting answers
+  covers:
+  - fr-6.4/enforced
+  - fr-4.10/error
+  policy: leaf-agent-enforced
+  input:
+    tool: broken
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: An evaluator failed
+      obligations: []
+      trace:
+        policy: leaf-agent-enforced
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: true
+        indeterminate:
+          cause: EVALUATOR_ERROR
+          rule: judge
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: judge
+          status: INDETERMINATE
+          evaluator: scripted-agent
+          evaluatorType: agent

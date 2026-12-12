@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bassemZohdy/policy-manager/spec/evaluators.schema.json",
+  "title": "Evaluators file",
+  "description": "The evaluators a runtime can ask for the evaluator leaves of its policies (FR-1.11, FR-6.2, ADR-030, ADR-031). It says where each evaluator is and how it is reached. It cannot change a decision: which evaluator a leaf asks, with which parameters and how long it waits are in the policy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evaluators"],
+  "properties": {
+    "evaluators": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/evaluator" }
+    }
+  },
+  "$defs": {
+    "evaluator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "protocol", "url"],
+      "properties": {
+        "name": {
+          "description": "The name policies use for it.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+          "maxLength": 64
+        },
+        "type": {
+          "description": "What it is. A leaf states the type it expects, and a leaf of another type is refused.",
+          "enum": ["engine", "classifier", "agent"]
+        },
+        "protocol": {
+          "description": "How it is asked: http is the evaluator protocol of spec/evaluator-protocol.md, opa is the Data API of an Open Policy Agent server, dmn is the decision evaluation of a Camunda 7 compatible REST API.",
+          "enum": ["http", "opa", "dmn"]
+        },
+        "url": {
+          "description": "For http, the address requests are posted to. For opa, the base address of the server (the path /v1/data/... is added). For dmn, the base address of the REST API (the path /decision-definition/key/.../evaluate is added).",
+          "type": "string",
+          "pattern": "^https?://[^\\s@]+$"
+        },
+        "bearerTokenEnv": {
+          "description": "Name of an environment variable that holds a bearer token to send. The token itself is never written in this file.",
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "bearerTokenFile": {
+          "description": "File that holds a bearer token to send.",
+          "type": "string",
+          "minLength": 1
+        },
+        "deterministic": {
+          "description": "The same request always gets the same answer. Reported in the capabilities; it does not change how the evaluator is asked.",
+          "type": "boolean",
+          "default": false
+        },
+        "version": {
+          "description": "A label for what is deployed there, for people who read the runtime's status.",
+          "type": "string",
+          "maxLength": 64
+        }
+      },
+      "not": { "required": ["bearerTokenEnv", "bearerTokenFile"] }
+    }
+  }
+}

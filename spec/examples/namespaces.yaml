@@ -1,0 +1,13 @@
+# The namespaces of a Studio and what each requires of its policies
+# (studio.namespaces.file; spec/namespaces.schema.json; ADR-024).
+namespaces:
+  - id: security
+    description: Guardrails owned by the security team
+    constraints:
+      # A policy that decides nothing must deny, and so must one that fails.
+      defaultOutcome: [DENY]
+      indeterminateOutcome: [DENY]
+  - id: pricing
+    description: Fees and limits
+    constraints:
+      modes: [enforce, shadow]

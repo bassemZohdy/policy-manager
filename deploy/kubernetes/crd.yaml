@@ -1,0 +1,113 @@
+# The Policy custom resource (FR-6.8, ADR-039). Apply it before the
+# operator:  kubectl apply -f deploy/kubernetes/crd.yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: policies.policymanager.bassemzohdy.github.io
+spec:
+  group: policymanager.bassemzohdy.github.io
+  scope: Namespaced
+  names:
+    kind: Policy
+    listKind: PolicyList
+    plural: policies
+    singular: policy
+    shortNames: [pmpol]
+    categories: [policy-manager]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Policy, type: string, jsonPath: .status.policyId }
+        - { name: Phase, type: string, jsonPath: .status.phase }
+        - { name: Version, type: integer, jsonPath: .status.version }
+        - { name: Review, type: integer, jsonPath: .status.review, priority: 1 }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          description: >-
+            A policy of Policy Manager, kept in the cluster. The operator
+            brings it into Studio, which validates it, runs its test cases
+            and publishes it, after a review where one is required.
+          type: object
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              required: [document]
+              properties:
+                document:
+                  description: >-
+                    The policy document, as Studio takes it
+                    (spec/policy.schema.json): id, scope, inputSchema,
+                    language, outcomeType, body, default, onIndeterminate,
+                    mode. Without a version: Studio assigns it. Studio
+                    validates the document; the cluster only stores it.
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                  required: [id]
+                  properties:
+                    id:
+                      description: The id of the policy in Studio. One policy has one Policy object.
+                      type: string
+                      maxLength: 63
+                      pattern: "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+                tests:
+                  description: >-
+                    The test cases saved with the policy
+                    (spec/test-cases.schema.json). Studio publishes only
+                    when all of them pass. Left out: the test cases Studio
+                    has are left alone.
+                  type: array
+                  items:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+            status:
+              description: Written by the operator.
+              type: object
+              properties:
+                observedGeneration:
+                  description: The generation of the object this status is about.
+                  type: integer
+                  format: int64
+                phase:
+                  description: >-
+                    Published: Studio's latest version is what the object
+                    says. InReview: a request to publish waits for a
+                    reviewer, nothing is live yet. Refused: the object
+                    cannot be published as it is. Error: Studio could not
+                    be asked, the operator tries again.
+                  type: string
+                  enum: [Published, InReview, Refused, Error]
+                policyId: { type: string }
+                version:
+                  description: The latest published version of the policy in Studio.
+                  type: integer
+                bundle:
+                  description: The bundle that carried the version when the operator published it.
+                  type: string
+                review:
+                  description: The request in Studio that waits for a reviewer.
+                  type: integer
+                  format: int64
+                message: { type: string }
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      reason: { type: string }
+                      message: { type: string }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }

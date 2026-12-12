@@ -7,7 +7,10 @@
   "additionalProperties": false,
   "required": ["status", "obligations", "trace"],
   "properties": {
-    "status": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE"] },
+    "status": {
+      "description": "FIRED: there is an outcome. NOT_APPLICABLE: no rule fired and the policy has no default. INDETERMINATE: the policy could not be evaluated. ESCALATE: the policy could not be evaluated and asks that a person or another system decides (onIndeterminate: escalate, FR-4.8).",
+      "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE", "ESCALATE"]
+    },
     "outcome": {
       "description": "Present only when status is FIRED. Conforms to the policy's outcomeType.",
       "not": { "type": "null" }
@@ -27,8 +30,8 @@
       "else": { "properties": { "outcome": false } }
     },
     {
-      "$comment": "A result that is still INDETERMINATE says why, and no mapping was applied to it.",
-      "if": { "properties": { "status": { "const": "INDETERMINATE" } } },
+      "$comment": "A result that is still INDETERMINATE, or that is escalated, says why, and no mapping was applied to it.",
+      "if": { "properties": { "status": { "enum": ["INDETERMINATE", "ESCALATE"] } } },
       "then": {
         "required": ["reason"],
         "properties": {
@@ -92,7 +95,10 @@
           "type": "string",
           "pattern": "^(sha256:[0-9a-f]{64}|draft)$"
         },
-        "mode": { "enum": ["enforce", "shadow", "advisory"] },
+        "mode": {
+          "description": "What the caller may do with this output (ADR-023). enforce: act on it. advisory: show or record it, and do not enforce it. shadow: the policy gives no verdict; the output has no outcome and the real result is only in the decision log.",
+          "enum": ["enforce", "shadow", "advisory"]
+        },
         "defaultApplied": {
           "description": "True when no rule fired and the policy's default produced the outcome (ADR-006).",
           "type": "boolean"
@@ -107,7 +113,7 @@
           "additionalProperties": false,
           "required": ["cause"],
           "properties": {
-            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME", "AMBIGUOUS_MATCH"] },
+            "cause": { "enum": ["INVALID_INPUT", "EXPRESSION_ERROR", "INVALID_OUTCOME", "AMBIGUOUS_MATCH", "EVALUATOR_ERROR", "EVALUATOR_TIMEOUT", "EVALUATOR_UNAVAILABLE"] },
             "rule": { "description": "The rule, row, rule set or table that was INDETERMINATE, when it has an id. Absent for INVALID_INPUT.", "type": "string" },
             "message": { "description": "Informational detail, not covered by conformance.", "type": "string" }
           }
@@ -131,12 +137,24 @@
           "const": true
         },
         "error": { "description": "Informational detail for an INDETERMINATE node, not covered by conformance.", "type": "string" },
+        "policy": { "description": "On a reference to another policy (FR-1.10): the id of the policy that was evaluated in its place.", "type": "string" },
+        "version": { "description": "On a reference: the version of that policy.", "type": "integer", "minimum": 0 },
+        "defaultApplied": { "description": "On a reference with use: answer, true when the default of that policy produced its outcome.", "const": true },
+        "onIndeterminateApplied": { "description": "On a reference with use: answer, true when onIndeterminate of that policy produced its outcome.", "const": true },
         "evaluated": {
-          "description": "Children of a nested rule set (not produced in Phase 1, ADR-013).",
+          "description": "On a reference: the nodes that were evaluated in the other policy, in evaluation order.",
           "type": "array",
           "items": { "$ref": "#/$defs/traceNode" }
+        },
+        "evaluator": { "description": "On an evaluator leaf (FR-1.11): the name of the evaluator that was asked, whether or not it answered.", "type": "string" },
+        "evaluatorType": { "description": "On an evaluator leaf: its type.", "enum": ["engine", "classifier", "agent"] },
+        "scores": {
+          "description": "On a classifier leaf that decides by thresholds (FR-6.3): the score the classifier gave each label the policy asks about. Present when the classifier answered.",
+          "type": "object",
+          "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
         }
-      }
+      },
+      "dependentRequired": { "version": ["policy"], "defaultApplied": ["policy"], "onIndeterminateApplied": ["policy"], "evaluated": ["policy"], "evaluator": ["evaluatorType"], "evaluatorType": ["evaluator"], "scores": ["evaluator"] }
     }
   }
 }

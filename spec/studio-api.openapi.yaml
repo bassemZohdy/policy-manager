@@ -11,6 +11,16 @@ info:
     (`studio.interfaces.bundles`). A part that is switched off answers
     `ENDPOINT_DISABLED`.
 
+    **Requests from browsers.** A request body is sent with
+    `Content-Type: application/json`; anything else is `MALFORMED_REQUEST`.
+    A request that changes something and that a browser marks as coming
+    from another site (`Origin` of another host, or
+    `Sec-Fetch-Site: cross-site`) is refused with `FORBIDDEN`. With
+    `studio.auth.mode: none` on a loopback address, the management API
+    answers only requests addressed to a loopback name (`localhost`,
+    `127.0.0.1`, `::1`), and `FORBIDDEN` otherwise. An `INTERNAL` error
+    carries no detail; the Studio log does.
+
     **Lifecycle.** A policy is edited as a *draft*. A draft may be incomplete
     or invalid; it is saved with its validation findings. Publishing a valid
     draft creates the next immutable *version*, makes it active in the first
@@ -52,6 +62,8 @@ tags:
   - name: policies
   - name: authoring
   - name: versions
+  - name: reviews
+    description: Review and approval before a publish or a promotion
   - name: profiles
   - name: bundles
     description: Bundle distribution to Verdict
@@ -164,6 +176,10 @@ paths:
         - name: q
           in: query
           description: Case-insensitive text matched against id, description, owner and scope kind.
+          schema: { type: string }
+        - name: namespace
+          in: query
+          description: Only the policies of this namespace. An empty value asks for the policies that belong to none.
           schema: { type: string }
       responses:
         '200':
@@ -384,9 +400,21 @@ paths:
               additionalProperties: false
               properties:
                 revision: { type: integer, minimum: 1, description: When given, publishing fails with CONFLICT unless the draft is at this revision. }
+                comment: { type: string, maxLength: 2000, description: "A note: kept with the review when the publish waits for one, and written to the audit entry of the publish when it does not." }
             examples:
               pinned: { value: { revision: 4 } }
       responses:
+        '202':
+          description: |
+            Review is required (`studio.review.required`, or the policy's
+            namespace): nothing was published. The request is stored as a
+            review, and approving it publishes the draft. The draft must
+            be publishable now: valid, and passing its saved test cases.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+              examples:
+                waiting: { value: { id: 12, kind: publish, policy: maintenance-window, revision: 4, status: pending, requestedBy: dana, requestedAt: '2026-12-11T10:30:00Z', authors: [dana] } }
         '201':
           description: The new version.
           content:
@@ -398,6 +426,7 @@ paths:
                     id: maintenance-window
                     version: 3
                     publishedAt: '2026-12-11T10:32:00Z'
+                    mode: enforce
                     bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
         '400': { $ref: '#/components/responses/MalformedRequest' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
@@ -532,6 +561,182 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/policies/{id}/replay:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    post:
+      tags: [versions]
+      operationId: replayDecisions
+      x-permission: audit
+      summary: What-if, replay stored inputs against a version, the draft or a document
+      description: |
+        Evaluates one state of the policy against the inputs of its stored
+        decisions and reports the decisions it would answer differently
+        from what callers received (FR-5.5): a different status or a
+        different outcome. Nothing is stored and nothing changes.
+
+        Name exactly one target: a published `version`, `draft: true` for
+        the draft as saved, or a `document` that is not saved. To see what
+        a version published in shadow mode would change, replay it: the
+        comparison is with the answers that were given, so the records of
+        shadow versions themselves are left out.
+
+        The newest `limit` decisions that match are replayed. A decision
+        whose input was not recorded (`verdict.decisionLog.includeInput`)
+        or holds a redacted value (`log.redact`) cannot be replayed and is
+        counted as skipped. `changes` lists at most 200 of the changed
+        decisions, newest first; `transitions` counts all of them.
+
+        The operation reads request inputs, so it needs the permission of
+        the audit log. It needs `studio.decisions.enabled`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                version: { type: integer, minimum: 1 }
+                draft: { type: boolean }
+                document: { $ref: '#/components/schemas/Document' }
+                environment: { type: string, description: Only decisions made in this environment. }
+                from: { type: string, format: date-time, description: Only decisions made at this time or later. }
+                to: { type: string, format: date-time, description: Only decisions made before this time. }
+                limit: { type: integer, minimum: 1, maximum: 5000, default: 1000 }
+            examples:
+              shadowVersion:
+                value: { version: 4 }
+              draftLastHour:
+                value: { draft: true, from: '2026-12-11T09:30:00Z', environment: prod }
+      responses:
+        '200':
+          description: What would change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReplayReport' }
+              examples:
+                oneChange:
+                  value:
+                    target: { kind: version, version: 4 }
+                    replayed: 120
+                    changed: 1
+                    unchanged: 119
+                    skippedNoInput: 0
+                    skippedRedacted: 2
+                    truncated: false
+                    oldest: '2026-12-11T08:02:11Z'
+                    newest: '2026-12-11T10:32:00.120Z'
+                    transitions:
+                      - { from: DENY, to: ALLOW, count: 1 }
+                    changes:
+                      - decision: 9f2c1a7b3d4e5f60-17
+                        time: '2026-12-11T10:32:00.120Z'
+                        environment: prod
+                        input: { hour: 3 }
+                        recorded: { version: 3, status: FIRED, outcome: DENY, reason: Night-time maintenance }
+                        replayed: { status: FIRED, outcome: ALLOW }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No such policy, draft or version (`NOT_FOUND`), or the decision store is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+        '422': { $ref: '#/components/responses/InvalidPolicy' }
+  /v1/policies/{id}/analytics:
+    parameters:
+      - $ref: '#/components/parameters/PolicyId'
+    get:
+      tags: [operations]
+      operationId: getAnalytics
+      x-permission: audit
+      summary: Feedback analytics, what the rules of a policy did in its stored decisions
+      description: |
+        A report on the stored decisions of a policy (FR-5.6, ADR-040): how
+        often each rule gave the answer and which rules never did, where a
+        shadow version said something else than the caller got, and which
+        decisions a person overrode. It reads the newest 50,000 decisions
+        that match and says so in `truncated` when there were more.
+
+        A rule `decided` a decision when the answer came from it: alone, or
+        put together with other rules by a sum or a collecting table. The
+        runtime writes this on the record (`decidedBy`). A record without
+        it, written by an older runtime, is attributed when exactly one
+        rule fired and counted under `unattributed` otherwise.
+
+        `neverDecided` names rules of the version in `rulesOf`: the one
+        asked for with `version`, or the latest published. Without
+        `version` the decisions of every version are counted, so a rule
+        that was added lately has had less time to decide; `versions`
+        says how many decisions each version made.
+
+        This is a report. It changes no policy, draft, test case or
+        deployment: a person reads it and changes the policy the way every
+        change is made.
+      parameters:
+        - { name: environment, in: query, schema: { type: string }, description: Only decisions made in this environment. }
+        - { name: version, in: query, schema: { type: integer, minimum: 1 }, description: 'Only decisions of this version, and list the rules of this version.' }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: Only decisions made at or after this time. }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: Only decisions made before this time. }
+      responses:
+        '200':
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Analytics' }
+              examples:
+                week:
+                  value:
+                    policy: agent-tool-guardrail
+                    environment: prod
+                    from: '2026-12-04T00:00:00Z'
+                    rulesOf: 4
+                    decisions: 1200
+                    truncated: false
+                    oldest: '2026-12-04T00:00:12Z'
+                    newest: '2026-12-11T09:58:40Z'
+                    statuses: { FIRED: 1200 }
+                    versions: [{ version: 4, decisions: 900 }, { version: 3, decisions: 300 }]
+                    byRules: 180
+                    byDefault: 1020
+                    byOnIndeterminate: 0
+                    unanswered: 0
+                    unattributed: 0
+                    rules:
+                      - { rule: block-external-email, inVersion: true, evaluated: 1200, fired: 170, decided: 170, overruled: 0, indeterminate: 0, overridden: 12 }
+                      - { rule: redact-large-transfers, inVersion: true, evaluated: 1030, fired: 10, decided: 10, overruled: 0, indeterminate: 0, overridden: 0 }
+                      - { rule: block-wire, inVersion: true, evaluated: 1030, fired: 0, decided: 0, overruled: 0, indeterminate: 0, overridden: 0 }
+                    neverDecided: [block-wire]
+                    shadow:
+                      decisions: 400
+                      differs: 9
+                      versions: [{ version: 5, decisions: 400, differs: 9 }]
+                      transitions: [{ from: DENY, to: ALLOW, count: 9 }]
+                    overrides:
+                      count: 12
+                      recent:
+                        - decision: 9f2c1a7b3d4e5f60-17
+                          policy: agent-tool-guardrail
+                          version: 4
+                          environment: prod
+                          decisionTime: '2026-12-11T09:32:00.120Z'
+                          recorded: { status: FIRED, outcome: DENY, reason: External email is not allowed }
+                          decidedBy: [block-external-email]
+                          outcome: ALLOW
+                          reason: The partner is under contract
+                          actor: dana@example.org
+                          time: '2026-12-11T09:40:00Z'
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: No such policy or version (`NOT_FOUND`), or the decision store is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
   /v1/policies/{id}/rollback:
     parameters:
       - $ref: '#/components/parameters/PolicyId'
@@ -595,8 +800,8 @@ paths:
                 history:
                   value:
                     versions:
-                      - { id: maintenance-window, version: 3, publishedAt: '2026-12-11T10:32:00Z', bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d' }
-                      - { id: maintenance-window, version: 2, publishedAt: '2026-12-10T08:00:00Z', bundle: 'sha256:0000000000000000000000000000000000000000000000000000000000000001' }
+                      - { id: maintenance-window, version: 3, publishedAt: '2026-12-11T10:32:00Z', bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', mode: enforce }
+                      - { id: maintenance-window, version: 2, publishedAt: '2026-12-10T08:00:00Z', bundle: 'sha256:0000000000000000000000000000000000000000000000000000000000000001', mode: enforce }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -624,6 +829,7 @@ paths:
                     id: maintenance-window
                     version: 3
                     publishedAt: '2026-12-11T10:32:00Z'
+                    mode: enforce
                     bundle: sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d
                     document:
                       id: maintenance-window
@@ -639,6 +845,148 @@ paths:
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /v1/reviews:
+    get:
+      tags: [reviews]
+      operationId: listReviews
+      x-permission: read
+      summary: Reviews, newest first
+      description: |
+        The requests to publish or promote that wait for, or got, a
+        decision (FR-2.15, ADR-025). `required` says whether any policy of
+        this Studio needs a review.
+      parameters:
+        - name: policy
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { enum: [pending, approved, rejected, withdrawn, outdated] }
+      responses:
+        '200':
+          description: At most 200 reviews.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [reviews, required]
+                properties:
+                  required: { type: boolean }
+                  reviews:
+                    type: array
+                    items: { $ref: '#/components/schemas/Review' }
+              examples:
+                one: { value: { required: true, reviews: [{ id: 12, kind: publish, policy: maintenance-window, revision: 4, status: pending, requestedBy: dana, requestedAt: '2026-12-11T10:30:00Z', authors: [dana] }] } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/reviews/{review}:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    get:
+      tags: [reviews]
+      operationId: getReview
+      x-permission: read
+      summary: One review
+      responses:
+        '200':
+          description: The review.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/reviews/{review}/approve:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [reviews]
+      operationId: approveReview
+      x-permission: review
+      summary: Approve a review, which performs the change
+      description: |
+        Publishes the draft or promotes the version the review asks for,
+        with every check made again; if one fails, its error is returned
+        and the review keeps waiting. The approver is a second person:
+        not the one who asked, and for a publish not anyone who created,
+        saved or restored the draft since the last version (`FORBIDDEN`).
+        A review that is not pending gives `CONFLICT`.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: The review after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewOutcome' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
+  /v1/reviews/{review}/reject:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [reviews]
+      operationId: rejectReview
+      x-permission: review
+      summary: Reject a review
+      description: |
+        Refuses the change. `reason` is required. The draft or version
+        stays as it is, and a new request can be made.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: The review after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
+  /v1/reviews/{review}/withdraw:
+    parameters:
+      - $ref: '#/components/parameters/ReviewId'
+    post:
+      tags: [reviews]
+      operationId: withdrawReview
+      x-permission: publish
+      summary: Withdraw a review
+      description: |
+        Takes the request back. Only the one who asked may; a reviewer
+        rejects instead.
+      responses:
+        '200':
+          description: The review after the decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/NotPublishable' }
   /v1/audit:
     get:
       tags: [operations]
@@ -656,7 +1004,10 @@ paths:
 
         Actions: `policy.create`, `draft.save`, `draft.discard`,
         `policy.publish`, `policy.promote`, `policy.rollback`,
-        `tests.replace`, `profile.save`, `profile.delete`, and
+        `tests.replace`, `profile.save`, `profile.delete`,
+        `outcome-type.save`, `outcome-type.delete`, the `review.*`
+        actions, `rollout.start`, `rollout.raise`, `rollout.complete`,
+        `environment.rollback`, and
         `environment.initialize`, which Studio itself records once when it
         first starts on a Registry from before environments existed.
         `policy` is empty for the entries that are about no single policy.
@@ -885,6 +1236,91 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/outcome-types:
+    get:
+      tags: [profiles]
+      operationId: listOutcomeTypes
+      x-permission: read
+      summary: Shared outcome types
+      description: |
+        The outcome types that have a name (FR-1.9, ADR-028). A policy names
+        one with `outcomeType: { ref: <name> }` in place of writing the
+        definition, so that callers, and policies that refer to each other,
+        know what to expect. Publishing writes the definition next to the
+        name in the version, which keeps returning it whatever happens to
+        the shared type afterwards.
+      responses:
+        '200':
+          description: Outcome types sorted by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [outcomeTypes]
+                properties:
+                  outcomeTypes:
+                    type: array
+                    items: { $ref: '#/components/schemas/OutcomeType' }
+              examples:
+                types:
+                  value:
+                    outcomeTypes:
+                      - { name: decision, description: 'Allow, deny or send to review.', kind: enum, values: [ALLOW, DENY, REVIEW], closed: DENY, open: ALLOW }
+                      - { name: fee, kind: value, schema: { type: number, minimum: 0 } }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/outcome-types/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The name of the outcome type.
+        schema: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+    put:
+      tags: [profiles]
+      operationId: putOutcomeType
+      x-permission: configure
+      summary: Add or replace a shared outcome type
+      description: |
+        Stores the outcome type under the name in the path. The definition
+        follows the rules of `outcomeType` in a policy document. Replacing
+        a type changes no published version: each carries the definition it
+        was published with. Drafts that name the type, and the next publish
+        of each, take the new definition; a policy and the policies it
+        refers to must then be published again to agree.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OutcomeType' }
+            examples:
+              decision:
+                value: { name: decision, description: 'Allow, deny or send to review.', kind: enum, values: [ALLOW, DENY, REVIEW], closed: DENY, open: ALLOW }
+      responses:
+        '200':
+          description: The stored outcome type.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OutcomeType' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [profiles]
+      operationId: deleteOutcomeType
+      x-permission: configure
+      summary: Remove a shared outcome type
+      description: |
+        Published versions that name the type keep working, because they
+        carry its definition. A draft that names it is invalid until it
+        names another type or writes its own.
+      responses:
+        '204': { description: Removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /v1/environments:
     get:
       tags: [versions]
@@ -916,6 +1352,138 @@ paths:
                       - { name: prod, policies: 0 }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/environments/{environment}/rollout:
+    parameters:
+      - $ref: '#/components/parameters/EnvironmentName'
+    post:
+      tags: [versions]
+      operationId: raiseRollout
+      x-permission: publish
+      summary: Give the bundle being rolled out to a larger share of the runtimes
+      description: |
+        An environment listed in `studio.distribution.rollout.initialShare`
+        takes a change in steps (FR-3.6, ADR-027): a publish or a promotion
+        into it starts a rollout, in which the new bundle reaches that
+        percent of the environment's runtimes and the others keep the
+        bundle from before. This operation raises the share. A share of
+        100 ends the rollout: every runtime gets the bundle.
+
+        Which runtimes are in the share follows from their instance id, so
+        raising the share only adds runtimes and the same ones go first
+        every time. A runtime that reports no instance id waits for the
+        rollout to end. A change made while a rollout is in progress
+        joins it at its share.
+
+        The share cannot be lowered, because a runtime does not go back to
+        an older bundle (ADR-022). To take the change back, roll the
+        environment back.
+
+        The operation is about a whole environment: it needs the
+        permission without a namespace limit. It does not wait for a
+        review; what it spreads was published or promoted before.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [share]
+              properties:
+                share: { type: integer, minimum: 1, maximum: 100 }
+            examples:
+              half: { value: { share: 50 } }
+              everyone: { value: { share: 100 } }
+      responses:
+        '200':
+          description: The environment as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+              examples:
+                half:
+                  value: { name: prod, policies: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', updatedAt: '2026-12-11T10:32:00Z', initialShare: 10, rollout: { share: 50, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', stableBundle: 'sha256:9a0b1c2d3e4f5061728394a5b6c7d4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f', startedAt: '2026-12-11T10:32:00Z', startedBy: sam, runtimesInShare: 4, runtimesOutside: 5 } }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/environments/{environment}/rollback:
+    parameters:
+      - $ref: '#/components/parameters/EnvironmentName'
+    post:
+      tags: [versions]
+      operationId: rollBackEnvironment
+      x-permission: publish
+      summary: Go back to the versions from before the last change, on every runtime
+      description: |
+        Makes the versions from before active again in the environment and
+        gives the bundle built from them to every runtime at once
+        (FR-3.6, ADR-027). During a rollout, "before" is the state the
+        runtimes outside the share still have, and the rollout ends.
+        Without a rollout it is the state before the newest deployment, so
+        a second rollback undoes the first.
+
+        The bundle is a new one with the next sequence and the earlier
+        content, so runtimes that refuse older bundles accept it
+        (ADR-022). A policy that the change brought into the environment
+        is taken out of it again. Runtimes take the bundle at their next
+        poll, or at once where they listen for notifications (NFR-4).
+
+        Every restored version is recorded as a deployment, and the audit
+        log has one `environment.rollback` entry. The operation needs the
+        permission without a namespace limit and does not wait for a
+        review: what it restores was live before.
+      responses:
+        '200':
+          description: The environment as it is now.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+              examples:
+                back:
+                  value: { name: prod, policies: 3, bundle: 'sha256:9a0b1c2d3e4f5061728394a5b6c7d4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f', updatedAt: '2026-12-11T10:40:00Z', initialShare: 10 }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/namespaces:
+    get:
+      tags: [policies]
+      operationId: listNamespaces
+      x-permission: read
+      summary: The namespaces and what each requires
+      description: |
+        The namespaces of `studio.namespaces.file` (FR-2.17, FR-7.8,
+        ADR-024). A policy names one in its `namespace` field when it is
+        created; the namespace does not change afterwards. `constraints`
+        are checked with every validation of a policy of the namespace: a
+        draft that breaks one is invalid, with an issue of code
+        `NAMESPACE_CONSTRAINT`, and cannot be published. A role can be
+        limited to one namespace, as `role@namespace` in the roles claim.
+      responses:
+        '200':
+          description: The namespaces, in the order of the file.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [namespaces]
+                properties:
+                  namespaces:
+                    type: array
+                    items: { $ref: '#/components/schemas/Namespace' }
+              examples:
+                one:
+                  value:
+                    namespaces:
+                      - id: security
+                        description: Guardrails owned by the security team
+                        constraints: { defaultOutcome: [DENY], indeterminateOutcome: [DENY] }
+                      - id: pricing
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/policies/{id}/promote:
     parameters:
       - $ref: '#/components/parameters/PolicyId'
@@ -944,9 +1512,17 @@ paths:
               properties:
                 version: { type: integer, minimum: 1 }
                 environment: { type: string }
+                comment: { type: string, maxLength: 2000, description: A note for the reviewer, kept with the review when the promotion waits for one. }
             examples:
               toProd: { value: { version: 3, environment: prod } }
       responses:
+        '202':
+          description: Review is required. Nothing was promoted; the request is stored as a review, and approving it promotes the version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+              examples:
+                waiting: { value: { id: 13, kind: promote, policy: maintenance-window, version: 3, environment: prod, status: pending, requestedBy: sam, requestedAt: '2026-12-11T10:40:00Z' } }
         '200':
           description: The version is active in the environment.
           content:
@@ -1150,6 +1726,224 @@ paths:
                       - { id: verdict-7c9d4-q8r2m, environment: prod, status: failing, expectedBundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', lastSeen: '2026-12-11T10:32:01Z', pollSeconds: 10, lastError: 'the bundle is not signed' }
         '401': { $ref: '#/components/responses/Unauthenticated' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/decisions:
+    post:
+      tags: [bundles]
+      operationId: storeDecisions
+      summary: Store decision records of a runtime
+      description: |
+        Verdict sends its decision records here when
+        `verdict.decisionLog.ship.enabled` is set (FR-5.4, ADR-026), in
+        batches of at most 1000 records and at most
+        `studio.interfaces.maxRequestBytes`. The endpoint needs
+        `studio.decisions.enabled` and belongs to the bundle endpoint: the
+        same switch, the same key and the same rules for the environment.
+
+        A record is the JSON object Verdict writes to its decision log:
+        `id`, `time`, `interface`, `caller`, `policy`, `version`, `bundle`,
+        `input`, `output` with its trace, `latencyMicros`, and for the
+        record of a shadow version `shadow` and `answered`. Studio keeps
+        the record as sent. A record that is malformed, larger than 256 KiB,
+        dated more than five minutes ahead or older than the retention is
+        counted as rejected and the rest of the batch is stored. A record
+        whose `id` is already stored is counted as a duplicate, so a batch
+        can be sent again.
+      security:
+        - {}
+        - bundleKey: []
+      parameters:
+        - name: environment
+          in: query
+          required: false
+          description: The environment the runtime serves. Required when Studio has more than one environment.
+          schema: { type: string }
+        - name: X-Verdict-Instance
+          in: header
+          description: The name of the runtime instance that sends the records. A value that does not match its pattern is ignored.
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [records]
+              properties:
+                records:
+                  type: array
+                  maxItems: 1000
+                  items: { type: object }
+            examples:
+              one:
+                value:
+                  records:
+                    - { id: 9f2c1a7b3d4e5f60-17, time: '2026-12-11T10:32:00.120Z', interface: http, caller: checkout, policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', input: { hour: 3 }, output: { status: FIRED, outcome: DENY, obligations: [], trace: { policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night, status: FIRED }] } }, latencyMicros: 85 }
+      responses:
+        '200':
+          description: What became of the records.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DecisionIngest' }
+              examples:
+                stored:
+                  value: { stored: 1, duplicates: 0, rejected: 0 }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404':
+          description: The environment is unknown (`NOT_FOUND`), or the decision store or the bundle endpoint is switched off (`ENDPOINT_DISABLED`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    get:
+      tags: [operations]
+      operationId: listDecisions
+      x-permission: audit
+      summary: Stored decisions, newest first
+      description: |
+        The decision records runtimes sent (FR-2.16, ADR-026), without
+        their input and trace; `GET /v1/decisions/{decision}` returns one
+        in full. A record is removed when its decision is older than
+        `studio.decisions.retention`.
+
+        Records hold request inputs, so reading them needs the permission
+        of the audit log. A role limited to a namespace names a policy of
+        that namespace with `policy`.
+
+        `enabled` is false when the decision store is switched off; the
+        list is then empty.
+      parameters:
+        - { name: policy, in: query, required: false, schema: { type: string }, description: Only the decisions of this policy. }
+        - { name: environment, in: query, required: false, schema: { type: string }, description: Only decisions made in this environment. }
+        - { name: status, in: query, required: false, schema: { type: string }, description: 'Only decisions with this status, for example FIRED, NOT_APPLICABLE or INDETERMINATE.' }
+        - { name: outcome, in: query, required: false, schema: { type: string }, description: 'Only decisions with this outcome. A string outcome is compared as it is, any other value as compact JSON.' }
+        - { name: shadow, in: query, required: false, schema: { type: boolean }, description: 'true: only what shadow versions said. false: only what callers received.' }
+        - { name: differs, in: query, required: false, schema: { type: boolean }, description: 'true: only the records of shadow versions whose result is not what the caller received.' }
+        - { name: from, in: query, required: false, schema: { type: string, format: date-time }, description: Only decisions made at this time or later. }
+        - { name: to, in: query, required: false, schema: { type: string, format: date-time }, description: Only decisions made before this time. }
+        - { name: before, in: query, required: false, schema: { type: string }, description: Only decisions older than the one with this id. Pass the id of the last record to read the next page. }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: The decisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [decisions, enabled, retentionSeconds]
+                properties:
+                  decisions:
+                    type: array
+                    items: { $ref: '#/components/schemas/DecisionSummary' }
+                  enabled: { type: boolean }
+                  retentionSeconds: { type: integer, minimum: 0, description: How long a record is kept. }
+              examples:
+                two:
+                  value:
+                    enabled: true
+                    retentionSeconds: 2592000
+                    decisions:
+                      - { id: 9f2c1a7b3d4e5f60-18, time: '2026-12-11T10:32:00.120Z', environment: prod, runtime: verdict-7c9d4-x2x8k, policy: maintenance-window, version: 4, status: NOT_APPLICABLE, mode: shadow, shadow: true, differs: true, interface: http, caller: checkout, latencyMicros: 40 }
+                      - { id: 9f2c1a7b3d4e5f60-17, time: '2026-12-11T10:32:00.120Z', environment: prod, runtime: verdict-7c9d4-x2x8k, policy: maintenance-window, version: 3, status: FIRED, outcome: DENY, mode: enforce, shadow: false, differs: false, interface: http, caller: checkout, latencyMicros: 85 }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /v1/decisions/{decision}:
+    parameters:
+      - name: decision
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$' }
+    get:
+      tags: [operations]
+      operationId: getDecision
+      x-permission: audit
+      summary: One stored decision with its input, output and trace
+      responses:
+        '200':
+          description: The decision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StoredDecision' }
+              examples:
+                one:
+                  value:
+                    id: 9f2c1a7b3d4e5f60-17
+                    time: '2026-12-11T10:32:00.120Z'
+                    environment: prod
+                    runtime: verdict-7c9d4-x2x8k
+                    policy: maintenance-window
+                    version: 3
+                    status: FIRED
+                    outcome: DENY
+                    mode: enforce
+                    shadow: false
+                    differs: false
+                    interface: http
+                    caller: checkout
+                    latencyMicros: 85
+                    receivedAt: '2026-12-11T10:32:02Z'
+                    record: { id: 9f2c1a7b3d4e5f60-17, time: '2026-12-11T10:32:00.120Z', interface: http, caller: checkout, policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', input: { hour: 3 }, output: { status: FIRED, outcome: DENY, obligations: [], trace: { policy: maintenance-window, version: 3, bundle: 'sha256:4b1f0e1a2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b6c7d', mode: enforce, defaultApplied: false, onIndeterminateApplied: false, evaluated: [{ rule: night, status: FIRED }] } }, latencyMicros: 85 }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/decisions/{decision}/override:
+    parameters:
+      - name: decision
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$' }
+    put:
+      tags: [operations]
+      operationId: putOverride
+      x-permission: audit
+      summary: Record that a person decided otherwise than a stored decision says
+      description: |
+        The record of an override (FR-5.6, ADR-040): a note on a stored
+        decision that says a person decided otherwise, why, and what they
+        decided when that is known. There is one per decision; recording it
+        again replaces it. It is removed with the decision when the
+        retention ends, is written to the audit log, and is counted in the
+        analytics of the policy under the rules that decided.
+
+        It changes no policy and no answer: the caller got what the policy
+        said. The record of a shadow version cannot be overridden, since no
+        caller received it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OverrideInput' }
+            examples:
+              allowed: { value: { outcome: ALLOW, reason: The partner is under contract } }
+      responses:
+        '200':
+          description: The record as stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Override' }
+        '400': { $ref: '#/components/responses/MalformedRequest' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The decision is the record of a shadow version (`CONFLICT`).
+          content:
+            application/json:
+              schema: { $ref: 'error.schema.json' }
+        '413': { $ref: '#/components/responses/RequestTooLarge' }
+    delete:
+      tags: [operations]
+      operationId: deleteOverride
+      x-permission: audit
+      summary: Take back the record of an override
+      responses:
+        '204': { description: The record is removed. }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
 components:
   securitySchemes:
     token:
@@ -1159,8 +1953,18 @@ components:
     bundleKey:
       type: http
       scheme: bearer
-      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`.
+      description: The API key of `studio.interfaces.bundles.apiKey`, which Verdict sends from `verdict.sync.apiKey`. An environment that has keys of its own in `studio.interfaces.bundles.environmentKeys` accepts only those, for its bundle, its notification stream, its fleet reports and its decision records.
   parameters:
+    EnvironmentName:
+      name: environment
+      in: path
+      required: true
+      schema: { type: string }
+    ReviewId:
+      name: review
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
     PolicyId:
       name: id
       in: path
@@ -1267,10 +2071,18 @@ components:
         actor: { type: string, description: The name recorded in the audit log. }
         roles:
           type: array
-          items: { enum: [viewer, author, reviewer, publisher, admin] }
+          description: The user's Studio roles. A role limited to one namespace is written role@namespace.
+          items: { type: string, pattern: '^(viewer|author|reviewer|publisher|admin)(@[a-z][a-z0-9]*(-[a-z0-9]+)*)?$' }
         permissions:
           type: array
-          items: { enum: [read, write, publish, audit, configure] }
+          description: What the user may do everywhere.
+          items: { enum: [read, write, publish, audit, review, configure] }
+        namespacePermissions:
+          type: object
+          description: What the user may do for the policies of single namespaces, on top of `permissions`. Absent when no role is limited to a namespace.
+          additionalProperties:
+            type: array
+            items: { enum: [read, write, publish, audit, review, configure] }
     Tests:
       type: object
       additionalProperties: false
@@ -1375,6 +2187,7 @@ components:
       properties:
         id: { type: string }
         description: { type: string }
+        namespace: { type: string, description: The namespace the policy belongs to. Absent when it belongs to none. }
         owner: { type: string }
         scopeKind: { type: string }
         latestVersion: { type: integer, minimum: 1, description: Absent until the first publish. }
@@ -1387,10 +2200,30 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [environment, version]
+            required: [environment, version, mode]
             properties:
               environment: { type: string }
               version: { type: integer, minimum: 1 }
+              mode: { enum: [enforce, shadow, advisory], description: The mode of that version. }
+              answering: { type: integer, minimum: 1, description: 'Present when the active version is in shadow mode and an earlier version keeps answering callers in this environment: that version.' }
+    Namespace:
+      type: object
+      additionalProperties: false
+      required: [id]
+      properties:
+        id: { type: string }
+        description: { type: string }
+        constraints:
+          type: object
+          additionalProperties: false
+          properties:
+            defaultOutcome: { type: array, description: The policy must have a default with one of these outcomes. }
+            indeterminateOutcome: { type: array, description: 'A policy that cannot be evaluated must answer one of these outcomes; `error` and `escalate` do not satisfy it.' }
+            modes:
+              type: array
+              description: The modes a policy may be published in.
+              items: { enum: [enforce, shadow, advisory] }
+        review: { enum: [required], description: 'Present when a publish or a promotion of a policy of this namespace waits for a review.' }
     Environment:
       type: object
       additionalProperties: false
@@ -1400,6 +2233,217 @@ components:
         policies: { type: integer, minimum: 0, description: How many policies are active in the environment. }
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
         updatedAt: { type: string, format: date-time }
+        initialShare: { type: integer, minimum: 1, maximum: 99, description: 'A change to this environment first reaches this percent of its runtimes (`studio.distribution.rollout.initialShare`). Absent when it reaches all at once.' }
+        rollout:
+          type: object
+          description: The rollout in progress. Absent when every runtime gets the current bundle.
+          additionalProperties: false
+          required: [share, bundle, stableBundle, startedAt, startedBy, runtimesInShare, runtimesOutside]
+          properties:
+            share: { type: integer, minimum: 1, maximum: 99, description: The percent of the runtimes that get the current bundle. }
+            bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: What the runtimes in the share get. }
+            stableBundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: What the other runtimes keep. }
+            startedAt: { type: string, format: date-time }
+            startedBy: { type: string }
+            runtimesInShare: { type: integer, minimum: 0, description: The runtimes of the fleet view that are in the share. }
+            runtimesOutside: { type: integer, minimum: 0 }
+    DecisionIngest:
+      type: object
+      additionalProperties: false
+      required: [stored, duplicates, rejected]
+      properties:
+        stored: { type: integer, minimum: 0 }
+        duplicates: { type: integer, minimum: 0, description: Records that were stored before. }
+        rejected: { type: integer, minimum: 0, description: 'Records that are malformed, too large, dated ahead, or older than the retention.' }
+    DecisionSummary:
+      type: object
+      additionalProperties: false
+      required: [id, time, environment, policy, version, status, shadow, differs, latencyMicros]
+      properties:
+        id: { type: string }
+        time: { type: string, format: date-time, description: When the decision was made. }
+        environment: { type: string }
+        runtime: { type: string, description: The instance that made the decision. }
+        policy: { type: string }
+        version: { type: integer, minimum: 0 }
+        status: { type: string }
+        outcome: { type: string, description: 'The outcome as text: a string outcome as it is, any other value as compact JSON. Absent when the decision has none.' }
+        mode: { type: string }
+        shadow: { type: boolean, description: The record of a shadow version; the caller did not receive this result. }
+        differs: { type: boolean, description: 'A shadow record whose result is not what the caller received.' }
+        interface: { type: string }
+        caller: { type: string }
+        latencyMicros: { type: integer, minimum: 0 }
+    StoredDecision:
+      type: object
+      additionalProperties: false
+      required: [id, time, environment, policy, version, status, shadow, differs, latencyMicros, receivedAt, record]
+      properties:
+        id: { type: string }
+        time: { type: string, format: date-time }
+        environment: { type: string }
+        runtime: { type: string }
+        policy: { type: string }
+        version: { type: integer, minimum: 0 }
+        status: { type: string }
+        outcome: { type: string }
+        mode: { type: string }
+        shadow: { type: boolean }
+        differs: { type: boolean }
+        interface: { type: string }
+        caller: { type: string }
+        latencyMicros: { type: integer, minimum: 0 }
+        receivedAt: { type: string, format: date-time }
+        record: { type: object, description: 'The record as the runtime sent it, with `input`, `output` and its trace.' }
+        override: { $ref: '#/components/schemas/Override' }
+    OverrideInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        outcome: { description: What the person decided instead, when that is known. At most 16 KiB. }
+        reason: { type: string, minLength: 1, maxLength: 2000, description: Why the person decided otherwise. }
+        person: { type: string, maxLength: 200, description: 'Who overrode, when somebody else records it for them.' }
+    Override:
+      type: object
+      additionalProperties: false
+      required: [decision, policy, version, environment, decisionTime, recorded, decidedBy, reason, actor, time]
+      properties:
+        decision: { type: string, description: The id of the stored decision. }
+        policy: { type: string }
+        version: { type: integer, minimum: 0 }
+        environment: { type: string }
+        decisionTime: { type: string, format: date-time }
+        recorded: { $ref: '#/components/schemas/ReplayAnswer', description: What the policy answered. }
+        decidedBy: { type: array, items: { type: string }, description: 'The rules that answer came from, when the record says so.' }
+        outcome: { description: What the person decided instead. }
+        reason: { type: string }
+        person: { type: string }
+        actor: { type: string, description: Who recorded the override. }
+        time: { type: string, format: date-time }
+    ReplayTransition:
+      type: object
+      additionalProperties: false
+      required: [from, to, count]
+      properties:
+        from: { type: string, description: 'An answer as text: the outcome, or the status when there is none.' }
+        to: { type: string }
+        count: { type: integer, minimum: 1 }
+    VersionCount:
+      type: object
+      additionalProperties: false
+      required: [version, decisions]
+      properties:
+        version: { type: integer, minimum: 0 }
+        decisions: { type: integer, minimum: 0 }
+        differs: { type: integer, minimum: 0, description: 'For a shadow version: how many of its decisions are not what the caller got.' }
+    RuleStats:
+      type: object
+      additionalProperties: false
+      required: [rule, inVersion, evaluated, fired, decided, overruled, indeterminate, overridden]
+      properties:
+        rule: { type: string, description: 'The id of a rule, a table row, a reference or an evaluator leaf of the policy.' }
+        inVersion: { type: boolean, description: 'A rule of the version in `rulesOf`. False for a rule that only other versions have.' }
+        evaluated: { type: integer, minimum: 0, description: Decisions in which the rule was reached. }
+        fired: { type: integer, minimum: 0, description: Decisions in which its condition held. }
+        decided: { type: integer, minimum: 0, description: 'Decisions whose answer came from this rule, alone or put together with other rules.' }
+        overruled: { type: integer, minimum: 0, description: Decisions in which the rule fired and other rules gave the answer. }
+        indeterminate: { type: integer, minimum: 0, description: Decisions in which the rule could not be evaluated. }
+        overridden: { type: integer, minimum: 0, description: Decisions this rule decided that a person overrode. }
+    Analytics:
+      type: object
+      additionalProperties: false
+      required: [policy, rulesOf, decisions, truncated, statuses, versions, byRules, byDefault, byOnIndeterminate, unanswered, unattributed, rules, neverDecided, shadow, overrides]
+      properties:
+        policy: { type: string }
+        environment: { type: string }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        rulesOf: { type: integer, minimum: 0, description: 'The version whose rules are listed; 0 when the policy has no version.' }
+        decisions: { type: integer, minimum: 0, description: 'The answers callers got: `byRules` + `byDefault` + `byOnIndeterminate` + `unanswered`. Shadow records are counted under `shadow` only.' }
+        truncated: { type: boolean, description: More decisions matched than one report reads; the newest were read. }
+        oldest: { type: string, format: date-time }
+        newest: { type: string, format: date-time }
+        statuses: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        versions: { type: array, items: { $ref: '#/components/schemas/VersionCount' } }
+        byRules: { type: integer, minimum: 0, description: Decisions a rule answered. }
+        byDefault: { type: integer, minimum: 0, description: Decisions the default answered. }
+        byOnIndeterminate: { type: integer, minimum: 0, description: Decisions onIndeterminate answered. }
+        unanswered: { type: integer, minimum: 0, description: 'Decisions with status NOT_APPLICABLE, INDETERMINATE or ESCALATE.' }
+        unattributed: { type: integer, minimum: 0, description: Decisions the rules answered whose record does not say which rule did. }
+        rules: { type: array, items: { $ref: '#/components/schemas/RuleStats' }, description: 'The rules of `rulesOf` in the order of the policy, then other rules the decisions name.' }
+        neverDecided: { type: array, items: { type: string }, description: 'The rules of `rulesOf` that decided nothing in these decisions.' }
+        shadow:
+          type: object
+          additionalProperties: false
+          required: [decisions, differs, versions, transitions]
+          properties:
+            decisions: { type: integer, minimum: 0 }
+            differs: { type: integer, minimum: 0 }
+            versions: { type: array, items: { $ref: '#/components/schemas/VersionCount' } }
+            transitions: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/ReplayTransition' }, description: 'The disagreements, from what the caller got to what the shadow version said, the most frequent first.' }
+        overrides:
+          type: object
+          additionalProperties: false
+          required: [count, recent]
+          properties:
+            count: { type: integer, minimum: 0 }
+            recent: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Override' }, description: The overrides of the newest decisions. }
+    ReplayAnswer:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        version: { type: integer, minimum: 0, description: The version that gave a recorded answer. }
+        status: { type: string }
+        outcome: {}
+        reason: { type: string }
+    ReplayReport:
+      type: object
+      additionalProperties: false
+      required: [target, replayed, changed, unchanged, skippedNoInput, skippedRedacted, truncated, transitions, changes]
+      properties:
+        target:
+          type: object
+          additionalProperties: false
+          required: [kind]
+          properties:
+            kind: { enum: [version, draft, document] }
+            version: { type: integer, minimum: 1 }
+            revision: { type: integer, minimum: 1 }
+        replayed: { type: integer, minimum: 0, description: 'Decisions that were evaluated again: `changed` plus `unchanged`.' }
+        changed: { type: integer, minimum: 0 }
+        unchanged: { type: integer, minimum: 0 }
+        skippedNoInput: { type: integer, minimum: 0, description: Decisions whose input was not recorded. }
+        skippedRedacted: { type: integer, minimum: 0, description: Decisions whose input or outcome holds a redacted value. }
+        truncated: { type: boolean, description: More stored decisions matched than `limit`; the newest were replayed. }
+        oldest: { type: string, format: date-time, description: The time of the oldest decision replayed. }
+        newest: { type: string, format: date-time }
+        transitions:
+          type: array
+          description: 'The changes counted by answer, most frequent first. An answer is named by its outcome as text, or by its status when it has no outcome.'
+          items:
+            type: object
+            additionalProperties: false
+            required: [from, to, count]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              count: { type: integer, minimum: 1 }
+        changes:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required: [decision, time, environment, input, recorded, replayed]
+            properties:
+              decision: { type: string, description: The id of the stored decision. }
+              time: { type: string, format: date-time }
+              environment: { type: string }
+              input: { type: object }
+              recorded: { $ref: '#/components/schemas/ReplayAnswer' }
+              replayed: { $ref: '#/components/schemas/ReplayAnswer' }
     RuntimeList:
       type: object
       additionalProperties: false
@@ -1423,6 +2467,41 @@ components:
         pollSeconds: { type: integer, minimum: 1 }
         push: { type: string, enum: [connected, disconnected], description: The state of the instance's notification stream. Absent when it does not listen for notifications. }
         lastError: { type: string, description: The error of the instance's last synchronization. Absent when it went well. }
+        rollout: { enum: [new, stable], description: 'During a rollout in its environment: whether the instance is meant to have the new bundle or the stable one. `expectedBundle` is that bundle.' }
+    Review:
+      type: object
+      additionalProperties: false
+      required: [id, kind, policy, status, requestedBy, requestedAt]
+      properties:
+        id: { type: integer, minimum: 1 }
+        kind: { enum: [publish, promote] }
+        policy: { type: string }
+        namespace: { type: string }
+        revision: { type: integer, minimum: 1, description: 'publish: the draft revision asked to be published.' }
+        version: { type: integer, minimum: 1, description: 'promote: the version to promote. publish: the version the draft became, once approved.' }
+        environment: { type: string, description: 'promote: the environment to promote to.' }
+        status:
+          enum: [pending, approved, rejected, withdrawn, outdated]
+          description: outdated means that the draft changed, was discarded or was published another way after the request.
+        requestedBy: { type: string }
+        requestedAt: { type: string, format: date-time }
+        comment: { type: string, description: What the requester wrote. }
+        authors:
+          type: array
+          description: 'publish: who created, saved or restored the draft since the last version. None of them may approve.'
+          items: { type: string }
+        agentEnforcement: { type: boolean, description: 'publish: approving lets an agent leaf enforce (FR-6.4). Such a publish is reviewed also where review is not required, and the version records who approved.' }
+        decidedBy: { type: string }
+        decidedAt: { type: string, format: date-time }
+        reason: { type: string, description: 'What the decider wrote, or why the review became outdated.' }
+    ReviewOutcome:
+      type: object
+      additionalProperties: false
+      required: [review]
+      properties:
+        review: { $ref: '#/components/schemas/Review' }
+        version: { $ref: '#/components/schemas/VersionSummary' }
+        promotion: { $ref: '#/components/schemas/Promotion' }
     Promotion:
       type: object
       additionalProperties: false
@@ -1435,22 +2514,37 @@ components:
     VersionSummary:
       type: object
       additionalProperties: false
-      required: [id, version, publishedAt, bundle]
+      required: [id, version, publishedAt, bundle, mode]
       properties:
         id: { type: string }
         version: { type: integer, minimum: 1 }
         publishedAt: { type: string, format: date-time }
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$', description: The bundle of the first environment that this publish produced. }
+        mode: { enum: [enforce, shadow, advisory], description: 'The mode this version was published in. A shadow version is evaluated and logged and gives no verdict; an advisory version answers and marks its answer as not binding.' }
     Version:
       type: object
       additionalProperties: false
-      required: [id, version, publishedAt, bundle, document]
+      required: [id, version, publishedAt, bundle, mode, document]
       properties:
         id: { type: string }
         version: { type: integer, minimum: 1 }
         publishedAt: { type: string, format: date-time }
         bundle: { type: string, pattern: '^sha256:[0-9a-f]{64}$' }
+        mode: { enum: [enforce, shadow, advisory] }
         document: { $ref: 'policy.schema.json' }
+    OutcomeType:
+      type: object
+      additionalProperties: false
+      required: [kind]
+      description: A shared outcome type. `name` may be left out of a request; the path gives it.
+      properties:
+        name: { type: string, pattern: '^[a-z][a-z0-9]*(-[a-z0-9]+)*$', maxLength: 63 }
+        description: { type: string, maxLength: 2000 }
+        kind: { enum: [enum, value] }
+        values: { type: array, minItems: 1, uniqueItems: true, items: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' } }
+        closed: { type: string, description: The value fail-closed maps to and deny-overrides ranks first. }
+        open: { type: string, description: The value fail-open maps to. }
+        schema: { type: object, description: 'JSON Schema (2020-12) of the outcome value, for kind value.' }
     Profile:
       type: object
       additionalProperties: false

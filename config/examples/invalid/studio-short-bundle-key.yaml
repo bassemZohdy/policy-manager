@@ -1,0 +1,7 @@
+# INVALID: a bundle key, when set, is at least 16 characters, like every
+# other shared secret (FR-8.6)
+studio:
+  registry: { store: memory }
+  auth: { mode: token, token: "0123456789abcdef0123" }
+  interfaces:
+    bundles: { apiKey: "short" }

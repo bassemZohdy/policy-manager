@@ -1,0 +1,228 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: escalate
+description: 'onIndeterminate: escalate (FR-4.8). A final INDETERMINATE becomes the status ESCALATE: no outcome, the cause in trace.indeterminate, and a fixed reason.
+  Nothing else leads to ESCALATE.'
+policies:
+- id: esc
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+    - id: r2
+      when: r2
+      then:
+        outcome: DENY
+        reason: Blocked
+  default:
+    outcome: DENY
+  onIndeterminate: escalate
+  mode: enforce
+- id: esc-none
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: deny-overrides
+    rules:
+    - id: s1
+      when: s1
+      then:
+        outcome: ALLOW
+  default: none
+  onIndeterminate: escalate
+  mode: enforce
+- id: esc-typed
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+    properties:
+      amount:
+        type: number
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    - REVIEW
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: t1
+      when: t1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: escalate
+  mode: enforce
+cases:
+- name: a rule that cannot be evaluated escalates
+  covers:
+  - fr-4.8/escalate
+  policy: esc
+  conditions:
+    r1: error
+  expect:
+    output:
+      status: ESCALATE
+      reason: The policy could not be evaluated and asks for the decision to be escalated
+      obligations: []
+      trace:
+        policy: esc
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: r1
+        evaluated:
+        - rule: r1
+          status: INDETERMINATE
+- name: an input that does not match the schema escalates
+  covers:
+  - fr-4.8/escalate
+  policy: esc-typed
+  input:
+    amount: ten
+  conditions:
+    t1: true
+  expect:
+    output:
+      status: ESCALATE
+      reason: The policy could not be evaluated and asks for the decision to be escalated
+      obligations: []
+      trace:
+        policy: esc-typed
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: INVALID_INPUT
+        evaluated: []
+- name: a rule that fires is not escalated
+  covers:
+  - fr-4.8/not-on-default
+  policy: esc
+  conditions:
+    r1: false
+    r2: true
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      reason: Blocked
+      obligations: []
+      trace:
+        policy: esc
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: r2
+          status: FIRED
+- name: the default is not escalated
+  covers:
+  - fr-4.8/not-on-default
+  policy: esc
+  conditions:
+    r1: false
+    r2: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: esc
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+        - rule: r2
+          status: NOT_APPLICABLE
+- name: no rule and no default is NOT_APPLICABLE, not escalated
+  covers:
+  - fr-4.8/not-on-default
+  policy: esc-none
+  conditions:
+    s1: false
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      obligations: []
+      trace:
+        policy: esc-none
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: s1
+          status: NOT_APPLICABLE
+- name: deny-overrides with an indeterminate child and no deny escalates
+  covers:
+  - fr-4.8/escalate
+  policy: esc-none
+  conditions:
+    s1: error
+  expect:
+    output:
+      status: ESCALATE
+      reason: The policy could not be evaluated and asks for the decision to be escalated
+      obligations: []
+      trace:
+        policy: esc-none
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        indeterminate:
+          cause: EXPRESSION_ERROR
+          rule: s1
+        evaluated:
+        - rule: s1
+          status: INDETERMINATE

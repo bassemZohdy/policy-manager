@@ -17,6 +17,22 @@ Epics, each to be decomposed when the phase starts:
 - **Adapters.** Envoy ext_authz, behind its own flag (FR-8.14), and an agent-gateway guardrail webhook (FR-6.5).
 - **Embeddable library** mode (FR-4.11).
 
+## Tasks
+
+Decomposed 2026-12-11 into FEAT-007.1 to FEAT-007.7 in `TODO.md`:
+
+1. The leaf in the policy model: contract, registry, node, timeout, circuit breaker, trace.
+2. External engines over HTTP: a generic evaluator protocol, OPA/Rego and DMN.
+3. Classifier leaf.
+4. Agent leaf, with the rule that it enforces only after a reviewed promotion.
+5. Adapters: Envoy ext_authz and the agent-gateway guardrail webhook.
+6. Embeddable library mode.
+7. Exit scenario.
+
+DMN is reached as a decision service over HTTP, like OPA. No DMN engine is built in.
+
+Done 2026-12-11. The exit scenario is `e2e/phase4_test.go`.
+
 ## Out of scope
 
 New condition languages (ADR-009 decided CEL; alternatives stay behind the engine registry). Promotion workflows (Phase 3).
@@ -27,4 +43,4 @@ New condition languages (ADR-009 decided CEL; alternatives stay behind the engin
 
 ## Open questions
 
-- Whether classifier-based guardrails need a different trace shape than rule-based ones (parking lot).
+- Settled by ADR-032: a classifier leaf keeps the trace shape of a rule and adds `scores` to its node.

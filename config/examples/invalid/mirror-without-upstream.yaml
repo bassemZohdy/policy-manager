@@ -1,0 +1,3 @@
+# Invalid: a mirror needs an upstream to get bundles from.
+mirror:
+  environments: prod

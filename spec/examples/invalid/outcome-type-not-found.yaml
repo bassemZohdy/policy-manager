@@ -1,0 +1,22 @@
+# INVALID (semantic): no shared outcome type has this name (FR-1.9)
+id: agent-tool-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+language: cel@1
+outcomeType:
+  ref: no-such-type
+body:
+  id: block-shell
+  when: input.tool == "shell"
+  then:
+    outcome: DENY
+default:
+  outcome: ALLOW
+onIndeterminate:
+  outcome: DENY
+mode: enforce

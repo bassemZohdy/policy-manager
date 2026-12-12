@@ -39,13 +39,18 @@ func newMetrics() *metrics {
 			"verdict_batches_total":                         "Batch calls answered, by interface. Their entries are counted as decisions or request errors.",
 			"verdict_bundle_sync_total":                     "Bundle polls, by result: updated, unchanged, none, failed or rejected.",
 			"verdict_bundle_info":                           "The active bundle; the value is always 1.",
+			"verdict_shadow_decisions_total":                "Evaluations of shadow versions, by policy and by whether they agree with the answer the caller received (same, differs) or the policy has no answering version (no-verdict).",
 			"verdict_bundle_policies":                       "Policy versions in the active bundle.",
+			"verdict_bundle_sequence":                       "Sequence of the active bundle within its environment; 0 when the bundle has none.",
 			"verdict_bundle_last_success_timestamp_seconds": "Time of the last poll that reached the bundle endpoint and left a valid bundle active.",
 			"verdict_bundle_activated_timestamp_seconds":    "Time the active bundle was activated.",
 			"verdict_bundle_push_connected":                 "1 while the bundle notification stream is open (sync.push.enabled).",
 			"verdict_bundle_push_events_total":              "Bundle notifications received.",
 			"verdict_ready":                                 "1 when a bundle is loaded and decisions are served.",
 			"verdict_decision_log_dropped_total":            "Decision records dropped because the log buffer was full.",
+			"verdict_decision_shipped_total":                "Decision records the decision store accepted (decisionLog.ship).",
+			"verdict_decision_ship_dropped_total":           "Decision records not shipped, by reason: buffer-full, too-large, refused by the store, or unsent at shutdown.",
+			"verdict_decision_ship_failures_total":          "Attempts to send a batch of decision records that failed.",
 		},
 	}
 }

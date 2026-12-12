@@ -1,0 +1,32 @@
+# INVALID (schema): a threshold is above 0 and at most 1; at 0 every text would match.
+id: classify-zero
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - kind: evaluator
+      id: screen
+      evaluator: content-classifier
+      type: classifier
+      timeout: 200ms
+      classify:
+        text: prompt
+        labels:
+          - label: toxicity
+            atLeast: 0
+            then:
+              outcome: DENY
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

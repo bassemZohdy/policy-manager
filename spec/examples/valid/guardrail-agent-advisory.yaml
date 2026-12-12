@@ -1,0 +1,49 @@
+# A guardrail whose last word is an agent's (FR-6.4): the rules come first
+# and the agent is asked only when none of them decided. The policy is
+# advisory: its answer is returned and marked as not binding. To enforce,
+# a second person approves the publish in Studio, and the version then
+# carries the record of it in agentEnforcement.
+id: refund-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    amount:
+      type: number
+    reason:
+      type: string
+  required: [amount, reason]
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, REVIEW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: small-refund
+      when: input.amount <= 50.0
+      then:
+        outcome: ALLOW
+        reason: Small refunds are allowed
+    - id: over-the-limit
+      when: input.amount > 5000.0
+      then:
+        outcome: DENY
+        reason: Refunds above 5000 are not made by an agent
+    - kind: evaluator
+      id: judge-reason
+      evaluator: refund-reviewer
+      type: agent
+      timeout: 10s
+      breaker:
+        failures: 3
+        cooldown: 60s
+default:
+  outcome: REVIEW
+onIndeterminate:
+  outcome: REVIEW
+mode: advisory

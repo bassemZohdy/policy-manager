@@ -18,6 +18,23 @@
       "type": "integer",
       "minimum": 1
     },
+    "agentEnforcement": {
+      "description": "The record of the review that let this version enforce although it has an agent leaf (FR-6.4, ADR-033). Added by Studio when a second person approves the publish; absent in a draft. A policy with an agent leaf and mode enforce is valid only with it, and it is valid only on such a policy.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestedBy", "approvedBy"],
+      "properties": {
+        "requestedBy": { "description": "Who asked for the version to be published.", "type": "string", "minLength": 1 },
+        "approvedBy": { "description": "Who approved it: another person.", "type": "string", "minLength": 1 },
+        "review": { "description": "The id of the review in the Studio that published the version.", "type": "integer", "minimum": 1 }
+      }
+    },
+    "namespace": {
+      "description": "The namespace the policy belongs to (FR-2.17, ADR-024): the team or unit that owns it. Set when the policy is created and fixed from then on. It does not change a decision; Studio uses it for access and for the constraints checked at publish. Absent: the policy belongs to no namespace.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 63
+    },
     "description": { "type": "string", "maxLength": 2000 },
     "owner": { "type": "string", "minLength": 1, "maxLength": 200 },
     "scope": {
@@ -56,7 +73,7 @@
       ]
     },
     "onIndeterminate": {
-      "description": "How a final INDETERMINATE is mapped at the policy root (ADR-011).",
+      "description": "How a final INDETERMINATE is mapped at the policy root (ADR-011): an outcome, error (the output is INDETERMINATE), or escalate (the output has the status ESCALATE and no outcome, FR-4.8).",
       "oneOf": [
         { "enum": ["error", "escalate", "fail-closed", "fail-open"] },
         {
@@ -88,46 +105,54 @@
   },
   "allOf": [
     {
-      "$comment": "fail-closed needs a decision enum that declares its closed value (ADR-011).",
-      "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-closed" } } },
-      "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "fail-open needs a decision enum that declares its open value (ADR-011).",
-      "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-open" } } },
-      "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "deny-overrides ranks the closed value first, so the outcome type must declare it (ADR-011).",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "deny-overrides" } } } }
-      },
-      "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "collect returns the list of the outcomes of the matching rows, so the outcome type is a typed value.",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["hitPolicy"], "properties": { "hitPolicy": { "const": "collect" } } } }
-      },
-      "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
-    },
-    {
-      "$comment": "permit-overrides ranks the open value first, so the outcome type must declare it.",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "permit-overrides" } } } }
-      },
-      "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
-    },
-    {
-      "$comment": "sum and max combine numbers, so the outcome type must be a value type. The Core validator checks that its schema is a number or an integer.",
-      "if": {
-        "required": ["body"],
-        "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "enum": ["sum", "max"] } } } }
-      },
-      "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
+      "$comment": "The rules below read the definition of the outcome type. A draft that only names a shared outcome type has none here; the Core validator applies them after it has looked the type up.",
+      "if": { "required": ["outcomeType"], "properties": { "outcomeType": { "required": ["kind"] } } },
+      "then": {
+        "allOf": [
+        {
+          "$comment": "fail-closed needs a decision enum that declares its closed value (ADR-011).",
+          "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-closed" } } },
+          "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "fail-open needs a decision enum that declares its open value (ADR-011).",
+          "if": { "required": ["onIndeterminate"], "properties": { "onIndeterminate": { "const": "fail-open" } } },
+          "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "deny-overrides ranks the closed value first, so the outcome type must declare it (ADR-011).",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "deny-overrides" } } } }
+          },
+          "then": { "properties": { "outcomeType": { "required": ["closed"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "collect returns the list of the outcomes of the matching rows, so the outcome type is a typed value.",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["hitPolicy"], "properties": { "hitPolicy": { "const": "collect" } } } }
+          },
+          "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
+        },
+        {
+          "$comment": "permit-overrides ranks the open value first, so the outcome type must declare it.",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "const": "permit-overrides" } } } }
+          },
+          "then": { "properties": { "outcomeType": { "required": ["open"], "properties": { "kind": { "const": "enum" } } } } }
+        },
+        {
+          "$comment": "sum and max combine numbers, so the outcome type must be a value type. The Core validator checks that its schema is a number or an integer.",
+          "if": {
+            "required": ["body"],
+            "properties": { "body": { "required": ["combinator"], "properties": { "combinator": { "enum": ["sum", "max"] } } } }
+          },
+          "then": { "properties": { "outcomeType": { "properties": { "kind": { "const": "value" } } } } }
+        }
+        ]
+      }
     }
   ],
   "$defs": {
@@ -142,13 +167,14 @@
       "not": { "type": "null" }
     },
     "outcomeType": {
-      "description": "Inline outcome type (FR-1.5): a decision enum or a typed JSON value.",
+      "description": "An outcome type (FR-1.5): a decision enum or a typed JSON value, written here, or the name of a shared outcome type (FR-1.9), or both. A draft may give the name alone. A published version always has the definition, which Studio writes at publish; the name then says which shared type it was.",
       "oneOf": [
         {
           "type": "object",
           "additionalProperties": false,
           "required": ["kind", "values"],
           "properties": {
+            "ref": { "$ref": "#/$defs/outcomeTypeName" },
             "kind": { "const": "enum" },
             "values": {
               "type": "array",
@@ -165,11 +191,24 @@
           "additionalProperties": false,
           "required": ["kind", "schema"],
           "properties": {
+            "ref": { "$ref": "#/$defs/outcomeTypeName" },
             "kind": { "const": "value" },
             "schema": { "description": "JSON Schema (2020-12) of the outcome value.", "type": "object" }
           }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref"],
+          "properties": { "ref": { "$ref": "#/$defs/outcomeTypeName" } }
         }
       ]
+    },
+    "outcomeTypeName": {
+      "description": "The name of a shared outcome type.",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 63
     },
     "expression": {
       "description": "Source text in the policy's condition language.",
@@ -184,9 +223,84 @@
       "properties": { "type": { "type": "string", "minLength": 1 } }
     },
     "node": {
-      "description": "A rule node (ADR-010). kind defaults to rule. The schema admits nested rule sets; the Phase 1 validator accepts one level only (ADR-013).",
+      "description": "A rule node (ADR-010). kind defaults to rule. The schema admits nested rule sets; the validator accepts one level only (ADR-013). A reference to another policy is a node too (FR-1.10).",
       "type": "object",
-      "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }]
+      "oneOf": [{ "$ref": "#/$defs/rule" }, { "$ref": "#/$defs/ruleSet" }, { "$ref": "#/$defs/reference" }, { "$ref": "#/$defs/evaluatorLeaf" }]
+    },
+    "reference": {
+      "description": "A reference to another policy (FR-1.10, ADR-028). The other policy is evaluated with the same input, and its result is the result of this node. It resolves to the version of that policy that answers in the same bundle. Both policies must have the same outcome type, and the references between policies must not form a cycle.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "policy", "use"],
+      "properties": {
+        "kind": { "const": "policy" },
+        "id": { "$ref": "#/$defs/nodeId" },
+        "description": { "type": "string" },
+        "policy": { "description": "The id of the other policy.", "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63 },
+        "use": {
+          "description": "What the node takes from the other policy. Required, because the two differ whenever the other policy has a default. rules: the result of its rules, NOT_APPLICABLE when none fired and INDETERMINATE when they could not be evaluated; its default and onIndeterminate are not applied, those of this policy are. answer: what it would answer a caller, with its default and its onIndeterminate applied; an answer that is INDETERMINATE or ESCALATE is INDETERMINATE here.",
+          "enum": ["rules", "answer"]
+        },
+        "priority": { "$ref": "#/$defs/priority" }
+      }
+    },
+    "evaluatorLeaf": {
+      "description": "An evaluator leaf (FR-1.11, ADR-030): a node answered outside the policy's own rules, by an external engine, a classifier or an agent. The evaluator gets the input of the decision and answers as a rule does, with an outcome or that it does not apply. An evaluator that fails, does not answer within the timeout or is not asked because its circuit is open makes the node INDETERMINATE, and the rule set around it handles that as for any child.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "evaluator", "type", "timeout"],
+      "properties": {
+        "kind": { "const": "evaluator" },
+        "id": { "$ref": "#/$defs/nodeId" },
+        "description": { "type": "string" },
+        "evaluator": { "description": "The name of the evaluator. Where it runs and how it is reached is configuration of the runtime; a runtime that has no evaluator of this name refuses the bundle.", "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$", "maxLength": 63 },
+        "type": { "description": "What kind of evaluator it is. An agent is not deterministic: a policy with an agent leaf runs in shadow or advisory mode (FR-6.4).", "enum": ["engine", "classifier", "agent"] },
+        "timeout": { "description": "How long the decision waits for the evaluator, for example 200ms or 2s, at most 30s. Part of the policy, because a timeout changes the decision (FR-4.10).", "type": "string", "pattern": "^[0-9]+(ms|s)$" },
+        "params": { "description": "Passed to the evaluator with every call. What it means is the evaluator's.", "type": "object" },
+        "classify": {
+          "description": "For a leaf of type classifier (FR-6.3): the classifier is sent one text of the input and returns a score from 0 to 1 for each label asked about; the thresholds here decide. The first entry of labels whose score is at least its threshold fires; when none does the leaf does not apply. A text that is absent or empty is not sent and the leaf does not apply. Without this part the evaluator answers with an outcome itself.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "labels"],
+          "properties": {
+            "text": { "description": "The input field that holds the text, as names separated by dots, for example prompt or message.content.", "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$" },
+            "labels": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 50,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["label", "atLeast", "then"],
+                "properties": {
+                  "label": { "description": "A label the classifier knows.", "type": "string", "minLength": 1, "maxLength": 100 },
+                  "atLeast": { "description": "The threshold: the entry fires when the score of the label is this or higher.", "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+                  "then": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["outcome"],
+                    "properties": {
+                      "outcome": { "$ref": "#/$defs/outcomeValue" },
+                      "reason": { "type": "string" },
+                      "obligations": { "type": "array", "items": { "$ref": "#/$defs/obligation" } }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "breaker": {
+          "description": "The circuit breaker of this leaf (FR-4.10). After this many failures in a row the evaluator is not asked for the cooldown, and the node is INDETERMINATE at once; then one call is tried. Defaults: 5 failures, 10s.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "failures": { "type": "integer", "minimum": 1, "maximum": 1000 },
+            "cooldown": { "type": "string", "pattern": "^[0-9]+(ms|s)$" }
+          }
+        },
+        "priority": { "$ref": "#/$defs/priority" }
+      }
     },
     "rule": {
       "type": "object",

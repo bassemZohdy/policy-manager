@@ -64,12 +64,17 @@ language means adding one entry to `languages.yaml`.
 A preset of `error` is sent by leaving the name out. A case with a
 `request` field sends that value exactly as written instead; this is how
 malformed requests are tested. A suite with `noBundle: true` runs against a
-service that has no bundle loaded.
+service that has no bundle loaded. A suite with `serviceOnly: true` is about
+what the decision service does with the versions in a bundle (which one
+answers, and that a shadow version gives no verdict); a target that
+evaluates one document directly, such as Studio's test run, may leave it
+out.
 
 **Expectation.** `expect.output` is the complete output contract
 (`../output.schema.json`) with three omissions that a runner must remove
 from the actual output before comparing: `trace.bundle`,
-`trace.indeterminate.message` and `trace.evaluated[].error`. Everything else
+`trace.indeterminate.message` and `trace.evaluated[].error` (also in the
+nodes below a reference to another policy). Everything else
 must be equal; numbers compare by value. `expect.error` is an error code of
 `../error-model.yaml` with scope `decision`. How a code is carried (an HTTP
 status and body, a gRPC status) is the transport's mapping in that file.
@@ -87,7 +92,13 @@ tag has no case: every row of the ADR-011 tables
 for `onChildIndeterminate: skip`), the default
 postures (`default/allow`, `default/deny`, `default/none`) and the boundary
 cases (`boundary/missing-field`, `boundary/wrong-type`,
-`boundary/expression-error`).
+`boundary/expression-error`); `escalate` (`fr-4.8/...`), references
+between policies (`fr-1.10/...`) and a named shared outcome type
+(`fr-1.9/named`).
+
+**References.** A policy of a suite may refer to another policy of the same
+suite. The other policy gets the same input, so the names of its conditions
+are preset by the same case; suites use different names in each policy.
 
 ## Language vectors
 

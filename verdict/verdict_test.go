@@ -50,7 +50,7 @@ func start(t *testing.T, env ...string) (*Runtime, *MemorySource, *MemorySink) {
 		t.Fatal(err)
 	}
 	src, sink := &MemorySource{}, &MemorySink{}
-	rt, err := New(cfg, Options{Source: src, Decisions: sink, Log: io.Discard})
+	rt, err := New(cfg, Options{Source: src, Decisions: sink, Log: io.Discard, Evaluators: conformance.Evaluators()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,8 @@ func TestStartupRules(t *testing.T) {
 	base := "PM_VERDICT_SYNC_URL=http://s/v1/bundles/latest"
 	for want, env := range map[string][]string{
 		"unknown environment variable PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED": {base, "PM_VERDICT_INTERFACES_WEBSOCKET_ENABLED=true"},
-		"not available in this build":                                          {base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_AUTHZEN=true"},
+		"adapters.guardrail needs a policy":                                    {base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_GUARDRAIL=true"},
+		"adapters.authzen needs a policy":                                      {base, "PM_VERDICT_INTERFACES_HTTP_ADAPTERS_AUTHZEN=true"},
 		"no decision interface is enabled":                                     {base, "PM_VERDICT_INTERFACES_HTTP_ENABLED=false"},
 	} {
 		if _, err := config.Load(config.Verdict, config.Source{Env: env}); err == nil || !strings.Contains(err.Error(), want) {
@@ -618,6 +619,10 @@ func TestDecisionLog(t *testing.T) {
 		seen[r.Interface] = true
 		if r.Policy != "agent-tool-guardrail" || r.Version != 3 || !strings.HasPrefix(r.Bundle, "sha256:") || r.Output.Outcome != "DENY" || r.Input["tool"] != "send_email" || r.Time == "" || r.Caller == "" {
 			t.Errorf("incomplete record: %+v", r)
+		}
+		// FR-5.6: the record names the rule the answer came from.
+		if strings.Join(r.DecidedBy, " ") != "block-external-email" {
+			t.Errorf("%s: decided by %v", r.Interface, r.DecidedBy)
 		}
 	}
 	if !seen["http"] || !seen["grpc"] {

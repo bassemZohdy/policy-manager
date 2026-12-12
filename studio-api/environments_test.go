@@ -210,7 +210,7 @@ func TestEnvironmentsAndPromotion(t *testing.T) {
 		}
 		conforms(t, "environments", "studio-api.openapi.yaml#/paths/~1v1~1environments/get/responses/200/content/application~1json/schema", raw)
 		_, m, _, raw = c.do("GET", "/v1/policies/"+id, nil)
-		if fmt.Sprint(m["deployed"]) != "[map[environment:dev version:1] map[environment:staging version:2] map[environment:prod version:1]]" {
+		if fmt.Sprint(m["deployed"]) != "[map[environment:dev mode:enforce version:1] map[environment:staging mode:enforce version:2] map[environment:prod mode:enforce version:1]]" {
 			t.Errorf("deployed: %v", m["deployed"])
 		}
 		conforms(t, "summary", api+"PolicySummary", raw)

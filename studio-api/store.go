@@ -9,7 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -50,6 +54,48 @@ type Deployment struct {
 	PolicyID    string
 	Version     int
 	At          time.Time
+	// Removed: the policy stopped being active in the environment, which
+	// only a rollback does (ADR-027). Version is the one that was active.
+	Removed bool
+}
+
+// Rollout is the gradual rollout in progress in an environment
+// (FR-3.6, ADR-027): the current bundle goes to a share of the runtimes,
+// and the others keep the stable bundle from before the rollout.
+type Rollout struct {
+	Environment string `json:"environment"`
+	Share       int    `json:"share"` // percent of the runtimes that get the current bundle, 1 to 99
+	// StableBundle is the hash of the bundle the other runtimes keep, and
+	// StableActive the versions that were active when it was built.
+	StableBundle string         `json:"stableBundle"`
+	StableActive map[string]int `json:"stableActive"`
+	StartedAt    time.Time      `json:"startedAt"`
+	StartedBy    string         `json:"startedBy"`
+}
+
+// Review is a request to publish a draft or to promote a version that
+// waits for, or got, the decision of a second person (FR-2.15, ADR-025).
+type Review struct {
+	ID          int64     `json:"id"` // assigned by the store, ascending
+	Kind        string    `json:"kind"`
+	PolicyID    string    `json:"policy"`
+	Namespace   string    `json:"namespace,omitempty"`
+	Revision    int       `json:"revision,omitempty"`    // publish: the draft revision asked to be published
+	Version     int       `json:"version,omitempty"`     // promote: the version; publish: the version it became, once approved
+	Environment string    `json:"environment,omitempty"` // promote: where to
+	Status      string    `json:"status"`
+	RequestedBy string    `json:"requestedBy"`
+	RequestedAt time.Time `json:"requestedAt"`
+	Comment     string    `json:"comment,omitempty"` // what the requester wrote
+	// Authors are the people who wrote what is to be published; none of
+	// them may approve it.
+	Authors []string `json:"authors,omitempty"`
+	// AgentEnforcement: approving this publish lets an agent leaf enforce
+	// (FR-6.4). The reviewer is told, and the version records who approved.
+	AgentEnforcement bool       `json:"agentEnforcement,omitempty"`
+	DecidedBy        string     `json:"decidedBy,omitempty"`
+	DecidedAt        *time.Time `json:"decidedAt,omitempty"`
+	Reason           string     `json:"reason,omitempty"` // what the decider wrote, or why the request lapsed
 }
 
 // AuditEntry records one change made through Studio: who, what and when
@@ -84,8 +130,34 @@ type Store interface {
 	ReportRuntime(ctx context.Context, r RuntimeStatus) error
 	Runtimes(ctx context.Context) ([]RuntimeStatus, error) // sorted by id
 	ForgetRuntimes(ctx context.Context, before time.Time) error
+	// The decision store (ADR-026). Like the fleet, it is not Registry
+	// content and is written outside Update, so that runtimes sending
+	// records never wait for, or delay, a publish.
+	// AddDecisions stores the records whose id is new and returns how many
+	// those were.
+	AddDecisions(ctx context.Context, records []StoredDecision) (int, error)
+	// Decisions returns matching records newest first, at most f.Limit.
+	Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error)
+	// DecisionRecords is Decisions with the record of each.
+	DecisionRecords(ctx context.Context, f DecisionFilter) ([]StoredDecision, error)
+	Decision(ctx context.Context, id string) (*StoredDecision, error) // nil when there is none
+	// PurgeDecisions removes the records of decisions made before the
+	// given time and returns how many.
+	PurgeDecisions(ctx context.Context, before time.Time) (int, error)
+	// Overrides (FR-5.6): the record that a person decided otherwise than
+	// a stored decision says. One per decision; PutOverride replaces.
+	// PurgeDecisions removes the overrides of the decisions it removes.
+	PutOverride(ctx context.Context, o Override) error
+	DeleteOverride(ctx context.Context, decision string) (bool, error)
+	Override(ctx context.Context, decision string) (*Override, error) // nil when there is none
+	// Overrides returns matching overrides, of the newest decisions first.
+	Overrides(ctx context.Context, f OverrideFilter) ([]Override, error)
 	Close() error
 }
+
+// MaxMemoryDecisions bounds the decision records the in-memory store
+// keeps; the oldest go first.
+const MaxMemoryDecisions = 100000
 
 // RuntimeStatus is what one runtime instance last reported with a bundle
 // request, and when.
@@ -132,17 +204,44 @@ type Tx interface {
 	BundleHash(environment string) (string, error)
 	AddDeployment(d Deployment) error
 	// Active returns the active version of every policy deployed in an
-	// environment.
+	// environment. A policy whose newest deployment removed it is left out.
 	Active(environment string) (map[string]int, error)
 	// Deployed reports whether this version was ever active in the
 	// environment.
 	Deployed(environment, id string, version int) (bool, error)
+	// History returns the versions of a policy that were made active in
+	// the environment since it was last removed from it, newest first; the
+	// first one is the active version.
+	History(environment, id string) ([]int, error)
+	// LastDeployment is the newest deployment of an environment, nil when
+	// there is none.
+	LastDeployment(environment string) (*Deployment, error)
+	// Bundle is a bundle that was built for the environment, by its hash;
+	// nil when there is none.
+	Bundle(environment, hash string) (*Bundle, error)
+	// The rollout in progress in an environment (ADR-027); nil when there
+	// is none.
+	Rollout(environment string) (*Rollout, error)
+	PutRollout(r Rollout) error
+	DeleteRollout(environment string) error
 	// AnyDeployment reports whether the Registry holds any deployment.
 	AnyDeployment() (bool, error)
+	// Reviews (ADR-025). AddReview assigns and returns the id.
+	AddReview(r Review) (int64, error)
+	Review(id int64) (*Review, error) // nil when there is none
+	UpdateReview(r Review) error
+	// Reviews returns reviews newest first: of one policy, or of all when
+	// policyID is empty; with one status, or any when status is empty; at
+	// most limit.
+	Reviews(policyID, status string, limit int) ([]Review, error)
 	// Custom profiles (FR-7.7), by id.
 	Profiles() (map[string]json.RawMessage, error)
 	PutProfile(id string, doc json.RawMessage) error
 	DeleteProfile(id string) error
+	// Shared outcome types (FR-1.9), by name.
+	OutcomeTypes() (map[string]json.RawMessage, error)
+	PutOutcomeType(name string, doc json.RawMessage) error
+	DeleteOutcomeType(name string) error
 }
 
 // ErrImmutable is returned when a version would be overwritten.
@@ -156,6 +255,154 @@ type MemoryStore struct {
 
 	fleetMu sync.Mutex
 	fleet   map[string]RuntimeStatus
+
+	decisionMu sync.RWMutex
+	decisions  []StoredDecision // sorted oldest first
+	decisionID map[string]bool
+	overrides  map[string]Override // by decision id
+}
+
+// newer orders decisions for listing: by time, then by id.
+func newer(a, b *DecisionSummary) int {
+	if c := b.Time.Compare(a.Time); c != 0 {
+		return c
+	}
+	return strings.Compare(b.ID, a.ID)
+}
+
+func (m *MemoryStore) AddDecisions(_ context.Context, records []StoredDecision) (int, error) {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	if m.decisionID == nil {
+		m.decisionID = map[string]bool{}
+	}
+	added := 0
+	for _, r := range records {
+		if m.decisionID[r.ID] {
+			continue
+		}
+		m.decisionID[r.ID] = true
+		m.decisions = append(m.decisions, r)
+		added++
+	}
+	slices.SortStableFunc(m.decisions, func(a, b StoredDecision) int { return newer(&b.DecisionSummary, &a.DecisionSummary) })
+	if over := len(m.decisions) - MaxMemoryDecisions; over > 0 {
+		for _, r := range m.decisions[:over] {
+			delete(m.decisionID, r.ID)
+		}
+		m.decisions = slices.Clone(m.decisions[over:])
+	}
+	return added, nil
+}
+
+func (m *MemoryStore) Decisions(ctx context.Context, f DecisionFilter) ([]DecisionSummary, error) {
+	records, err := m.DecisionRecords(ctx, f)
+	out := make([]DecisionSummary, len(records))
+	for i := range records {
+		out[i] = records[i].DecisionSummary
+	}
+	return out, err
+}
+
+func (m *MemoryStore) DecisionRecords(_ context.Context, f DecisionFilter) ([]StoredDecision, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	var cursor *DecisionSummary
+	if f.Before != "" {
+		for i := range m.decisions {
+			if m.decisions[i].ID == f.Before {
+				cursor = &m.decisions[i].DecisionSummary
+			}
+		}
+		if cursor == nil {
+			return []StoredDecision{}, nil
+		}
+	}
+	out := []StoredDecision{}
+	for i := len(m.decisions) - 1; i >= 0 && len(out) < f.Limit; i-- {
+		d := &m.decisions[i].DecisionSummary
+		if f.matches(d) && (cursor == nil || newer(cursor, d) < 0) {
+			out = append(out, m.decisions[i])
+		}
+	}
+	return out, nil
+}
+
+func (m *MemoryStore) Decision(_ context.Context, id string) (*StoredDecision, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	for i := range m.decisions {
+		if m.decisions[i].ID == id {
+			d := m.decisions[i]
+			return &d, nil
+		}
+	}
+	return nil, nil
+}
+
+func (m *MemoryStore) PurgeDecisions(_ context.Context, before time.Time) (int, error) {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	n := 0
+	for n < len(m.decisions) && m.decisions[n].Time.Before(before) {
+		delete(m.decisionID, m.decisions[n].ID)
+		n++
+	}
+	m.decisions = slices.Clone(m.decisions[n:])
+	for id, o := range m.overrides {
+		if o.DecisionTime.Before(before) {
+			delete(m.overrides, id)
+		}
+	}
+	return n, nil
+}
+
+func (m *MemoryStore) PutOverride(_ context.Context, o Override) error {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	if m.overrides == nil {
+		m.overrides = map[string]Override{}
+	}
+	m.overrides[o.Decision] = o
+	return nil
+}
+
+func (m *MemoryStore) DeleteOverride(_ context.Context, decision string) (bool, error) {
+	m.decisionMu.Lock()
+	defer m.decisionMu.Unlock()
+	_, had := m.overrides[decision]
+	delete(m.overrides, decision)
+	return had, nil
+}
+
+func (m *MemoryStore) Override(_ context.Context, decision string) (*Override, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	if o, ok := m.overrides[decision]; ok {
+		return &o, nil
+	}
+	return nil, nil
+}
+
+func (m *MemoryStore) Overrides(_ context.Context, f OverrideFilter) ([]Override, error) {
+	m.decisionMu.RLock()
+	defer m.decisionMu.RUnlock()
+	out := []Override{}
+	for _, o := range m.overrides {
+		if f.matches(&o) {
+			out = append(out, o)
+		}
+	}
+	slices.SortFunc(out, func(a, b Override) int {
+		if c := b.DecisionTime.Compare(a.DecisionTime); c != 0 {
+			return c
+		}
+		return strings.Compare(b.Decision, a.Decision)
+	})
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, nil
 }
 
 func (m *MemoryStore) ReportRuntime(_ context.Context, r RuntimeStatus) error {
@@ -203,15 +450,19 @@ type memData struct {
 	drafts   map[string]Draft
 	versions map[string][]Version // ascending
 	bundles  map[string]*Bundle   // by environment
+	built    map[string]*Bundle   // every bundle, by environment and hash
+	rollouts map[string]Rollout   // by environment
 	deployed []Deployment         // ascending
 	profiles map[string]json.RawMessage
+	types    map[string]json.RawMessage // shared outcome types
 	tests    map[string]json.RawMessage
 	audit    []AuditEntry // ascending
+	reviews  []Review     // ascending; the id is the position plus one
 }
 
 // NewMemoryStore returns an empty in-memory Registry.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, profiles: map[string]json.RawMessage{}}}
+	return &MemoryStore{data: memData{drafts: map[string]Draft{}, versions: map[string][]Version{}, tests: map[string]json.RawMessage{}, bundles: map[string]*Bundle{}, built: map[string]*Bundle{}, rollouts: map[string]Rollout{}, profiles: map[string]json.RawMessage{}, types: map[string]json.RawMessage{}}}
 }
 
 func (d memData) clone() memData {
@@ -220,10 +471,19 @@ func (d memData) clone() memData {
 	for k, v := range d.bundles {
 		c.bundles[k] = v
 	}
+	c.built, c.rollouts = make(map[string]*Bundle, len(d.built)), make(map[string]Rollout, len(d.rollouts))
+	for k, v := range d.built {
+		c.built[k] = v
+	}
+	for k, v := range d.rollouts {
+		c.rollouts[k] = v
+	}
 	for k, v := range d.profiles {
 		c.profiles[k] = v
 	}
+	c.types = maps.Clone(d.types)
 	c.deployed = append([]Deployment(nil), d.deployed...)
+	c.reviews = append([]Review(nil), d.reviews...)
 	for k, v := range d.tests {
 		c.tests[k] = v
 	}
@@ -351,7 +611,44 @@ func (t *memTx) PutBundle(b Bundle) error {
 		return errReadOnly
 	}
 	t.d.bundles[b.Environment] = &b
+	t.d.built[b.Environment+"\x00"+b.Hash] = &b
 	return nil
+}
+
+func (t *memTx) Bundle(environment, hash string) (*Bundle, error) {
+	return t.d.built[environment+"\x00"+hash], nil
+}
+
+func (t *memTx) Rollout(environment string) (*Rollout, error) {
+	if r, ok := t.d.rollouts[environment]; ok {
+		return &r, nil
+	}
+	return nil, nil
+}
+
+func (t *memTx) PutRollout(r Rollout) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.rollouts[r.Environment] = r
+	return nil
+}
+
+func (t *memTx) DeleteRollout(environment string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.rollouts, environment)
+	return nil
+}
+
+func (t *memTx) LastDeployment(environment string) (*Deployment, error) {
+	for i := len(t.d.deployed) - 1; i >= 0; i-- {
+		if d := t.d.deployed[i]; d.Environment == environment {
+			return &d, nil
+		}
+	}
+	return nil, nil
 }
 
 func (t *memTx) Tests(id string) (json.RawMessage, error) { return t.d.tests[id], nil }
@@ -406,7 +703,12 @@ func (t *memTx) AddDeployment(d Deployment) error {
 func (t *memTx) Active(environment string) (map[string]int, error) {
 	out := map[string]int{}
 	for _, d := range t.d.deployed {
-		if d.Environment == environment {
+		if d.Environment != environment {
+			continue
+		}
+		if d.Removed {
+			delete(out, d.PolicyID)
+		} else {
 			out[d.PolicyID] = d.Version
 		}
 	}
@@ -415,11 +717,62 @@ func (t *memTx) Active(environment string) (map[string]int, error) {
 
 func (t *memTx) Deployed(environment, id string, version int) (bool, error) {
 	for _, d := range t.d.deployed {
-		if d.Environment == environment && d.PolicyID == id && d.Version == version {
+		if d.Environment == environment && d.PolicyID == id && d.Version == version && !d.Removed {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+func (t *memTx) History(environment, id string) ([]int, error) {
+	var out []int
+	for i := len(t.d.deployed) - 1; i >= 0; i-- {
+		if d := t.d.deployed[i]; d.Environment == environment && d.PolicyID == id {
+			if d.Removed {
+				break
+			}
+			out = append(out, d.Version)
+		}
+	}
+	return out, nil
+}
+
+func (t *memTx) AddReview(r Review) (int64, error) {
+	if t.readOnly {
+		return 0, errReadOnly
+	}
+	r.ID = int64(len(t.d.reviews)) + 1
+	t.d.reviews = append(t.d.reviews, r)
+	return r.ID, nil
+}
+
+func (t *memTx) Review(id int64) (*Review, error) {
+	if id < 1 || id > int64(len(t.d.reviews)) {
+		return nil, nil
+	}
+	r := t.d.reviews[id-1]
+	return &r, nil
+}
+
+func (t *memTx) UpdateReview(r Review) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	if r.ID < 1 || r.ID > int64(len(t.d.reviews)) {
+		return fmt.Errorf("review %d does not exist", r.ID)
+	}
+	t.d.reviews[r.ID-1] = r
+	return nil
+}
+
+func (t *memTx) Reviews(policyID, status string, limit int) ([]Review, error) {
+	out := []Review{}
+	for i := len(t.d.reviews) - 1; i >= 0 && len(out) < limit; i-- {
+		if r := t.d.reviews[i]; (policyID == "" || r.PolicyID == policyID) && (status == "" || r.Status == status) {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 func (t *memTx) AnyDeployment() (bool, error) { return len(t.d.deployed) > 0, nil }
@@ -445,5 +798,23 @@ func (t *memTx) DeleteProfile(id string) error {
 		return errReadOnly
 	}
 	delete(t.d.profiles, id)
+	return nil
+}
+
+func (t *memTx) OutcomeTypes() (map[string]json.RawMessage, error) { return maps.Clone(t.d.types), nil }
+
+func (t *memTx) PutOutcomeType(name string, doc json.RawMessage) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	t.d.types[name] = doc
+	return nil
+}
+
+func (t *memTx) DeleteOutcomeType(name string) error {
+	if t.readOnly {
+		return errReadOnly
+	}
+	delete(t.d.types, name)
 	return nil
 }

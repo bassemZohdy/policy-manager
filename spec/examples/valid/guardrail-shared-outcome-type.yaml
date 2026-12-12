@@ -1,0 +1,31 @@
+# A published version that names a shared outcome type (FR-1.9). Studio wrote the definition
+# next to the name when it published the version, so the version says what it returns
+# wherever it is read.
+id: tool-guardrail
+version: 3
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    tool:
+      type: string
+language: cel@1
+outcomeType:
+  ref: decision
+  kind: enum
+  values:
+  - ALLOW
+  - DENY
+  closed: DENY
+  open: ALLOW
+body:
+  id: block-shell
+  when: input.tool == "shell"
+  then:
+    outcome: DENY
+    reason: Shell access is not allowed
+default:
+  outcome: ALLOW
+onIndeterminate: escalate
+mode: enforce

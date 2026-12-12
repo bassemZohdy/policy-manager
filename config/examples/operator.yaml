@@ -1,0 +1,19 @@
+# The Kubernetes operator (FR-6.8, ADR-039). It watches Policy objects in
+# one namespace and brings them into Studio. In a cluster these settings
+# usually come from the environment of the Deployment
+# (deploy/kubernetes/operator.yaml); this file shows them together.
+#
+# The token comes from the environment or from a file:
+#   PM_OPERATOR_STUDIO_TOKEN_FILE
+operator:
+  studio:
+    url: https://studio.example.com:8080
+    timeout: 10s
+  kubernetes:
+    # Only this namespace. Empty watches every namespace.
+    namespace: policies
+  resync: 5m
+  interfaces:
+    listen: 0.0.0.0:8084
+  log:
+    level: info

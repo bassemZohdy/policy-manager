@@ -1,0 +1,326 @@
+# Policy-layer conformance vectors. Format: spec/conformance/README.md
+suite: modes
+description: 'Shadow and advisory modes (FR-4.9, ADR-023). A version in shadow mode never gives a verdict: the version it is tried against answers, and a policy that
+  has only shadow versions answers that it gives none. An advisory policy answers in full and says in the trace that its answer is not binding.'
+serviceOnly: true
+policies:
+- id: trial
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: enforce
+- id: trial
+  version: 2
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: shadow
+- id: older-trial
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: DENY
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: shadow
+- id: older-trial
+  version: 2
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: enforce
+- id: candidate
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: shadow
+- id: hint
+  version: 1
+  scope:
+    kind: conformance
+  inputSchema:
+    type: object
+  language: neutral@1
+  outcomeType:
+    kind: enum
+    values:
+    - ALLOW
+    - DENY
+    closed: DENY
+    open: ALLOW
+  body:
+    kind: ruleSet
+    combinator: first-match
+    rules:
+    - id: r1
+      when: r1
+      then:
+        outcome: ALLOW
+  default:
+    outcome: DENY
+  onIndeterminate: error
+  mode: advisory
+cases:
+- name: the enforcing version answers although a newer version is in shadow mode
+  policy: trial
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: trial
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: the shadow version does not change the answer when it would decide differently
+  policy: trial
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: trial
+        version: 1
+        mode: enforce
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE
+- name: a shadow version that is named gives no verdict
+  policy: trial
+  version: 2
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      reason: 'the policy is in shadow mode: it is evaluated and logged, and gives no verdict'
+      obligations: []
+      trace:
+        policy: trial
+        version: 2
+        mode: shadow
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated: []
+- name: the enforcing version can be named
+  policy: trial
+  version: 1
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: trial
+        version: 1
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: a shadow version with a lower number does not answer either
+  policy: older-trial
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: older-trial
+        version: 2
+        mode: enforce
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: a policy with only a shadow version gives no verdict
+  policy: candidate
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      reason: 'the policy is in shadow mode: it is evaluated and logged, and gives no verdict'
+      obligations: []
+      trace:
+        policy: candidate
+        version: 1
+        mode: shadow
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated: []
+- name: a shadow policy gives no verdict when its rules could not be evaluated either
+  policy: candidate
+  conditions:
+    r1: error
+  expect:
+    output:
+      status: NOT_APPLICABLE
+      reason: 'the policy is in shadow mode: it is evaluated and logged, and gives no verdict'
+      obligations: []
+      trace:
+        policy: candidate
+        version: 1
+        mode: shadow
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated: []
+- name: a shadow policy still refuses a malformed request
+  request:
+    policy: candidate
+  expect:
+    error: MALFORMED_REQUEST
+- name: an advisory policy answers in full and is marked advisory
+  policy: hint
+  conditions:
+    r1: true
+  expect:
+    output:
+      status: FIRED
+      outcome: ALLOW
+      obligations: []
+      trace:
+        policy: hint
+        version: 1
+        mode: advisory
+        defaultApplied: false
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: FIRED
+- name: an advisory policy applies its default
+  policy: hint
+  conditions:
+    r1: false
+  expect:
+    output:
+      status: FIRED
+      outcome: DENY
+      obligations: []
+      trace:
+        policy: hint
+        version: 1
+        mode: advisory
+        defaultApplied: true
+        onIndeterminateApplied: false
+        evaluated:
+        - rule: r1
+          status: NOT_APPLICABLE

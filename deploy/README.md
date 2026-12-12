@@ -48,7 +48,15 @@ Open `records-access`, add or change a rule, try it in the **Test** tab, then
 choose **Save and publish**. Verdict picks up the new version within two
 seconds; repeat step 3 to see the new answer and the new version in the trace.
 
-**5. Stop**
+**5. Look at the decisions**
+
+In Studio choose **Decisions**. Every request of steps 2 and 3 is there a few
+seconds after it was answered. Filter by policy, outcome or time, and choose
+**Trace** on a row to see the input, the answer and the rules that were
+evaluated. The demo keeps decisions for seven days
+(`PM_DEMO_DECISION_RETENTION`).
+
+**6. Stop**
 
 ```bash
 docker compose down
@@ -128,6 +136,23 @@ change `PM_DEV_BIND_ADDRESS` or run this anywhere other people can reach, set
 your own password, token and keys, and note that this file serves plain HTTP
 and that Verdict's health and metrics port has no authentication.
 
+## Changing the log level without a restart
+
+Verdict and Studio read their configuration again when they get `SIGHUP`,
+and when their config file changes (they look every five seconds). The log
+level is then the one the configuration gives, and the change is logged:
+
+```bash
+kill -HUP "$(pidof verdict)"                          # a process on this machine
+docker compose -f deploy/compose.yaml kill -s HUP verdict   # the Compose demo
+```
+
+A level given in an environment variable is fixed for the life of the
+process, because the environment of a running process does not change; put
+`log.level` in a config file to change it later. Every other setting keeps
+the value the process started with. A reload logs a warning for each one
+that differs, and a configuration that is not valid changes nothing.
+
 ## Signed bundles
 
 The quickstart serves unsigned bundles. To have Verdict accept only bundles
@@ -155,6 +180,50 @@ To rotate, list the old and the new public key in
 `PM_VERDICT_SYNC_TRUSTED_KEYS`, switch Studio to the new private key, then
 remove the old public key.
 
+A Verdict that verifies signatures also refuses a bundle that is older than
+the one it has ([ADR-022](../docs/adr/022-bundle-sequence-and-rollback-protection.md)),
+so a copy of an old bundle cannot bring back rules that were withdrawn. To
+keep that across restarts, let Verdict save its bundle
+(`PM_VERDICT_SYNC_BUNDLE_FILE` with `PM_VERDICT_SYNC_SAVE_BUNDLE=true`).
+After restoring the Registry from a backup, set
+`PM_VERDICT_SYNC_ACCEPT_OLDER_BUNDLES=true` until every Verdict has the
+restored bundle, then remove it. When upgrading from a build without bundle
+sequences, upgrade the Verdicts before Studio: an older Verdict does not
+read the bundles the new Studio builds.
+
+## Rolling a change out in steps
+
+By default a publish or a promotion reaches every runtime of the
+environment. To let a change reach a share first, list the environment
+with its first share:
+
+```bash
+PM_STUDIO_DISTRIBUTION_ROLLOUT_INITIAL_SHARE=prod=10
+```
+
+A change to `prod` then goes to 10 percent of its runtimes, chosen by
+their instance id (`PM_VERDICT_SYNC_REPORT_INSTANCE_ID`, by default the
+host name); the others keep the bundle they have. The Runtimes page of
+Studio shows the rollout, with one button to raise the share, one to give
+the bundle to all, and one to roll back. The same steps over the API:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"share": 50}' "$STUDIO/v1/environments/prod/rollout"
+```
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" "$STUDIO/v1/environments/prod/rollback"
+```
+
+A rollback makes the versions from before active again and gives them to
+every runtime in a new bundle, within the poll interval or about a second
+with notification. Without a rollout in progress it undoes the newest
+change to the environment. Both steps need the permission `publish`
+without a namespace limit and are in the audit log
+([ADR-027](../docs/adr/027-gradual-rollout-and-environment-rollback.md)).
+Keep instance ids stable across restarts, and note that a runtime with
+reporting switched off waits for the end of a rollout.
+
 ## Environments
 
 The quickstart has one environment. To keep, say, dev and prod apart
@@ -174,6 +243,14 @@ go run ./cli/cmd/pm promote --policy maintenance-window --version 3 --to prod
 Studio refuses a version that was never active in the environment before, and
 a Verdict refuses a bundle built for another environment. To put prod back to
 an earlier version, promote that version again.
+
+One bundle key opens the bundle of every environment. To give an environment
+a key that is good for nothing else, list it in
+`PM_STUDIO_INTERFACES_BUNDLES_ENVIRONMENT_KEYS` (or the `_FILE` form), for
+example `dev=<key of dev>,prod=<key of prod>`, and give each Verdict the key
+of its environment in `PM_VERDICT_SYNC_API_KEY`. An environment listed there
+no longer takes the general key. To rotate, list the environment twice, with
+the old and the new key, move the Verdicts, then remove the old entry.
 
 ## Faster updates, the fleet view and Unix sockets
 

@@ -136,9 +136,35 @@ func (s *Service) Decide(req Request) (core.Output, *Error) {
 // DecideWith is Decide that also returns the policy that answered, for
 // callers that need its settings, such as what it keeps out of the log.
 func (s *Service) DecideWith(req Request) (core.Output, *core.Policy, *Error) {
+	d, err := s.DecideAll(req)
+	return d.Output, d.Policy, err
+}
+
+// Evaluation is the result of evaluating one policy version.
+type Evaluation struct {
+	Output core.Output
+	Policy *core.Policy
+}
+
+// Decision is everything one request produced (ADR-023): the answer for
+// the caller, and the evaluations of shadow versions, which the caller
+// never sees and which exist to be logged and compared.
+type Decision struct {
+	Output core.Output  // the answer
+	Policy *core.Policy // the policy version that answered
+	// NoVerdict: the answering version is itself in shadow mode. Output is
+	// then a placeholder that says so, and the real result is the first of
+	// Shadows.
+	NoVerdict bool
+	Shadows   []Evaluation
+}
+
+// DecideAll answers one request and also returns what its shadow versions
+// said.
+func (s *Service) DecideAll(req Request) (Decision, *Error) {
 	b := s.current.Load()
 	if b == nil {
-		return core.Output{}, nil, &Error{Code: NoBundle, Message: "no bundle is loaded"}
+		return Decision{}, &Error{Code: NoBundle, Message: "no bundle is loaded"}
 	}
 	return decideIn(b, req)
 }
@@ -150,6 +176,9 @@ type BatchResult struct {
 	Output  core.Output
 	Policy  *core.Policy // the policy that answered; nil with Err
 	Err     *Error
+	// As in Decision.
+	NoVerdict bool
+	Shadows   []Evaluation
 }
 
 // BatchFromValue checks the batch envelope (spec/decide-batch-request.schema.json)
@@ -195,23 +224,48 @@ func (s *Service) DecideBatch(items []any) []BatchResult {
 			results[i].Err = &Error{Code: NoBundle, Message: "no bundle is loaded"}
 		default:
 			results[i].Request = req
-			results[i].Output, results[i].Policy, results[i].Err = decideIn(b, req)
+			d, err := decideIn(b, req)
+			results[i].Output, results[i].Policy, results[i].NoVerdict, results[i].Shadows, results[i].Err = d.Output, d.Policy, d.NoVerdict, d.Shadows, err
 		}
 	}
 	return results
 }
 
-func decideIn(b *bundle.Loaded, req Request) (core.Output, *core.Policy, *Error) {
+func decideIn(b *bundle.Loaded, req Request) (Decision, *Error) {
 	p, found := b.Policy(req.Policy, req.Version)
 	if !found {
-		return core.Output{}, nil, &Error{Code: PolicyNotFound, Message: fmt.Sprintf("policy %q is not in the loaded bundle", req.Policy)}
+		return Decision{}, &Error{Code: PolicyNotFound, Message: fmt.Sprintf("policy %q is not in the loaded bundle", req.Policy)}
 	}
 	if p == nil {
-		return core.Output{}, nil, &Error{Code: VersionNotFound, Message: fmt.Sprintf("policy %q has no version %d in the loaded bundle", req.Policy, req.Version)}
+		return Decision{}, &Error{Code: VersionNotFound, Message: fmt.Sprintf("policy %q has no version %d in the loaded bundle", req.Policy, req.Version)}
 	}
 	out := p.Evaluate(req.Input)
 	out.Trace.Bundle = b.Hash
-	return out, p, nil
+	if p.Mode == core.ModeShadow {
+		// Evaluated for the log only. The caller learns that the policy
+		// is in shadow mode and nothing of what it would have said.
+		return Decision{Output: noVerdict(p, b.Hash), Policy: p, NoVerdict: true, Shadows: []Evaluation{{out, p}}}, nil
+	}
+	d := Decision{Output: out, Policy: p}
+	if req.Version == 0 {
+		for _, sp := range b.Shadows(req.Policy) {
+			so := sp.Evaluate(req.Input)
+			so.Trace.Bundle = b.Hash
+			d.Shadows = append(d.Shadows, Evaluation{so, sp})
+		}
+	}
+	return d, nil
+}
+
+// noVerdict is what a caller gets from a policy in shadow mode: no
+// outcome, and the reason.
+func noVerdict(p *core.Policy, bundleHash string) core.Output {
+	return core.Output{
+		Status:      core.NotApplicable,
+		Reason:      "the policy is in shadow mode: it is evaluated and logged, and gives no verdict",
+		Obligations: []map[string]any{},
+		Trace:       core.Trace{Policy: p.ID, Version: p.Version, Bundle: bundleHash, Mode: core.ModeShadow, Evaluated: []core.TraceNode{}},
+	}
 }
 
 // DecideValue validates a decoded request and answers it. It is the entry
@@ -222,4 +276,36 @@ func (s *Service) DecideValue(v any) (core.Output, *Error) {
 		return core.Output{}, perr
 	}
 	return s.Decide(req)
+}
+
+// Permits says whether an output is a yes for a caller that can only act
+// on yes or no (ADR-029): FIRED with the open decision of the policy's
+// outcome type, or with the value true. Everything else is a no, also a
+// decision enum without an open value.
+func Permits(p *core.Policy, out core.Output) bool {
+	if out.Status != core.Fired {
+		return false
+	}
+	if b, ok := out.Outcome.(bool); ok {
+		return b
+	}
+	s, ok := out.Outcome.(string)
+	if !ok || p == nil {
+		return false
+	}
+	ot, _ := p.Doc["outcomeType"].(map[string]any)
+	open, _ := ot["open"].(string)
+	return open != "" && s == open
+}
+
+// Verdict reads a decision as yes or no (ADR-034). binding is what the
+// caller acts on. An advisory answer does not bind, so it never blocks:
+// binding is yes, and advice is what the policy said. A policy that only
+// has a shadow version, a failure and an escalation are never a yes.
+func Verdict(d Decision) (binding, advice, advisory bool) {
+	said := !d.NoVerdict && Permits(d.Policy, d.Output)
+	if !d.NoVerdict && d.Output.Trace.Mode == core.ModeAdvisory {
+		return true, said, true
+	}
+	return said, said, false
 }

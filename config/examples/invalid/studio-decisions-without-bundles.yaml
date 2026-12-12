@@ -1,0 +1,11 @@
+# Invalid: decision records arrive on the bundle endpoint's key (ADR-026).
+studio:
+  registry:
+    store: memory
+  auth:
+    token: "0123456789abcdef0123"
+  interfaces:
+    bundles:
+      enabled: false
+  decisions:
+    enabled: true

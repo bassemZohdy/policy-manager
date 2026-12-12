@@ -1,5 +1,5 @@
 # The one error model, mapped per transport (ADR-016 decision 2, FR-8.2).
-# A returned decision of any status (FIRED, NOT_APPLICABLE, INDETERMINATE) is a
+# A returned decision of any status (FIRED, NOT_APPLICABLE, INDETERMINATE, ESCALATE) is a
 # success: HTTP 200, gRPC OK. The codes below are only for requests that cannot
 # be answered. An error never reads as an allow (NFR-12).
 #

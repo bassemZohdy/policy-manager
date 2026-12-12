@@ -5,7 +5,6 @@
 package cli
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,6 +21,7 @@ import (
 	"github.com/bassemZohdy/policy-manager/core/engine"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/sign"
+	"github.com/bassemZohdy/policy-manager/studioclient"
 )
 
 // Exit codes. They are part of the interface: CI scripts branch on them.
@@ -44,7 +44,8 @@ Usage:
   pm validate [--json] FILE...
   pm test     [--json] [--tests FILE] POLICY
   pm diff     [--json] OLD NEW
-  pm publish  [--tests FILE] [--studio URL] POLICY
+  pm publish  [--tests FILE] [--note TEXT] [--studio URL] POLICY
+  pm sync     [--dry-run] [--note TEXT] [--json] [--studio URL] DIRECTORY
   pm promote  --policy ID --version N --to ENVIRONMENT [--studio URL]
   pm keygen   --out FILE
   pm version
@@ -55,7 +56,12 @@ policy.tests.yaml beside it unless --tests names another file.
 In diff, OLD and NEW are files, or studio:ID@VERSION and studio:ID@draft to
 read a published version or the draft from Studio.
 
-publish makes the new version active in Studio's first environment. promote
+sync brings every policy file under DIRECTORY into Studio: it validates and
+tests them all, shows what differs from Studio, and publishes what differs.
+Run again, it changes nothing. In a Git checkout the commit is the note.
+
+publish makes the new version active in Studio's first environment, or asks
+for a review where Studio requires one. promote
 makes a published version active in another one; Studio refuses a version
 that was never active in the environment before it.
 
@@ -74,6 +80,9 @@ type app struct {
 	env      func(string) string
 	engines  engine.Resolver
 	http     *http.Client
+	// lookup finds the policy a reference in file stands for. nil: among
+	// the policy files next to file.
+	lookup func(file, id string) map[string]any
 }
 
 type usageError struct{ msg string }
@@ -95,7 +104,7 @@ func Run(args []string, stdout, stderr io.Writer, env func(string) string) int {
 	}
 	a := &app{out: stdout, err: stderr, env: env, http: &http.Client{Timeout: 30 * time.Second}}
 	commands := map[string]func([]string) error{
-		"validate": a.validate, "test": a.test, "diff": a.diff, "publish": a.publish, "promote": a.promote, "keygen": a.keygen,
+		"validate": a.validate, "test": a.test, "diff": a.diff, "publish": a.publish, "sync": a.sync, "promote": a.promote, "keygen": a.keygen,
 		"version": func([]string) error { fmt.Fprintln(stdout, "pm", Version); return nil },
 	}
 	cmd, ok := commands[args[0]]
@@ -160,11 +169,52 @@ func (a *app) load(file string) (*compiled, error) {
 	if err != nil {
 		return nil, err
 	}
-	p, issues := core.Compile(doc, a.engines, core.Options{})
+	// A reference to another policy (FR-1.10) is looked up among the policy
+	// files next to this one. Studio checks it again, against what is
+	// active in the environment.
+	lookup := a.lookup
+	if lookup == nil {
+		lookup = siblingPolicy
+	}
+	linker := &core.Linker{Engines: a.engines, Lookup: func(id string) (map[string]any, error) { return lookup(file, id), nil }}
+	p, issues := linker.Compile(doc)
 	if issues == nil {
 		issues = core.Issues{}
 	}
 	return &compiled{file: file, doc: doc, policy: p, issues: issues}, nil
+}
+
+// siblingPolicy returns the policy document with the given id from the
+// directory of file, or nil. Files that are not policy documents are
+// passed over.
+func siblingPolicy(file, id string) map[string]any {
+	dir := filepath.Dir(file)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".yaml", ".yml", ".json":
+		default:
+			continue
+		}
+		if e.IsDir() {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		doc, err := core.ParseDocument(e.Name(), raw)
+		if err != nil {
+			continue
+		}
+		if got, _ := doc["id"].(string); got == id {
+			return doc
+		}
+	}
+	return nil
 }
 
 func (a *app) printIssues(c *compiled) {
@@ -320,7 +370,7 @@ func (a *app) test(args []string) error {
 }
 
 // document reads one side of a diff: a file, or studio:ID@REF.
-func (a *app) document(ref string, studio *studioClient) (map[string]any, error) {
+func (a *app) document(ref string, studio *studioclient.Client) (map[string]any, error) {
 	rest, ok := strings.CutPrefix(ref, "studio:")
 	if !ok {
 		raw, err := os.ReadFile(ref)
@@ -333,7 +383,7 @@ func (a *app) document(ref string, studio *studioClient) (map[string]any, error)
 	if !ok || id == "" || version == "" {
 		return nil, usageError{fmt.Sprintf("%q: write studio:ID@VERSION or studio:ID@draft", ref)}
 	}
-	if err := studio.ready(); err != nil {
+	if err := ready(studio); err != nil {
 		return nil, err
 	}
 	path := "/v1/policies/" + url.PathEscape(id) + "/versions/" + url.PathEscape(version)
@@ -343,7 +393,7 @@ func (a *app) document(ref string, studio *studioClient) (map[string]any, error)
 	var view struct {
 		Document json.RawMessage `json:"document"`
 	}
-	if _, err := studio.call(http.MethodGet, path, nil, &view); err != nil {
+	if _, err := studio.Call(http.MethodGet, path, nil, &view); err != nil {
 		return nil, err
 	}
 	return core.ParseDocument("document.json", view.Document)
@@ -387,6 +437,7 @@ func (a *app) publish(args []string) error {
 	fs := a.flags("publish")
 	tests := fs.String("tests", "", "the test cases `file` (default: POLICY.tests.yaml beside the policy)")
 	studioURL := fs.String("studio", "", "the Studio `URL` (default: "+EnvStudioURL+")")
+	note := fs.String("note", "", "a `comment` for the audit log and for the reviewer")
 	if err := fs.Parse(args); err != nil {
 		return usageError{err.Error()}
 	}
@@ -394,7 +445,7 @@ func (a *app) publish(args []string) error {
 		return usageError{"name one policy file"}
 	}
 	studio := a.studio(*studioURL)
-	if err := studio.ready(); err != nil {
+	if err := ready(studio); err != nil {
 		return err
 	}
 	// Fail here, before anything is sent: the same checks Studio will run.
@@ -403,63 +454,24 @@ func (a *app) publish(args []string) error {
 		return err
 	}
 	id, _ := c.doc["id"].(string)
-	delete(c.doc, "version")
-	base := "/v1/policies/" + url.PathEscape(id)
-
-	var draft struct {
-		Revision       int             `json:"revision"`
-		BasedOnVersion int             `json:"basedOnVersion"`
-		Document       json.RawMessage `json:"document"`
-	}
-	status, err := studio.call(http.MethodGet, base+"/draft", nil, &draft)
-	switch {
-	case status == http.StatusNotFound:
-		if _, err := studio.call(http.MethodPost, "/v1/policies", map[string]any{"document": c.doc}, &draft); err != nil {
-			return err
-		}
-	case err != nil:
-		return err
-	default:
-		current, perr := core.ParseDocument("document.json", draft.Document)
-		if perr != nil {
-			return perr
-		}
-		delete(current, "version")
-		unchanged := len(core.Diff(current, c.doc)) == 0
-		if unchanged && draft.Revision == 0 {
-			// No stored draft, and the file is the latest version already.
-			if rawTests != nil {
-				if _, err := studio.call(http.MethodPut, base+"/tests", rawTests, nil); err != nil {
-					return err
-				}
-			}
-			fmt.Fprintf(a.out, "%s: unchanged, %s is at version %d\n", c.file, id, draft.BasedOnVersion)
-			return nil
-		}
-		if !unchanged {
-			if _, err := studio.call(http.MethodPut, base+"/draft", map[string]any{"document": c.doc, "revision": draft.Revision}, &draft); err != nil {
-				return err
-			}
-		}
-	}
-	if rawTests != nil {
-		if _, err := studio.call(http.MethodPut, base+"/tests", rawTests, nil); err != nil {
-			return err
-		}
-	}
-	var version struct {
-		Version int    `json:"version"`
-		Bundle  string `json:"bundle"`
-	}
-	if _, err := studio.call(http.MethodPost, base+"/publish", map[string]any{"revision": draft.Revision}, &version); err != nil {
-		var se *studioError
-		if errors.As(err, &se) && (se.Code == "INVALID_POLICY" || se.Code == "TESTS_FAILED") {
+	res, err := studio.Apply(c.doc, rawTests, *note)
+	if err != nil {
+		if se, ok := studioclient.Refused(err); ok {
 			fmt.Fprintf(a.out, "%s: not published: %s\n", c.file, se.Message)
 			return errFailed
 		}
 		return err
 	}
-	fmt.Fprintf(a.out, "%s: published %s version %d in bundle %s\n", c.file, id, version.Version, version.Bundle)
+	switch res.Action {
+	case studioclient.Published:
+		fmt.Fprintf(a.out, "%s: published %s version %d in bundle %s\n", c.file, id, res.Version, res.Bundle)
+	case studioclient.InReview:
+		fmt.Fprintf(a.out, "%s: %s is not live yet: review %d asks to publish it and waits for a reviewer\n", c.file, id, res.Review)
+	case studioclient.Waiting:
+		fmt.Fprintf(a.out, "%s: unchanged, review %d already asks to publish %s and waits for a reviewer\n", c.file, res.Review, id)
+	default:
+		fmt.Fprintf(a.out, "%s: unchanged, %s is at version %d\n", c.file, id, res.Version)
+	}
 	return nil
 }
 
@@ -477,14 +489,14 @@ func (a *app) promote(args []string) error {
 		return usageError{"name the policy, the version and the environment: --policy ID --version N --to ENVIRONMENT"}
 	}
 	studio := a.studio(*studioURL)
-	if err := studio.ready(); err != nil {
+	if err := ready(studio); err != nil {
 		return err
 	}
 	var out struct {
 		Bundle string `json:"bundle"`
 	}
-	if _, err := studio.call(http.MethodPost, "/v1/policies/"+*policy+"/promote", map[string]any{"version": *version, "environment": *to}, &out); err != nil {
-		var se *studioError
+	if _, err := studio.Call(http.MethodPost, "/v1/policies/"+*policy+"/promote", map[string]any{"version": *version, "environment": *to}, &out); err != nil {
+		var se *studioclient.Error
 		if errors.As(err, &se) && se.Code == "CONFLICT" {
 			fmt.Fprintf(a.out, "%s: not promoted: %s\n", *policy, se.Message)
 			return errFailed
@@ -526,90 +538,20 @@ func (a *app) keygen(args []string) error {
 	return nil
 }
 
-// studioClient calls the Studio management API.
-type studioClient struct {
-	base, token string
-	http        *http.Client
-}
-
-// studioError is an error answer of Studio (spec/error.schema.json).
-type studioError struct {
-	Status  int
-	Code    string `json:"code"`
-	Message string `json:"message"`
-}
-
-func (e *studioError) Error() string {
-	return fmt.Sprintf("Studio answered %d %s: %s", e.Status, e.Code, e.Message)
-}
-
-func (a *app) studio(flagURL string) *studioClient {
+func (a *app) studio(flagURL string) *studioclient.Client {
 	base := flagURL
 	if base == "" {
 		base = a.env(EnvStudioURL)
 	}
-	return &studioClient{base: strings.TrimRight(base, "/"), token: a.env(EnvStudioToken), http: a.http}
+	return &studioclient.Client{Base: strings.TrimRight(base, "/"), Token: a.env(EnvStudioToken), HTTP: a.http}
 }
 
-func (s *studioClient) ready() error {
-	if s.base == "" {
+func ready(s *studioclient.Client) error {
+	if s.Base == "" {
 		return usageError{"no Studio: pass --studio URL or set " + EnvStudioURL}
 	}
-	u, err := url.Parse(s.base)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return usageError{fmt.Sprintf("%q is not an http or https URL", s.base)}
+	if err := s.CheckBase(); err != nil {
+		return usageError{err.Error()}
 	}
 	return nil
-}
-
-// call sends one request. body is a value to encode or raw JSON. A status
-// of 400 or more is returned with a *studioError.
-func (s *studioClient) call(method, path string, body, out any) (int, error) {
-	var rd io.Reader
-	switch b := body.(type) {
-	case nil:
-	case json.RawMessage:
-		rd = bytes.NewReader(b)
-	default:
-		raw, err := json.Marshal(b)
-		if err != nil {
-			return 0, err
-		}
-		rd = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequest(method, s.base+path, rd)
-	if err != nil {
-		return 0, err
-	}
-	if rd != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if s.token != "" {
-		req.Header.Set("Authorization", "Bearer "+s.token)
-	}
-	resp, err := s.http.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("Studio at %s: %w", s.base, err)
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	if err != nil {
-		return resp.StatusCode, err
-	}
-	if resp.StatusCode >= 400 {
-		var env struct {
-			Error studioError `json:"error"`
-		}
-		if json.Unmarshal(raw, &env) != nil || env.Error.Code == "" {
-			env.Error = studioError{Code: "UNKNOWN", Message: strings.TrimSpace(string(raw))}
-		}
-		env.Error.Status = resp.StatusCode
-		return resp.StatusCode, &env.Error
-	}
-	if out != nil && len(raw) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return resp.StatusCode, fmt.Errorf("Studio at %s sent a body that is not the expected JSON: %w", s.base, err)
-		}
-	}
-	return resp.StatusCode, nil
 }

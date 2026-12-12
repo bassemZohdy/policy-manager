@@ -1,0 +1,22 @@
+# INVALID (schema): an evaluator leaf is a child of a rule set.
+id: evaluator-only
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: evaluator
+  id: risk-check
+  evaluator: risk-engine
+  type: engine
+  timeout: 200ms
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

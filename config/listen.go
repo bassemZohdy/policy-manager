@@ -33,6 +33,18 @@ func PushURL(bundleURL string) string {
 	return head + "/events" + query
 }
 
+// DecisionsURL derives the address decision records are shipped to from
+// the bundle URL of a Studio: .../v1/bundles/latest becomes
+// .../v1/decisions. It returns "" when the URL does not have that form.
+func DecisionsURL(bundleURL string) string {
+	base, _, _ := strings.Cut(bundleURL, "?")
+	head, ok := strings.CutSuffix(base, "/bundles/latest")
+	if !ok {
+		return ""
+	}
+	return head + "/decisions"
+}
+
 // Listen binds a listen address: host:port over TCP, or unix:/path as a
 // Unix domain socket with the given file mode ("0660"). A socket file left
 // behind by a process that is gone is replaced; one that still answers is

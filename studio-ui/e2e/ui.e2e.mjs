@@ -24,7 +24,7 @@ const shots = process.env.SCREENSHOT_DIR;
 
 execFileSync('go', ['build', '-o', bin, './studio-api/cmd/studio'], { cwd: repo, stdio: 'inherit' });
 const studio = spawn(bin, [], {
-  env: { PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_AUTH_TOKEN: token, PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'warn', PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED: 'true' },
+  env: { PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_AUTH_TOKEN: token, PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'warn', PM_STUDIO_DISTRIBUTION_PUSH_SSE_ENABLED: 'true', PM_STUDIO_DECISIONS_ENABLED: 'true' },
   stdio: ['ignore', 'inherit', 'inherit'],
 });
 
@@ -262,6 +262,27 @@ try {
   const decided = await (await fetch(`${base}/v1/test-run`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ document: table.document, input: { tool: 'send_email' } }) })).json();
   assert.equal(decided.output.outcome, 'DENY');
 
+  // Shadow mode (FR-4.9): the next version is published to be logged
+  // only, and the UI says which version keeps answering.
+  await page.getByLabel('Mode').selectOption('shadow');
+  await page.getByText('its result goes to the decision log only').waitFor();
+  await page.getByLabel('Row 1: outcome').selectOption('DENY');
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await page.getByRole('button', { name: 'Save and publish' }).click();
+  await page.getByText(/Published version 3\./).waitFor();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByRole('row', { name: /^v3/ }).getByText('logged only, v2 answers').waitFor();
+  await page.getByRole('row', { name: /^v2/ }).getByText('answers callers').waitFor();
+  await page.getByRole('link', { name: /tool-access/ }).getByText('shadow').waitFor();
+  await page.getByText('Published version 3 in shadow mode').waitFor();
+  await shot('10-shadow-version');
+  const summary = await (await fetch(`${base}/v1/policies/tool-access`, { headers: { Authorization: `Bearer ${token}` } })).json();
+  assert.deepEqual(summary.deployed, [{ environment: 'default', version: 3, mode: 'shadow', answering: 2 }]);
+
+  // The decision explorer (FR-2.16) before any runtime sent a record.
+  await page.getByRole('link', { name: 'Decisions' }).click();
+  await page.getByText('No decision has arrived yet.').waitFor();
+
   // The fleet view (FR-2.12): empty at first, then a real Verdict that
   // listens for notifications, and an instance that reports a problem.
   await page.getByRole('link', { name: 'Runtimes' }).click();
@@ -272,7 +293,7 @@ try {
     env: {
       PATH: process.env.PATH, PM_VERDICT_SYNC_URL: `${base}/v1/bundles/latest`, PM_VERDICT_SYNC_PUSH_ENABLED: 'true', PM_VERDICT_SYNC_REPORT_INSTANCE_ID: 'verdict-ui-e2e',
       PM_VERDICT_SYNC_INTERVAL: '1s', PM_VERDICT_INTERFACES_HTTP_LISTEN: `127.0.0.1:${port + 1000}`, PM_VERDICT_INTERFACES_MANAGEMENT_LISTEN: `127.0.0.1:${port + 2000}`,
-      PM_VERDICT_LOG_LEVEL: 'error', PM_VERDICT_DECISION_LOG_SINK: 'discard',
+      PM_VERDICT_LOG_LEVEL: 'error', PM_VERDICT_DECISION_LOG_SINK: 'discard', PM_VERDICT_DECISION_LOG_SHIP_ENABLED: 'true', PM_VERDICT_DECISION_LOG_SHIP_INTERVAL: '200ms',
     },
     stdio: ['ignore', 'inherit', 'inherit'],
   });
@@ -285,13 +306,114 @@ try {
   await broken.getByText('the bundle is not signed').waitFor();
   await page.getByText('2 runtimes. 1 sync failing.').waitFor();
   await shot('7-fleet');
+  // The decision explorer (FR-2.16, FR-5.4): the runtime answers four
+  // requests and ships its records; tool-access also has a shadow version,
+  // so each of its two requests leaves a second record.
+  const decide = async (policy, input) => {
+    const r = await fetch(`http://127.0.0.1:${port + 1000}/v1/decide`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ policy, input }) });
+    assert.equal(r.status, 200, `decide ${policy}`);
+    return (await r.json()).outcome;
+  };
+  assert.equal(await decide('tool-access', { tool: 'search' }), 'ALLOW');
+  assert.equal(await decide('tool-access', { tool: 'send_email' }), 'DENY');
+  assert.equal(await decide('email-guardrail', { tool: 'send_email', recipientDomain: 'external.com' }), 'DENY');
+  assert.equal(await decide('email-guardrail', { tool: 'send_email', recipientDomain: 'example.org' }), 'ALLOW');
+  await page.getByRole('link', { name: 'Decisions' }).click();
+  const apply = page.getByRole('button', { name: 'Apply filters' });
+  for (let i = 0; i < 50 && !(await page.getByText('6 decisions.').isVisible()); i++) { await page.waitForTimeout(200); await apply.click(); }
+  await page.getByText('6 decisions.').waitFor();
+  // By policy.
+  await page.getByLabel('Policy').selectOption('tool-access');
+  await apply.click();
+  await page.getByText('4 decisions.').waitFor();
+  // The shadow result that differs from what the caller got, with its trace.
+  await page.getByLabel('Show').selectOption('differs');
+  await apply.click();
+  await page.getByText('1 decision.').waitFor();
+  await page.getByText('Shadow result, differs from the answer').waitFor();
+  await page.getByRole('button', { name: /Trace of the decision of tool-access/ }).click();
+  const decision = page.getByRole('region', { name: 'Decision' });
+  await decision.getByText('This is what a shadow version said. The caller did not receive it.').waitFor();
+  await decision.getByText('Version 2 answered').waitFor();
+  await decision.getByText('"tool": "search"').first().waitFor();
+  await decision.getByText('Trace: rules in the order they were evaluated').waitFor();
+  await decision.getByText('by verdict-ui-e2e').waitFor();
+  await shot('15-decisions');
+  // By outcome, among what callers received.
+  await page.getByLabel('Policy').selectOption('');
+  await page.getByLabel('Show').selectOption('answers');
+  await page.getByLabel('Outcome').fill('DENY');
+  await apply.click();
+  await page.getByText('2 decisions.').waitFor();
+  assert.equal(await page.locator('table.decisions tbody tr').count(), 2);
+  // By time: nothing was decided before today.
+  await page.getByLabel('Until').fill('2020-01-01T00:00');
+  await apply.click();
+  await page.getByText('No decision matches these filters.').waitFor();
+  await page.getByLabel('Until').fill('');
+  await page.getByLabel('From').fill('2020-01-01T00:00');
+  await apply.click();
+  await page.getByText('2 decisions.').waitFor();
+  // An override (FR-5.6): a person decided otherwise than tool-access did.
+  await page.getByRole('button', { name: /Trace of the decision of tool-access/ }).click();
+  await decision.getByText(/The answer came from rule/).waitFor();
+  await decision.getByRole('button', { name: 'Record an override' }).click();
+  await decision.getByRole('button', { name: 'Save the record' }).click();
+  await decision.getByText('Say why the person decided otherwise.').waitFor();
+  await decision.getByLabel('What the person decided (optional)').fill('ALLOW');
+  await decision.getByLabel('Why').fill('Approved by the team lead');
+  await decision.getByRole('button', { name: 'Save the record' }).click();
+  await decision.getByText('A person decided otherwise').waitFor();
+  await decision.getByText('Approved by the team lead').waitFor();
+  await shot('17-override');
+
+  // What if (FR-5.5): the recorded decisions of tool-access replayed
+  // against its shadow version, which denies the search the runtime allowed.
+  await page.getByRole('link', { name: /Policy Manager/ }).click();
+  await page.getByRole('link', { name: /tool-access/ }).click();
+  await page.getByRole('tab', { name: 'Test' }).click();
+  await page.getByLabel('Replay against').selectOption({ label: 'Version 3 (shadow)' });
+  await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
+  await page.getByText('1 of 2 answers would change.').waitFor();
+  const changes = page.getByRole('list', { name: 'Changes by answer' });
+  await changes.getByText('ALLOW').waitFor();
+  const changed = page.getByRole('row', { name: /"tool":"search"/ });
+  await changed.getByText('version 2').waitFor();
+  await changed.getByText('"DENY"').waitFor();
+  await shot('16-what-if');
+  await page.getByLabel('Replay against').selectOption({ label: 'Version 2' });
+  await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
+  await page.getByText('No answer would change.').waitFor();
+  await page.getByLabel('Replay against').selectOption({ label: 'What is in the editor now' });
+  await page.getByRole('button', { name: 'Replay recorded decisions' }).click();
+  await page.getByText('1 of 2 answers would change.').waitFor();
+
+  // Feedback analytics (FR-5.6): what the rules of tool-access did, where
+  // its shadow version disagreed, and the override. The policy stays as
+  // it is.
+  const versionsBefore = await (await fetch(`${base}/v1/policies/tool-access/versions`, { headers: { Authorization: `Bearer ${token}` } })).text();
+  await page.getByRole('tab', { name: 'Analytics' }).click();
+  await page.getByText('2 decisions', { exact: true }).waitFor();
+  const ruleRows = page.locator('table.analytics tbody tr');
+  assert.ok(await ruleRows.count() >= 2, 'the rules of the policy are listed');
+  assert.equal(await ruleRows.filter({ hasText: '50% of the decisions' }).count(), 2, 'each of the two decisions was decided by one rule');
+  await page.getByText('Version 3 said something else than the caller got in 1 of 2 decisions.').waitFor();
+  await page.getByRole('list', { name: 'Disagreements by answer' }).getByText('ALLOW').waitFor();
+  const overridden = page.getByRole('row', { name: /Approved by the team lead/ });
+  await overridden.getByText('"ALLOW"').waitFor();
+  await overridden.getByText('"DENY"').waitFor();
+  await shot('18-analytics');
+  await page.getByLabel('Decisions of').selectOption({ label: 'Version 1' });
+  await page.getByText('No decision of this policy is recorded for this period.').waitFor();
+  assert.equal(await (await fetch(`${base}/v1/policies/tool-access/versions`, { headers: { Authorization: `Bearer ${token}` } })).text(), versionsBefore, 'analytics changed the policy');
+
   // Back to the policies.
   await page.getByRole('link', { name: /Policy Manager/ }).click();
   await page.getByRole('link', { name: /email-guardrail/ }).waitFor();
   await page.getByRole('link', { name: /tool-access/ }).waitFor();
 
   assert.deepEqual(problems, [], 'the page logged errors');
-  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, and the fleet view showed the runtimes');
+  console.log('UI e2e passed: a policy was created, tested, published, guarded by a saved test case, compared and restored using only the UI, a rule and a decision table were built without writing an expression and their warnings shown before publish, a version was published in shadow mode next to the one that answers, the fleet view showed the runtimes, and the decisions of a runtime were found by policy, outcome and time with the trace of one replayed against a shadow version, and an override was recorded and shown in the analytics of the policy');
 } catch (e) {
   failed = true;
   console.error(e);

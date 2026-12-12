@@ -1,0 +1,59 @@
+# A content guardrail (FR-6.3): a rule first, then a classifier that scores
+# the prompt. The thresholds are part of the policy; where the classifier
+# "content-classifier" runs is configuration of the runtime.
+id: prompt-guardrail
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+  properties:
+    prompt:
+      type: string
+    channel:
+      type: string
+  required: [prompt, channel]
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, REVIEW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - id: internal-channel
+      when: input.channel == "internal"
+      then:
+        outcome: ALLOW
+        reason: Internal channels are not screened
+    - kind: evaluator
+      id: screen-prompt
+      evaluator: content-classifier
+      type: classifier
+      timeout: 500ms
+      classify:
+        text: prompt
+        labels:
+          - label: prompt-injection
+            atLeast: 0.7
+            then:
+              outcome: DENY
+              reason: The prompt looks like an injection attempt
+          - label: toxicity
+            atLeast: 0.9
+            then:
+              outcome: DENY
+              reason: The prompt is abusive
+          - label: toxicity
+            atLeast: 0.6
+            then:
+              outcome: REVIEW
+              reason: The prompt may be abusive
+              obligations:
+                - type: notify
+                  team: trust-and-safety
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce

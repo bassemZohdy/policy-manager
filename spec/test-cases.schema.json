@@ -23,7 +23,7 @@
             "additionalProperties": false,
             "minProperties": 1,
             "properties": {
-              "status": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE"] },
+              "status": { "enum": ["FIRED", "NOT_APPLICABLE", "INDETERMINATE", "ESCALATE"] },
               "outcome": { "description": "The expected outcome. null expects that there is none." },
               "reason": { "type": "string" },
               "obligations": { "type": "array", "items": { "type": "object" } },

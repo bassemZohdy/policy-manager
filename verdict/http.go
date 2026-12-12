@@ -120,9 +120,37 @@ func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 		writeError(w, &service.Error{Code: code, Message: msg})
 	}
 
+	var az *authzen
+	if r.cfg.Bool(prefix + ".adapters.authzen") {
+		az = newAuthzen(r.cfg.String(prefix+".authzen.policy"), r.cfg.String(prefix+".authzen.policies"))
+	}
+
+	var gr *guardrail
+	if r.cfg.Bool(prefix + ".adapters.guardrail") {
+		gr = newGuardrail(r.cfg.String(prefix+".guardrail.policy"), r.cfg.String(prefix+".guardrail.policies"))
+	}
+
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		batch := false
+		batch, adapter := false, false
 		switch req.URL.Path {
+		case guardrailCheck:
+			if gr == nil {
+				fail(w, codeNotFound, "no such route")
+				return
+			}
+			adapter = true
+		case authzenEvaluation, authzenEvaluations:
+			// With the adapter off these are routes like any other that
+			// does not exist (FR-8.14).
+			if az == nil {
+				fail(w, codeNotFound, "no such route")
+				return
+			}
+			if req.URL.Path == authzenEvaluations && !batchOn {
+				fail(w, codeEndpointDisabled, "the batch endpoint is switched off on this interface")
+				return
+			}
+			adapter = true
 		case "/v1/decide":
 			if !decideOn {
 				fail(w, codeEndpointDisabled, "the decide endpoint is switched off on this interface")
@@ -165,6 +193,32 @@ func (r *Runtime) decideHandler(auth *authenticator) http.Handler {
 				return
 			}
 			fail(w, service.MalformedRequest, "the request body could not be read")
+			return
+		}
+		if adapter {
+			if id := req.Header.Get("X-Request-ID"); id != "" {
+				w.Header().Set("X-Request-ID", id)
+			}
+			type result struct {
+				body any
+				err  *service.Error
+			}
+			res, ok := withTimeout(req.Context(), timeout, func() result {
+				if req.URL.Path == guardrailCheck {
+					v, perr := gr.serve(r, caller, body)
+					return result{v, perr}
+				}
+				v, perr := az.serve(r, caller, body, req.URL.Path == authzenEvaluations, maxItems)
+				return result{v, perr}
+			})
+			switch {
+			case !ok:
+				fail(w, codeTimeout, "the request did not finish within the request timeout")
+			case res.err != nil:
+				writeError(w, res.err)
+			default:
+				writeJSON(w, http.StatusOK, res.body)
+			}
 			return
 		}
 		if batch {
@@ -226,6 +280,9 @@ func (r *Runtime) managementHandler() http.Handler {
 		r.sync.mu.Unlock()
 		if b := r.svc.Bundle(); b != nil {
 			body := map[string]any{"status": "ready", "bundle": b.Hash, "policies": b.Count()}
+			if b.Sequence > 0 {
+				body["sequence"] = b.Sequence
+			}
 			if lastErr != "" {
 				body["lastSyncError"] = lastErr
 			}

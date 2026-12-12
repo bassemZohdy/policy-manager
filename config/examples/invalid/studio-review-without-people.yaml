@@ -1,0 +1,9 @@
+# Invalid: review needs people who can be told apart (ADR-025).
+studio:
+  registry:
+    store: memory
+  auth:
+    mode: token
+    token: "0123456789abcdef0123"
+  review:
+    required: true

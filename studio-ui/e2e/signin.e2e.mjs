@@ -6,7 +6,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ const clientId = 'policy-studio';
 const shots = process.env.SCREENSHOT_DIR;
 
 // ---- the identity provider -------------------------------------------
-const users = { dana: ['author'], sam: ['publisher'], rae: ['reviewer'], nobody: [] };
+const users = { dana: ['author'], sam: ['publisher'], rae: ['reviewer'], nobody: [], sec: ['author@security', 'publisher@security'], pia: ['author@pricing', 'publisher@pricing'], rex: ['reviewer@pricing'] };
 let nextUser = 'dana'; // who "types their password" at the next sign-in
 const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const b64 = v => Buffer.from(v).toString('base64url');
@@ -80,10 +80,12 @@ const idp = createServer((req, res) => {
 await new Promise(r => idp.listen(idpPort, '127.0.0.1', r));
 
 // ---- Studio ------------------------------------------------------------
+const namespacesFile = join(dir, 'namespaces.yaml');
+writeFileSync(namespacesFile, 'namespaces:\n  - id: security\n    description: Guardrails of the security team\n    constraints: { defaultOutcome: [DENY], indeterminateOutcome: [DENY] }\n  - id: pricing\n    review: required\n');
 execFileSync('go', ['build', '-o', bin, './studio-api/cmd/studio'], { cwd: repo, stdio: 'inherit' });
 const studio = spawn(bin, [], {
   env: {
-    PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'error', PM_STUDIO_ENVIRONMENTS: 'dev,prod',
+    PATH: process.env.PATH, PM_STUDIO_REGISTRY_STORE: 'memory', PM_STUDIO_INTERFACES_LISTEN: `127.0.0.1:${port}`, PM_STUDIO_LOG_LEVEL: 'error', PM_STUDIO_ENVIRONMENTS: 'dev,prod', PM_STUDIO_NAMESPACES_FILE: namespacesFile,
     PM_STUDIO_AUTH_MODE: 'oidc', PM_STUDIO_AUTH_OIDC_ISSUER: issuer, PM_STUDIO_AUTH_OIDC_AUDIENCE: clientId, PM_STUDIO_AUTH_OIDC_CLIENT_ID: clientId,
   },
   stdio: ['ignore', 'inherit', 'inherit'],
@@ -203,8 +205,68 @@ try {
   });
   assert.equal(status, 403, 'the API enforces the roles');
 
+  // Namespaces (FR-2.17, FR-7.8): a user whose roles are limited to the
+  // security namespace sees only its policies, creates one there, and
+  // cannot publish it until it meets what the namespace requires.
+  await signOut();
+  await signInAs('sec');
+  await page.getByText('sec · author@security, publisher@security').waitFor();
+  await page.getByText('No policies yet').waitFor();
+  assert.equal(await page.getByRole('link', { name: /email-guardrail/ }).count(), 0, 'a policy outside the namespace is not listed');
+  await page.getByRole('button', { name: 'New policy' }).first().click();
+  await page.getByRole('radio', { name: /Guardrail/ }).check();
+  await page.getByLabel('Policy id').fill('sec-guardrail');
+  assert.deepEqual(await page.getByLabel('Namespace', { exact: true }).locator('option').allTextContents(), ['security: Guardrails of the security team'], 'only the namespace the user may write in is offered');
+  await page.getByText('Policies of security need a default with the outcome DENY, and the outcome DENY when the policy cannot be evaluated.').waitFor();
+  await page.getByRole('button', { name: 'Create draft' }).click();
+  await page.getByRole('heading', { name: 'sec-guardrail', level: 1 }).waitFor();
+  await page.getByRole('status').filter({ hasText: '1 error to fix before publishing' }).waitFor();
+  await page.getByText("namespace security requires the default outcome DENY, and this policy's default is ALLOW").first().waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Publish', exact: true }).isDisabled(), true, 'a draft that breaks a namespace constraint cannot be published');
+  assert.equal(await page.getByLabel('Namespace', { exact: true }).inputValue(), 'security');
+  await shot('12-namespace-constraint');
+  await page.getByLabel('Default outcome').selectOption('DENY');
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await page.getByRole('button', { name: 'Save and publish' }).click();
+  await page.getByText(/Published version 1\./).waitFor();
+  await page.getByRole('link', { name: /sec-guardrail/ }).getByText('security').waitFor();
+  const outside = await page.evaluate(async () => (await fetch('/v1/policies/email-guardrail', { headers: { Authorization: `Bearer ${sessionStorage.getItem('pm.studio.token')}` } })).status);
+  assert.equal(outside, 403, 'the API keeps a namespace role inside its namespace');
+
+  // Review (FR-2.15): in the pricing namespace a publish waits for a
+  // second person. The one who asks cannot approve; a reviewer does.
+  await signOut();
+  await signInAs('pia');
+  await page.getByText('pia · author@pricing, publisher@pricing').waitFor();
+  await page.getByRole('button', { name: 'New policy' }).first().click();
+  await page.getByRole('radio', { name: /Guardrail/ }).check();
+  await page.getByLabel('Policy id').fill('price-guardrail');
+  await page.getByRole('button', { name: 'Create draft' }).click();
+  await page.getByRole('heading', { name: 'price-guardrail', level: 1 }).waitFor();
+  await page.getByRole('status').filter({ hasText: /^Valid/ }).waitFor();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
+  await page.getByText('Review 1 asks to publish this draft.').waitFor();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByText('Not published yet.').waitFor();
+  await page.getByRole('row').filter({ hasText: 'Publish draft revision 1' }).getByText('Waiting for a second person').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Approve review 1' }).count(), 0, 'the requester has no approve button');
+  await shot('13-review-requested');
+  await signOut();
+  await signInAs('rex');
+  await page.getByText('rex · reviewer@pricing').waitFor();
+  await page.getByRole('link', { name: 'Reviews' }).click();
+  await page.getByRole('row').filter({ hasText: 'price-guardrail' }).getByText('pia').waitFor();
+  await shot('14-reviews');
+  await page.getByRole('button', { name: 'Approve review 1' }).click();
+  await page.getByText('Nothing is waiting for review.').waitFor();
+  await page.getByRole('link', { name: /Policy Manager/ }).click();
+  await page.getByRole('link', { name: /price-guardrail/ }).click();
+  await page.getByRole('tab', { name: 'History' }).click();
+  await page.getByRole('row').filter({ hasText: 'Publish draft revision 1 (version 1)' }).getByText('Approved by rex').waitFor();
+  await page.getByRole('row', { name: /^v1/ }).waitFor();
+
   assert.deepEqual(problems.filter(p => !p.includes('403')), [], 'the page logged errors');
-  console.log('UI sign-in e2e passed: sign-in through an identity provider, and what an author, a publisher, a reviewer and a user without a role can do, and a promotion from dev to prod');
+  console.log('UI sign-in e2e passed: sign-in through an identity provider, and what an author, a publisher, a reviewer and a user without a role can do, a promotion from dev to prod, and a role limited to a namespace whose constraint stopped a publish until the default was corrected, and a publish that waited for a reviewer');
 } catch (e) {
   failed = true;
   console.error(e);

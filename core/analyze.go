@@ -62,8 +62,8 @@ func (p *Policy) Analyze() Issues {
 	for _, n := range group {
 		r := &analyzed{n: n}
 		a.rules = append(a.rules, r)
-		if n.set {
-			continue // a nested set: nothing is known about it
+		if n.set || n.ref != nil || n.leaf != nil {
+			continue // a nested set or another policy: nothing is known about it
 		}
 		r.simple = true
 		for _, src := range n.sources {

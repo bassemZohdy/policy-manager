@@ -1,0 +1,94 @@
+# The operator, watching one namespace (FR-6.8, docs/kubernetes.md).
+#
+#   kubectl apply -f deploy/kubernetes/crd.yaml
+#   kubectl create namespace policies
+#   kubectl -n policies create secret generic policy-studio --from-literal=token=<a Studio token>
+#   kubectl apply -f deploy/kubernetes/operator.yaml
+#
+# Set the address of Studio and the image below. Policy objects go into the
+# namespace "policies": whoever may create them there can ask Studio to
+# publish with the operator's token.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: policy-operator
+  namespace: policies
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: policy-operator
+  namespace: policies
+rules:
+  - apiGroups: [policymanager.bassemzohdy.github.io]
+    resources: [policies]
+    verbs: [get, list, watch]
+  - apiGroups: [policymanager.bassemzohdy.github.io]
+    resources: [policies/status]
+    verbs: [get, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: policy-operator
+  namespace: policies
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: policy-operator
+subjects:
+  - kind: ServiceAccount
+    name: policy-operator
+    namespace: policies
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: policy-operator
+  namespace: policies
+  labels: { app.kubernetes.io/name: policy-operator, app.kubernetes.io/part-of: policy-manager }
+spec:
+  # One replica: there is no leader election. Two would do the same work
+  # twice, which Studio tolerates, but it is not what this is tested as.
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: policy-operator }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: policy-operator, app.kubernetes.io/part-of: policy-manager }
+    spec:
+      serviceAccountName: policy-operator
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: operator
+          image: policy-manager/operator:latest # set this to the image you built (operator/Dockerfile)
+          env:
+            - { name: PM_OPERATOR_STUDIO_URL, value: "https://studio.example.com:8080" } # set this
+            - { name: PM_OPERATOR_STUDIO_TOKEN_FILE, value: /var/run/secrets/policy-studio/token }
+            - name: PM_OPERATOR_KUBERNETES_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - { name: PM_OPERATOR_INTERFACES_LISTEN, value: "0.0.0.0:8084" }
+          ports:
+            - { name: health, containerPort: 8084 }
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+          readinessProbe:
+            httpGet: { path: /readyz, port: health }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: studio-token, mountPath: /var/run/secrets/policy-studio, readOnly: true }
+      volumes:
+        - name: studio-token
+          secret:
+            secretName: policy-studio

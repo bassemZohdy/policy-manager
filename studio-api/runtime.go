@@ -16,8 +16,10 @@ import (
 	"github.com/bassemZohdy/policy-manager/config"
 	"github.com/bassemZohdy/policy-manager/core/authn"
 	"github.com/bassemZohdy/policy-manager/core/engine"
+	"github.com/bassemZohdy/policy-manager/core/evaluator"
 	"github.com/bassemZohdy/policy-manager/core/registry"
 	"github.com/bassemZohdy/policy-manager/core/sign"
+	"github.com/bassemZohdy/policy-manager/evaluators"
 )
 
 // Options are the ports of Studio (ADR-015). Zero values select the real
@@ -25,9 +27,13 @@ import (
 type Options struct {
 	Store   Store           // default: registry.store
 	Engines engine.Resolver // default: the built-in registry
-	UIFiles fs.FS           // default: interfaces.ui.dir, else none
-	Log     io.Writer       // default: stderr
-	Now     func() time.Time
+	// Evaluators answer evaluator leaves when a policy is tried in Studio
+	// (FR-1.11). Default: none; a leaf is then INDETERMINATE in a test run,
+	// and policies are checked for form only.
+	Evaluators evaluator.Resolver
+	UIFiles    fs.FS     // default: interfaces.ui.dir, else none
+	Log        io.Writer // default: stderr
+	Now        func() time.Time
 }
 
 // Runtime is one Studio instance.
@@ -43,6 +49,32 @@ type Runtime struct {
 	listener   net.Listener
 	serveErr   chan error
 	ownStore   bool
+	stopPurge  chan struct{} // closed at shutdown; nil without a decision store
+	purgeDone  chan struct{}
+}
+
+// purgeDecisions removes decision records older than the retention, now
+// and then at intervals, until Shutdown.
+func (r *Runtime) purgeDecisions() {
+	defer close(r.purgeDone)
+	tick := time.NewTicker(purgeInterval(r.svc.DecisionRetention))
+	defer tick.Stop()
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		n, err := r.svc.PurgeDecisions(ctx)
+		cancel()
+		switch {
+		case err != nil:
+			r.log.Warn("removing old decision records failed; it is tried again", "error", err.Error())
+		case n > 0:
+			r.log.Info("removed decision records older than the retention", "records", n, "retention", r.svc.DecisionRetention.String())
+		}
+		select {
+		case <-tick.C:
+		case <-r.stopPurge:
+			return
+		}
+	}
 }
 
 // New builds Studio from a validated configuration: it opens the Registry
@@ -52,11 +84,9 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if w == nil {
 		w = os.Stderr
 	}
-	var level slog.Level
-	level.UnmarshalText([]byte(cfg.String("log.level")))
-	var h slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level})
+	var h slog.Handler = slog.NewJSONHandler(w, &slog.HandlerOptions{Level: cfg.LogLevel()})
 	if cfg.String("log.format") == "text" {
-		h = slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
+		h = slog.NewTextHandler(w, &slog.HandlerOptions{Level: cfg.LogLevel()})
 	}
 	r := &Runtime{cfg: cfg, log: slog.New(h).With("component", "studio"), serveErr: make(chan error, 1)}
 
@@ -70,6 +100,16 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 			return nil, fmt.Errorf("engines.cel.implementation: %w", err)
 		}
 		engines = reg
+	}
+	// With an evaluators file Studio knows the evaluators and is as
+	// strict about leaves as a Verdict; without one it checks their form.
+	leafEvaluators := opts.Evaluators
+	if file := cfg.String("evaluators.file"); leafEvaluators == nil && file != "" {
+		reg, err := evaluators.Load(file, nil)
+		if err != nil {
+			return nil, fmt.Errorf("evaluators.file: %w", err)
+		}
+		leafEvaluators = reg
 	}
 	profiles, err := config.LoadProfiles(cfg.String("profiles.dir"))
 	if err != nil {
@@ -92,9 +132,23 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 	if err != nil {
 		return nil, fmt.Errorf("environments: %w", err)
 	}
+	namespaces, err := LoadNamespaces(cfg.String("namespaces.file"))
+	if err != nil {
+		return nil, fmt.Errorf("namespaces.file: %w", err)
+	}
+	shares, err := ParseRolloutShares(cfg.String("distribution.rollout.initialShare"), environments)
+	if err != nil {
+		return nil, fmt.Errorf("distribution.rollout.initialShare: %w", err)
+	}
 	r.svc = &Service{
-		Store: store, Engines: engines, Profiles: profiles, Environments: environments,
+		Store: store, Engines: engines, Evaluators: leafEvaluators, Profiles: profiles, Environments: environments, Namespaces: namespaces, ReviewRequired: cfg.Bool("review.required"),
+		RolloutShares:    shares,
+		DecisionsEnabled: cfg.Bool("decisions.enabled"), DecisionRetention: cfg.Duration("decisions.retention"),
 		MaxPolicyBytes: int(cfg.Int("limits.maxPolicyBytes")), MaxRules: int(cfg.Int("limits.maxRulesPerPolicy")), Now: opts.Now,
+	}
+	r.svc.PeopleKnown = cfg.String("auth.mode") == "oidc"
+	if r.svc.ReviewRequiredAnywhere() && cfg.String("auth.mode") != "oidc" {
+		return nil, errors.New("review is required (studio.review.required, or review: required of a namespace) and needs studio.auth.mode oidc: a review is the approval of a second person, and with a shared token or without authentication Studio cannot tell people apart")
 	}
 	if err := r.svc.Initialize(ctx); err != nil {
 		return nil, fmt.Errorf("registry: preparing the first environment: %w", err)
@@ -135,8 +189,13 @@ func New(ctx context.Context, cfg *config.Config, opts Options) (*Runtime, error
 		r.push = NewNotifier(r.svc, cfg.Duration("distribution.push.sse.keepAlive"))
 		r.push.Max = int(cfg.Int("distribution.push.sse.maxStreams"))
 	}
+	environmentKeys, err := ParseEnvironmentKeys(cfg.String("interfaces.bundles.environmentKeys"), r.svc.environments(), cfg.String("interfaces.bundles.apiKey") != "")
+	if err != nil {
+		return nil, fmt.Errorf("interfaces.bundles.environmentKeys: %w", err)
+	}
 	r.handler = Handler(r.svc, HandlerOptions{
-		Signer: signer, Push: r.push, Log: r.log, LocalOnly: token == "" && oidc == nil && localTCP(cfg.String("interfaces.listen")),
+		EnvironmentKeys: environmentKeys,
+		Signer:          signer, Push: r.push, Log: r.log, LocalOnly: token == "" && oidc == nil && localTCP(cfg.String("interfaces.listen")),
 		API: cfg.Bool("interfaces.api.enabled"), UI: cfg.Bool("interfaces.ui.enabled"), Bundles: cfg.Bool("interfaces.bundles.enabled"),
 		Token: token, OIDC: oidc, BundleKey: cfg.String("interfaces.bundles.apiKey"), MaxRequestBytes: cfg.Int("interfaces.maxRequestBytes"), UIFiles: ui,
 	})
@@ -196,8 +255,12 @@ func (r *Runtime) Start() error {
 		r.srv.RegisterOnShutdown(r.push.Close)
 		go r.push.Run()
 	}
+	if r.svc.DecisionsEnabled {
+		r.stopPurge, r.purgeDone = make(chan struct{}), make(chan struct{})
+		go r.purgeDecisions()
+	}
 	r.log.Info("studio listening", "address", r.Addr(), "bundleNotification", r.push != nil,
-		"api", r.cfg.Bool("interfaces.api.enabled"), "ui", r.cfg.Bool("interfaces.ui.enabled"), "bundles", r.cfg.Bool("interfaces.bundles.enabled"))
+		"api", r.cfg.Bool("interfaces.api.enabled"), "ui", r.cfg.Bool("interfaces.ui.enabled"), "bundles", r.cfg.Bool("interfaces.bundles.enabled"), "decisionStore", r.svc.DecisionsEnabled)
 	go func() {
 		if err := r.srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			r.serveErr <- err
@@ -209,6 +272,10 @@ func (r *Runtime) Start() error {
 // Errors reports a listener that stopped unexpectedly.
 func (r *Runtime) Errors() <-chan error { return r.serveErr }
 
+// Log is the logger of the runtime, for what the process around it has
+// to say, such as a reload of the configuration.
+func (r *Runtime) Log() *slog.Logger { return r.log }
+
 // Shutdown drains requests and closes the store Studio opened itself.
 func (r *Runtime) Shutdown(ctx context.Context) error {
 	var err error
@@ -217,6 +284,11 @@ func (r *Runtime) Shutdown(ctx context.Context) error {
 	}
 	if r.srv != nil {
 		err = r.srv.Shutdown(ctx)
+	}
+	if r.stopPurge != nil {
+		close(r.stopPurge)
+		<-r.purgeDone
+		r.stopPurge = nil
 	}
 	if r.ownStore {
 		if cerr := r.svc.Store.Close(); err == nil {

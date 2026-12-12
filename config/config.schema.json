@@ -62,6 +62,11 @@
               "type": "string",
               "default": ""
             },
+            "acceptOlderBundles": {
+              "description": "Accept a bundle that is older than the active one (ADR-022). By default a Verdict that verifies signatures (trustedKeys) refuses a bundle whose sequence is not higher than that of its active bundle, so that a copy of an old bundle, which still carries a valid signature, cannot bring back rules that were withdrawn. Set this to true only for the time it takes to recover after the Registry was restored from a backup or replaced, when its bundles start again from a lower sequence. Without trustedKeys the sequence is not checked, because an unsigned bundle can claim any.",
+              "type": "boolean",
+              "default": false
+            },
             "push": {
               "type": "object",
               "additionalProperties": false,
@@ -100,6 +105,17 @@
                   "default": ""
                 }
               }
+            }
+          }
+        },
+        "evaluators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "description": "File that lists the evaluators this Verdict can ask for the evaluator leaves of its policies, and where each is (YAML or JSON, spec/evaluators.schema.json; FR-6.2, ADR-031). Read once at startup. Empty: no evaluators, and a bundle with an evaluator leaf is refused. The file cannot change a decision: which evaluator a leaf asks and how long it waits are in the policy.",
+              "type": "string",
+              "default": ""
             }
           }
         },
@@ -166,6 +182,36 @@
               "description": "Whether a record carries the request input.",
               "type": "boolean",
               "default": true
+            },
+            "ship": {
+              "description": "Shipping decision records to a store (FR-5.4, ADR-026).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Send every decision record to the decision store of Studio as well, in batches and off the decision path. Records wait in a bounded buffer; when the store is slow or away the oldest batch is tried again and what does not fit is dropped and counted (verdict_decision_ship_dropped_total), so a decision and the local log never wait. The request uses sync.apiKey and sync.environment. Needs decisions.enabled on Studio.",
+                  "type": "boolean",
+                  "default": false
+                },
+                "url": {
+                  "description": "URL records are sent to. Empty derives it from sync.url by replacing the final /bundles/latest with /decisions, which is right for Studio.",
+                  "type": "string",
+                  "pattern": "^(https?://[^\\s]+)?$",
+                  "default": ""
+                },
+                "batchSize": {
+                  "description": "Most records in one request. A request also stays under 512 KiB.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000,
+                  "default": 200
+                },
+                "interval": {
+                  "description": "Longest time a record waits for a batch to fill before it is sent.",
+                  "$ref": "#/$defs/duration",
+                  "default": "2s"
+                }
+              }
             }
           }
         },
@@ -226,12 +272,53 @@
                   "type": "object",
                   "additionalProperties": false,
                   "properties": {
-                    "authzen": {
-                      "description": "OpenID AuthZEN access evaluation adapter (FR-8.14).",
+                    "guardrail": {
+                      "description": "Serve the guardrail webhook on this interface: POST /guardrail/v1/check (FR-6.5, ADR-034, spec/guardrail-webhook.md). An agent gateway sends what it is about to pass on, and the policy that interfaces.http.guardrail maps the stage to answers allow or block. When false the route does not exist.",
                       "type": "boolean",
-                      "const": false,
-                      "default": false,
-                      "x-phase": 3
+                      "default": false
+                    },
+                    "authzen": {
+                      "description": "Serve the OpenID AuthZEN access evaluation API on this interface: POST /access/v1/evaluation, and POST /access/v1/evaluations when endpoints.batch is on (FR-8.14, ADR-029). Each request is evaluated by the policy that interfaces.http.authzen maps it to, and answered with a boolean. When false the routes do not exist.",
+                      "type": "boolean",
+                      "default": false
+                    }
+                  }
+                },
+                "guardrail": {
+                  "description": "How the guardrail webhook maps a check to a policy. Used when adapters.guardrail is on.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "policy": {
+                      "description": "The policy that answers checks. Its input is the request the gateway sent.",
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*)?$",
+                      "default": ""
+                    },
+                    "policies": {
+                      "description": "Policies by stage, as stage=policy entries separated by commas, for example input=prompt-guardrail,tool_call=tool-guardrail. A check whose stage is not listed goes to guardrail.policy.",
+                      "type": "string",
+                      "pattern": "^\\s*([^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*(,\\s*[^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*)*)?$",
+                      "default": ""
+                    }
+                  }
+                },
+                "authzen": {
+                  "description": "How the AuthZEN adapter maps a request to a policy. Used when adapters.authzen is on.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "policy": {
+                      "description": "The policy that answers AuthZEN requests. Its input is the request: subject, resource, action and context. The decision is true when the policy answers with the open decision of its outcome type, or with the value true; anything else is false.",
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*)?$",
+                      "default": ""
+                    },
+                    "policies": {
+                      "description": "Policies by resource type, as type=policy entries separated by commas, for example account=account-access,document=document-access. A request whose resource type is not listed goes to authzen.policy.",
+                      "type": "string",
+                      "pattern": "^\\s*([^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*(,\\s*[^=,\\s]+\\s*=\\s*[a-z][a-z0-9]*(-[a-z0-9]+)*\\s*)*)?$",
+                      "default": ""
                     }
                   }
                 }
@@ -279,11 +366,22 @@
                   "additionalProperties": false,
                   "properties": {
                     "extAuthz": {
-                      "description": "Envoy ext_authz adapter (FR-8.14).",
+                      "description": "Serve the Envoy external authorization service, envoy.service.auth.v3.Authorization, on this interface (FR-6.5, FR-8.14, ADR-034). Each check is evaluated by the policy its route names in the context extension policy, or by extAuthz.policy, and answered with OK or denied. When false the service does not exist.",
                       "type": "boolean",
-                      "const": false,
-                      "default": false,
-                      "x-phase": 4
+                      "default": false
+                    }
+                  }
+                },
+                "extAuthz": {
+                  "description": "How the ext_authz adapter maps a check to a policy. Used when adapters.extAuthz is on.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "policy": {
+                      "description": "The policy that answers a check whose route names none. Its input is what Envoy says about the request: request, source, destination and context. Empty: a check without the context extension policy is denied.",
+                      "type": "string",
+                      "pattern": "^([a-z][a-z0-9]*(-[a-z0-9]+)*)?$",
+                      "default": ""
                     }
                   }
                 },
@@ -323,7 +421,7 @@
               }
             },
             "socketMode": {
-              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect.",
+              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect. A mode that lets every local user connect (a last digit other than 0) counts as a non-loopback address: without authentication it needs the acknowledgment.",
               "type": "string",
               "pattern": "^0[0-7]{3}$",
               "default": "0660"
@@ -434,6 +532,45 @@
               "description": "Directory with additional purpose profiles (*.yaml). The built-in profiles are always available; a file with the same id replaces a built-in one.",
               "type": "string",
               "default": ""
+            }
+          }
+        },
+        "namespaces": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "description": "File that lists the namespaces of this Studio and what each requires of its policies (YAML or JSON, spec/namespaces.schema.json; FR-2.17, FR-7.8, ADR-024). Read once at startup. Empty: no namespaces, and a policy cannot name one.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "required": {
+              "description": "Every publish and every promotion waits for the approval of a second person with the review permission (FR-2.15, ADR-025): the request is stored, and approving it performs the change. The one who asked, and for a publish whoever wrote the draft, cannot approve. Needs auth.mode oidc, so that people can be told apart. A namespace can require review for itself in the namespaces file.",
+              "type": "boolean",
+              "default": false
+            }
+          }
+        },
+        "decisions": {
+          "description": "The decision store (FR-5.4, FR-2.16, ADR-026).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Take decision records from runtimes (verdict.decisionLog.ship) and keep them in the Registry store, where the decision explorer of the UI and GET /v1/decisions read them. A record holds the request input unless the runtime leaves it out (verdict.decisionLog.includeInput) or the policy redacts it (log.redact). Records arrive on the bundle endpoint's key, so this needs interfaces.bundles.enabled.",
+              "type": "boolean",
+              "default": false
+            },
+            "retention": {
+              "description": "How long a decision record is kept, counted from the time of the decision. Older records are removed in the background.",
+              "$ref": "#/$defs/duration",
+              "default": "720h"
             }
           }
         },
@@ -615,7 +752,13 @@
                   "default": true
                 },
                 "apiKey": {
-                  "description": "API key Verdict must send as a bearer token. Empty leaves the bundle endpoint open, which on a non-loopback address needs studio.auth.allowUnauthenticatedNonLoopback.",
+                  "description": "API key Verdict must send as a bearer token. At least 16 characters. Empty leaves the bundle endpoint open, which on a non-loopback address needs studio.auth.allowUnauthenticatedNonLoopback.",
+                  "type": "string",
+                  "default": "",
+                  "x-secret": true
+                },
+                "environmentKeys": {
+                  "description": "API keys that are each good for one environment only, as environment=key entries separated by commas or white space, for example dev=...,prod=... (ADR-020). An environment listed here accepts only its own keys for its bundle, its notification stream and its fleet reports; apiKey is then not accepted for it, and still serves the environments not listed. List an environment twice to rotate its key. Each key has at least 16 characters. Without apiKey, every environment needs an entry.",
                   "type": "string",
                   "default": "",
                   "x-secret": true
@@ -623,7 +766,7 @@
               }
             },
             "socketMode": {
-              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect.",
+              "description": "File mode of the socket when a listen address is a Unix domain socket (unix:/path, FR-8.12). The mode decides which local users may connect. A mode that lets every local user connect (a last digit other than 0) counts as a non-loopback address: without authentication it needs the acknowledgment.",
               "type": "string",
               "pattern": "^0[0-7]{3}$",
               "default": "0660"
@@ -701,6 +844,19 @@
                   }
                 }
               }
+            },
+            "rollout": {
+              "description": "Gradual rollout of bundles (FR-3.6, ADR-027).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "initialShare": {
+                  "description": "The environments that take a change in steps, as environment=percent entries separated by commas, for example prod=10. A publish or a promotion into such an environment first reaches that percent of its runtimes; the others keep the bundle from before until the share is raised to 100 in the UI or with POST /v1/environments/{environment}/rollout, or the environment is rolled back. Which runtimes go first follows from their instance id (verdict.sync.report.instanceId), and a runtime that does not report one waits for the rollout to end. An environment that is not listed gives every change to all its runtimes at once.",
+                  "type": "string",
+                  "pattern": "^\\s*([a-z0-9][a-z0-9-]*\\s*=\\s*[0-9]{1,3}\\s*(,\\s*[a-z0-9][a-z0-9-]*\\s*=\\s*[0-9]{1,3}\\s*)*)?$",
+                  "default": ""
+                }
+              }
             }
           }
         },
@@ -709,6 +865,17 @@
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*$",
           "default": "default"
+        },
+        "evaluators": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "description": "File that lists the evaluators this Studio can ask when it validates and test-runs a policy with evaluator leaves (YAML or JSON, spec/evaluators.schema.json; FR-6.2, ADR-031). Read once at startup. With a file, a leaf that names an evaluator not listed in it is an error; without one, leaves are checked for their form only and are not available in a test run.",
+              "type": "string",
+              "default": ""
+            }
+          }
         },
         "engines": {
           "description": "Which implementation runs each condition language when Studio validates and test-runs. Only implementations that passed the conformance gate can be named, so the choice cannot change a result (ADR-015).",
@@ -780,6 +947,253 @@
           }
         }
       ]
+    },
+    "mirror": {
+      "description": "The bundle mirror (FR-3.7, ADR-036): a relay that serves the bundle endpoint of an upstream Studio to the runtimes of a region. It evaluates nothing and signs nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "upstream": {
+          "description": "The bundle endpoint the mirror gets bundles from: a Studio, or another mirror.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "description": "Base URL of the upstream, for example https://studio.example.com:8081. The mirror calls /v1/bundles/latest, /v1/bundles/events and /v1/decisions under it. Required.",
+              "type": "string",
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "apiKey": {
+              "description": "API key sent to the upstream as a bearer token. Empty sends none.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "environmentKeys": {
+              "description": "Upstream keys per environment, as environment=key entries separated by commas or white space, for an upstream that has a key per environment. An environment without an entry uses apiKey.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "interval": {
+              "description": "Time between two polls of the upstream for each environment. The mirror also asks the upstream every time a runtime asks the mirror.",
+              "$ref": "#/$defs/duration",
+              "default": "10s"
+            },
+            "timeout": {
+              "description": "Timeout of one request to the upstream. When it passes, the mirror answers from what it has.",
+              "$ref": "#/$defs/duration",
+              "default": "5s"
+            },
+            "events": {
+              "description": "Listen to the notification stream of the upstream and pass its events on at once. When the upstream has no stream, the mirror notices a change at its next poll.",
+              "type": "boolean",
+              "default": true
+            },
+            "trustedKeys": {
+              "description": "Public keys whose bundle signatures the mirror accepts (ADR-018), in the form of verdict.sync.trustedKeys. When the list is not empty, the mirror keeps and serves only bundles with a valid signature. Empty: the mirror does not check, and the runtimes do. Either way a runtime checks for itself.",
+              "type": "string",
+              "default": ""
+            }
+          }
+        },
+        "environments": {
+          "description": "The environments this mirror serves, separated by commas, for example prod or staging,prod. A request for another environment is refused. Empty: the mirror serves requests that name no environment, for an upstream that has only one.",
+          "type": "string",
+          "pattern": "^([a-z][a-z0-9-]*(,[a-z][a-z0-9-]*)*)?$",
+          "default": ""
+        },
+        "interfaces": {
+          "description": "The listener runtimes call.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "listen": {
+              "description": "Listen address.",
+              "$ref": "#/$defs/listen",
+              "default": "127.0.0.1:8083"
+            },
+            "tls": {
+              "$ref": "#/$defs/tls"
+            },
+            "apiKey": {
+              "description": "API key runtimes send as a bearer token (verdict.sync.apiKey). At least 16 characters. Empty: no key is asked for, which is refused on a non-loopback address unless acknowledged.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "environmentKeys": {
+              "description": "Keys per environment, as environment=key entries separated by commas or white space. An environment listed here accepts only its own keys; one that is not listed accepts apiKey. List an environment twice to rotate its key.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "allowUnauthenticatedNonLoopback": {
+              "description": "Acknowledge serving bundles without a key on a non-loopback address.",
+              "type": "boolean",
+              "default": false
+            },
+            "maxRequestBytes": {
+              "description": "Largest request body accepted: a batch of decision records to pass on.",
+              "type": "integer",
+              "minimum": 1024,
+              "default": 1048576
+            },
+            "events": {
+              "description": "The notification stream for runtimes, GET /v1/bundles/events (verdict.sync.push).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Serve the notification stream.",
+                  "type": "boolean",
+                  "default": true
+                },
+                "keepAlive": {
+                  "description": "Time between keep-alive comments on an idle stream.",
+                  "$ref": "#/$defs/duration",
+                  "default": "15s"
+                },
+                "maxStreams": {
+                  "description": "Most streams open at once. One more is refused, and that runtime keeps polling.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 1000
+                }
+              }
+            },
+            "decisions": {
+              "description": "Decision records from runtimes (verdict.decisionLog.ship).",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "forward": {
+                  "description": "Pass POST /v1/decisions on to the upstream, so that a runtime needs to reach only the mirror. Nothing is kept: while the upstream cannot be reached the runtime gets an error and sends the records again later. When false the route does not exist.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
+          }
+        },
+        "cache": {
+          "description": "What the mirror keeps.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "dir": {
+              "description": "Directory where the mirror writes the last bundle of each environment with its signature, so that it can serve after a restart while the upstream is unreachable. Empty: bundles are kept in memory only.",
+              "type": "string",
+              "default": ""
+            },
+            "maxBundles": {
+              "description": "Most bundles kept in memory for one environment. More than one are in use during a gradual rollout.",
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 64,
+              "default": 8
+            }
+          }
+        },
+        "limits": {
+          "description": "Safety limits.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxBundleBytes": {
+              "description": "Largest bundle the mirror takes from the upstream.",
+              "type": "integer",
+              "minimum": 1024,
+              "default": 67108864
+            }
+          }
+        },
+        "log": {
+          "$ref": "#/$defs/log"
+        }
+      }
+    },
+    "operator": {
+      "description": "The Kubernetes operator (FR-6.8, ADR-039): it brings Policy objects of a cluster into Studio through Studio's API and writes the result to their status. It evaluates nothing and publishes nothing by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "studio": {
+          "description": "The Studio the operator publishes to.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "description": "Base URL of Studio's management API, for example https://studio.example.com:8080. Required.",
+              "type": "string",
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "token": {
+              "description": "Token sent to Studio as a bearer token. The identity behind it needs to write and to publish (the roles author and publisher); where Studio requires review, what the operator sends waits for a reviewer like anything else.",
+              "type": "string",
+              "default": "",
+              "x-secret": true
+            },
+            "timeout": {
+              "description": "Timeout of one request to Studio.",
+              "$ref": "#/$defs/duration",
+              "default": "10s"
+            }
+          }
+        },
+        "kubernetes": {
+          "description": "The API server the operator watches.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "apiServer": {
+              "description": "Base URL of the Kubernetes API server. Empty: the address every pod is given (KUBERNETES_SERVICE_HOST and KUBERNETES_SERVICE_PORT).",
+              "type": "string",
+              "pattern": "^(https?://[^\\s]+)?$",
+              "default": ""
+            },
+            "tokenFile": {
+              "description": "File with the service account token. It is read again for every request, because the cluster replaces it. Empty sends no token.",
+              "type": "string",
+              "default": "/var/run/secrets/kubernetes.io/serviceaccount/token"
+            },
+            "caFile": {
+              "description": "File with the certificate authority of the API server. Empty: the certificate authorities of the system.",
+              "type": "string",
+              "default": "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+            },
+            "namespace": {
+              "description": "The Kubernetes namespace whose Policy objects are brought into Studio. Empty: every namespace, which needs a ClusterRole. Whoever may create a Policy object in a watched namespace can ask Studio to publish with the operator's identity, so watch only namespaces whose writers you would give that right.",
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+              "maxLength": 63,
+              "default": ""
+            }
+          }
+        },
+        "resync": {
+          "description": "Time between two passes over every Policy object. A pass notices what no event announces: a review that was approved, a policy that was changed in Studio, a Studio that was away.",
+          "$ref": "#/$defs/duration",
+          "default": "5m"
+        },
+        "interfaces": {
+          "description": "The listener for health checks.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "listen": {
+              "description": "Address of /healthz and /readyz. They carry no data and need no key.",
+              "$ref": "#/$defs/listen",
+              "default": "127.0.0.1:8084"
+            }
+          }
+        },
+        "log": {
+          "$ref": "#/$defs/log"
+        }
+      }
     }
   },
   "$defs": {
@@ -800,7 +1214,8 @@
       "additionalProperties": false,
       "properties": {
         "level": {
-          "description": "Lowest level that is logged.",
+          "description": "Lowest level that is logged. Changes in a running process: send it SIGHUP or change the config file, and the configuration is read again (FR-7.9). Every other option keeps the value the process started with until a restart, and a reload logs each one that differs.",
+          "x-reloadable": true,
           "enum": [
             "debug",
             "info",

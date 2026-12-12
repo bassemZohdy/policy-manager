@@ -1,0 +1,32 @@
+# INVALID (semantic, INVALID_OUTCOME): the outcome of a label is of the policy's outcome type.
+id: classify-bad-outcome
+scope:
+  kind: agent-action
+inputSchema:
+  type: object
+language: cel@1
+outcomeType:
+  kind: enum
+  values: [ALLOW, DENY]
+  closed: DENY
+  open: ALLOW
+body:
+  kind: ruleSet
+  combinator: first-match
+  rules:
+    - kind: evaluator
+      id: screen
+      evaluator: content-classifier
+      type: classifier
+      timeout: 200ms
+      classify:
+        text: prompt
+        labels:
+          - label: toxicity
+            atLeast: 0.8
+            then:
+              outcome: BLOCK
+default:
+  outcome: ALLOW
+onIndeterminate: fail-closed
+mode: enforce
